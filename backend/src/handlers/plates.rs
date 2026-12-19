@@ -5,12 +5,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use std::path::PathBuf;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     error::{AppError, AppErrorResponse},
-    lpr::{fastalpr::FastAlprClient, services::snapshot::{RectifyFailure, RectifyResult}},
+    lpr::{fastalpr::FastAlprClient, plate::plate_distance, services::snapshot::{RectifyFailure, RectifyResult}, similarity},
     models::{PlateRead, User, VerificationStatus, VerifyPlatePayload},
     state::AppState,
 };
@@ -302,6 +303,85 @@ pub async fn get_history_handler(
         total,
         total_pages,
     }))
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SimilarHistoryItem {
+    pub id: i64,
+    pub plate: String,
+    pub confidence: f64,
+    pub camera_id: Option<i64>,
+    pub timestamp: DateTime<Utc>,
+    pub visual_distance: u32,
+    pub score: f32,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/history/{id}/similar",
+    params(("id" = i64, Path, description = "Id pembacaan plat")),
+    responses((status = 200, description = "Kandidat pembacaan yang mirip", body = [SimilarHistoryItem])),
+    security(("bearer_auth" = [])),
+    tag = "History"
+)]
+pub async fn similar_history(
+    State(state): State<AppState>,
+    Extension(_user): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Vec<SimilarHistoryItem>>, AppError> {
+    let source = sqlx::query_as::<_, (String, Option<String>, Option<String>, DateTime<Utc>)>(
+        "SELECT plate, plate_crop_original, plate_crop, timestamp FROM plate_reads WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?
+    .ok_or_else(|| AppError::not_found("Data tidak ditemukan"))?;
+
+    let source_path = source.1.or(source.2).ok_or_else(|| {
+        AppError::bad_request("Crop plat tidak tersedia untuk mencari kemiripan")
+    })?;
+    let source_name = crate::validation::validate_snapshot_filename(&source_path)
+        .map_err(AppError::bad_request)?;
+    let source_bytes = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(source_name))
+        .await
+        .map_err(|e| AppError::internal(format!("Gagal membaca crop sumber: {e}")))?;
+    let source_image = image::load_from_memory(&source_bytes)
+        .map_err(|e| AppError::internal(format!("Crop sumber tidak valid: {e}")))?;
+    let source_hash = similarity::hash_image(&source_image);
+
+    let candidates = sqlx::query_as::<_, (i64, String, f64, Option<i64>, DateTime<Utc>, Option<String>, Option<String>)>(
+        "SELECT id, plate, confidence, camera_id, timestamp, plate_crop_original, plate_crop
+         FROM plate_reads WHERE id <> ? ORDER BY id DESC LIMIT 1000",
+    )
+    .bind(id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
+
+    let mut matches = Vec::new();
+    for (candidate_id, plate, confidence, camera_id, timestamp, original, rectified) in candidates {
+        let Some(path) = original.or(rectified) else { continue };
+        let Ok(name) = crate::validation::validate_snapshot_filename(&path) else { continue };
+        let Ok(bytes) = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(name)).await else { continue };
+        let Ok(image) = image::load_from_memory(&bytes) else { continue };
+        let candidate_hash = similarity::hash_image(&image);
+        let visual_distance = similarity::distance(&source_hash, &candidate_hash);
+        if !similarity::is_similar(&source_hash, &candidate_hash) { continue; }
+
+        let seconds = (source.3 - timestamp).num_seconds().unsigned_abs();
+        if seconds > 1800 { continue; }
+        let visual = 1.0 - visual_distance as f32 / 256.0;
+        let temporal = 1.0 - seconds as f32 / 1800.0;
+        let ocr = 1.0 - (plate_distance(&source.0, &plate).min(4) as f32 / 4.0);
+        let score = 0.60 * visual + 0.25 * temporal + 0.15 * ocr;
+        if score >= 0.55 {
+            matches.push(SimilarHistoryItem { id: candidate_id, plate, confidence, camera_id, timestamp, visual_distance, score });
+        }
+    }
+    matches.sort_by(|a, b| b.score.total_cmp(&a.score));
+    matches.truncate(12);
+    Ok(Json(matches))
 }
 
 /// Verifikasi manusia: plat benar / salah, plat yang seharusnya, atau tidak dapat diverifikasi.

@@ -339,6 +339,7 @@ export default function History({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkOpinions, setBulkOpinions] = useState<Record<number, Array<{ plate: string; confidence: number }>>>({});
+  const [bulkSimilar, setBulkSimilar] = useState<Record<number, Array<{ id: number; plate: string; confidence: number; camera_id?: number | null; timestamp: string; score: number }>>>({});
 
   const toggleSelected = (id: number) => {
     setSelectedIds((current) => {
@@ -363,6 +364,24 @@ export default function History({
       if (!cancelled) setBulkOpinions(Object.fromEntries(entries));
     };
     void loadOpinions();
+    return () => { cancelled = true; };
+  }, [bulkOpen, selectedIds]);
+
+  useEffect(() => {
+    if (!bulkOpen || selectedIds.size === 0) return;
+    let cancelled = false;
+    const loadSimilar = async () => {
+      const entries = await Promise.all([...selectedIds].map(async (id) => {
+        try {
+          const response = await AXIOS_INSTANCE.get<Array<{ id: number; plate: string; confidence: number; camera_id?: number | null; timestamp: string; score: number }>>(`/api/history/${id}/similar`);
+          return [id, response.data] as const;
+        } catch {
+          return [id, []] as const;
+        }
+      }));
+      if (!cancelled) setBulkSimilar(Object.fromEntries(entries));
+    };
+    void loadSimilar();
     return () => { cancelled = true; };
   }, [bulkOpen, selectedIds]);
 
@@ -435,6 +454,10 @@ export default function History({
 
   const showingStart = total === 0 ? 0 : (page - 1) * perPage + 1;
   const showingEnd = Math.min(page * perPage, total);
+
+  const similarSuggestions = [...new Map(
+    Object.values(bulkSimilar).flat().map((item) => [item.id, item]),
+  ).values()].filter((item) => !selectedIds.has(item.id));
 
   return (
     <Card>
@@ -725,6 +748,21 @@ export default function History({
                 {selectedIds.size} potongan dipilih. Masukkan plat yang benar untuk semuanya.
               </DialogDescription>
             </DialogHeader>
+            {similarSuggestions.length > 0 && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-2">
+                <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Saran kelompok berdasarkan gambar dan konteks</p>
+                <p className="mb-1 text-[11px] text-muted-foreground">Centang hasil yang tampak berasal dari kendaraan yang sama.</p>
+                <div className="grid gap-1 sm:grid-cols-2">
+                  {similarSuggestions.slice(0, 12).map((item) => (
+                    <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded border bg-background/70 px-2 py-1.5 text-xs">
+                      <input type="checkbox" checked={false} onChange={() => toggleSelected(item.id)} />
+                      <span className="font-mono font-bold">{item.plate}</span>
+                      <span className="text-muted-foreground">{(item.score * 100).toFixed(0)}% · {new Date(item.timestamp).toLocaleTimeString()}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="space-y-3">
               <div className="max-h-[28rem] space-y-3 overflow-auto">
                 {plates.filter((p) => selectedIds.has(p.id as number)).map((p) => {

@@ -56,6 +56,7 @@ pub fn build_router(state: AppState) -> Router {
 
     let auth_routes = OpenApiRouter::new()
         .routes(routes!(handlers::get_history_handler))
+        .routes(routes!(handlers::similar_history))
         .routes(routes!(handlers::verify_plate))
         .routes(routes!(handlers::second_opinion))
         .routes(routes!(handlers::enhance_history_image))

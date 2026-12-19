@@ -4,6 +4,7 @@ pub mod fastalpr;
 mod pipeline;
 pub mod plate;
 mod recognition;
+pub mod similarity;
 pub mod services;
 pub mod second_opinion;
 pub mod system;
