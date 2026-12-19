@@ -61,6 +61,17 @@ func defaultPython() string {
 	return "python"
 }
 
+func usablePython(path string) bool {
+	if fileExists(path) {
+		return true
+	}
+	resolved, err := exec.LookPath(path)
+	if err != nil {
+		return false
+	}
+	return !strings.Contains(strings.ToLower(resolved), `\windowsapps\`)
+}
+
 func installPython() (string, error) {
 	if runtime.GOOS != "windows" {
 		return "", errors.New("Python belum terpasang; install Python 3.12 terlebih dahulu")
@@ -287,7 +298,7 @@ func main() {
 	}
 	fmt.Println(deviceNotice(device, runtime.GOOS))
 	pythonPath := *python
-	if _, err := exec.LookPath(pythonPath); err != nil && !fileExists(pythonPath) {
+	if !usablePython(pythonPath) {
 		pythonPath, err = installPython()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)

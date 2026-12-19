@@ -13,8 +13,12 @@ if (-not (Test-Path "$VenvDir\Scripts\python.exe")) {
   if ($PythonPath) { $base = Get-Command $PythonPath -ErrorAction SilentlyContinue } else { $base = Get-Command python -ErrorAction SilentlyContinue }
   if (-not $base) { throw "Python tidak ditemukan (butuh Python 3.12)" }
   & $base.Source -m venv $VenvDir
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$VenvDir\Scripts\python.exe")) {
+    throw "Gagal membuat Python environment di $VenvDir"
+  }
 }
 $py = "$VenvDir\Scripts\python.exe"
+if (-not (Test-Path $py)) { throw "Python environment tidak ditemukan di $py" }
 
 Write-Host "== 2/6 paket Python =="
 & $py -m pip install -q --upgrade pip setuptools
