@@ -182,6 +182,12 @@ page?: number;
  */
 per_page?: number;
 plate?: string;
+camera_id?: number;
+from?: string;
+to?: string;
+status?: string;
+max_confidence?: number;
+sort?: string;
 };
 
 export type UpdateFramerate200 = { [key: string]: unknown };

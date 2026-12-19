@@ -294,6 +294,8 @@ interface HistoryProps {
   dateTo?: string;
   onDateFromChange?: (value: string) => void;
   onDateToChange?: (value: string) => void;
+  sort?: string;
+  onSortChange?: (value: string) => void;
   plates: PlateRead[];
   page: number;
   totalPages: number;
@@ -318,6 +320,8 @@ export default function History({
   dateTo = '',
   onDateFromChange,
   onDateToChange,
+  sort = 'time_desc',
+  onSortChange,
   plates,
   page,
   totalPages,
@@ -340,6 +344,74 @@ export default function History({
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkOpinions, setBulkOpinions] = useState<Record<number, Array<{ plate: string; confidence: number }>>>({});
   const [bulkSimilar, setBulkSimilar] = useState<Record<number, Array<{ id: number; plate: string; confidence: number; camera_id?: number | null; timestamp: string; score: number }>>>({});
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [groupsBusy, setGroupsBusy] = useState(false);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [similarGroups, setSimilarGroups] = useState<Array<{ items: Array<{ id: number; plate: string; confidence: number; camera_id?: number | null; timestamp: string; crop: string }> }>>([]);
+  const [groupPlate, setGroupPlate] = useState('');
+  const [groupOpinions, setGroupOpinions] = useState<Record<number, Array<{ plate: string; confidence: number }>>>({});
+  const [groupOpinionsBusy, setGroupOpinionsBusy] = useState(false);
+
+  useEffect(() => {
+    if (!groupOpen || similarGroups.length === 0) return;
+    const ids = similarGroups.flatMap((group) => group.items.map((item) => item.id));
+    let cancelled = false;
+    setGroupOpinionsBusy(true);
+    void Promise.all(ids.map(async (id) => {
+      try {
+        const response = await AXIOS_INSTANCE.post<{ suggestions: Array<{ plate: string; confidence: number }> }>(`/api/history/${id}/second-opinion`);
+        return [id, response.data.suggestions ?? []] as const;
+      } catch {
+        return [id, []] as const;
+      }
+    })).then((entries) => {
+      if (!cancelled) setGroupOpinions(Object.fromEntries(entries));
+    }).finally(() => {
+      if (!cancelled) setGroupOpinionsBusy(false);
+    });
+    return () => { cancelled = true; };
+  }, [groupOpen, similarGroups]);
+
+  const findSimilarGroups = async () => {
+    setGroupOpen(true);
+    setGroupsBusy(true);
+    setGroupsError(null);
+    try {
+      const params = new URLSearchParams();
+      if (cameraFilter) params.set('camera_id', cameraFilter);
+      if (dateFrom) params.set('from', dateFrom);
+      if (dateTo) params.set('to', dateTo);
+      if (search) params.set('plate', search);
+      if (statusFilter) params.set('status', statusFilter);
+      if (maxConfidence !== '' && !Number.isNaN(Number(maxConfidence))) {
+        params.set('max_confidence', String(Number(maxConfidence) / 100));
+      }
+      const response = await AXIOS_INSTANCE.get<typeof similarGroups>(`/api/history/similar-groups?${params.toString()}`);
+      setSimilarGroups(response.data);
+    } catch (error) {
+      setGroupsError(getErrorMessage(error) || 'Gagal mencari kelompok mirip');
+    } finally {
+      setGroupsBusy(false);
+    }
+  };
+
+  const applyGroupCorrection = async () => {
+    if (!groupPlate.trim() || selectedIds.size === 0) return;
+    setGroupsBusy(true);
+    try {
+      for (const id of selectedIds) {
+        await AXIOS_INSTANCE.patch(`/api/history/${id}/verify`, { correct: false, corrected_plate: groupPlate.trim() });
+      }
+      setSelectedIds(new Set());
+      setGroupPlate('');
+      setGroupOpen(false);
+      onReload?.();
+    } catch (error) {
+      setGroupsError(getErrorMessage(error) || 'Gagal menyimpan koreksi kelompok');
+    } finally {
+      setGroupsBusy(false);
+    }
+  };
 
   const toggleSelected = (id: number) => {
     setSelectedIds((current) => {
@@ -468,6 +540,15 @@ export default function History({
             variant="outline"
             size="sm"
             className="gap-2"
+            onClick={() => void findSimilarGroups()}
+          >
+            <Search className="h-4 w-4" />
+            Cari kelompok mirip
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
             onClick={() => {
               const token = localStorage.getItem('token');
               fetch('/api/history/dataset', {
@@ -498,6 +579,17 @@ export default function History({
             {zipBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             Export ZIP (CSV+gambar)
           </Button>
+          <select
+            value={sort}
+            onChange={(e) => onSortChange?.(e.target.value)}
+            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+            title="Urutan history"
+          >
+            <option value="time_desc">Terbaru</option>
+            <option value="time_asc">Terlama</option>
+            <option value="confidence_desc">Confidence tertinggi</option>
+            <option value="confidence_asc">Confidence terendah</option>
+          </select>
           <select
             value={cameraFilter}
             onChange={(e) => onCameraFilterChange?.(e.target.value)}
@@ -828,6 +920,60 @@ export default function History({
                   {bulkBusy ? 'Menyimpan…' : 'Simpan koreksi'}
                 </Button>
               </div>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={groupOpen} onOpenChange={setGroupOpen}>
+          <DialogContent className="max-h-[92vh] sm:max-w-5xl">
+            <DialogHeader>
+              <DialogTitle>Kelompok mirip global</DialogTitle>
+              <DialogDescription>
+                Kandidat dicari lintas kamera dan seluruh tanggal. Waktu hanya membantu urutan, bukan membatasi hasil.
+              </DialogDescription>
+            </DialogHeader>
+            {groupsBusy && <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Mencari seluruh History…</div>}
+            {groupsError && <p className="text-sm text-destructive">{groupsError}</p>}
+            {!groupsBusy && !groupsError && similarGroups.length === 0 && (
+              <p className="text-sm text-muted-foreground">Belum ditemukan kelompok mirip.</p>
+            )}
+            <div className="max-h-[60vh] space-y-3 overflow-y-auto">
+              {similarGroups.map((group, groupIndex) => (
+                <div key={groupIndex} className="rounded-lg border p-2">
+                  <p className="mb-2 text-xs font-semibold text-muted-foreground">Kelompok {groupIndex + 1} · {group.items.length} data</p>
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {group.items.map((item) => (
+                      <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded border bg-muted/20 p-2">
+                        <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleSelected(item.id)} />
+                        <SnapshotImage snapshotImage={item.crop} contain compact />
+                        <span className="min-w-0">
+                          <span className="block truncate font-mono text-sm font-bold">{item.plate}</span>
+                          <span className="block text-[10px] text-muted-foreground">{(item.confidence * 100).toFixed(0)}% · {new Date(item.timestamp).toLocaleDateString()}</span>
+                          <span className="mt-1 block text-[10px] text-cyan-700 dark:text-cyan-300">
+                            {groupOpinionsBusy && !groupOpinions[item.id] ? 'Meminta saran engine…' : 'Engine lain:'}
+                          </span>
+                          {(groupOpinions[item.id] ?? []).slice(0, 2).map((opinion) => (
+                            <button
+                              key={`${item.id}-${opinion.plate}`}
+                              type="button"
+                              className="mr-1 mt-1 rounded border bg-background px-1.5 py-0.5 font-mono text-[11px] font-bold hover:bg-muted"
+                              onClick={() => setGroupPlate(opinion.plate)}
+                            >
+                              {opinion.plate} ({(opinion.confidence * 100).toFixed(0)}%)
+                            </button>
+                          ))}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 border-t pt-3">
+              <Input value={groupPlate} onChange={(event) => setGroupPlate(event.target.value.toUpperCase())} placeholder="Plat benar untuk data terpilih" className="font-mono uppercase" />
+              <Button onClick={() => void applyGroupCorrection()} disabled={groupsBusy || selectedIds.size === 0 || !groupPlate.trim()}>
+                Koreksi {selectedIds.size || ''} data
+              </Button>
             </div>
           </DialogContent>
         </Dialog>

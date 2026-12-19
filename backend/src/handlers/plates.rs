@@ -140,6 +140,8 @@ pub struct PaginationParams {
     pub status: Option<String>,
     /// Hanya yang confidence-nya di bawah nilai ini (0..1, mis. 0.8 = <80%).
     pub max_confidence: Option<f32>,
+    /// Pengurutan: time_desc, time_asc, confidence_desc, confidence_asc.
+    pub sort: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -179,6 +181,12 @@ pub async fn get_history_handler(
         .and_then(|value| i64::try_from(value).ok())
         .ok_or_else(|| AppError::bad_request("Pagination range is too large"))?;
     let limit = per_page as i64;
+    let order_by = match params.sort.as_deref() {
+        Some("time_asc") => "timestamp ASC, id ASC",
+        Some("confidence_desc") => "confidence DESC, id DESC",
+        Some("confidence_asc") => "confidence ASC, id DESC",
+        _ => "timestamp DESC, id DESC",
+    };
 
     let search_pattern = params.plate.as_ref().map(|p| format!("%{p}%"));
     let from = params
@@ -236,63 +244,56 @@ pub async fn get_history_handler(
     .await
     .map_err(|e| AppError::internal(format!("Failed to load history count: {e}")))?;
 
-    let reads = sqlx::query_as::<_, PlateRead>(
+    let mut reads_query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
         r#"
-        SELECT 
-            id, 
-            plate, 
-            confidence, 
-            snapshot_image, 
-            timestamp, 
-            was_allowed,
-            camera_id,
-            plate_raw,
-            plate_crop,
-            plate_crop_original,
-            plate_crop_enhanced,
-            is_correct,
-            corrected_plate,
-            verification_status,
-            verified_at,
-            raw_scores,
-            detection_status,
-            captured_at,
-            processed_at,
-            created_at,
-            processing_latency_ms,
-            queue_latency_ms,
-            engine,
-            ocr_model,
-            bbox,
-            source_timestamp
+        SELECT id, plate, confidence, snapshot_image, timestamp, was_allowed, camera_id,
+               plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, is_correct,
+               corrected_plate, verification_status, verified_at, raw_scores, detection_status,
+               captured_at, processed_at, created_at, processing_latency_ms, queue_latency_ms,
+               engine, ocr_model, bbox, source_timestamp
         FROM plate_reads
-        WHERE (?1 IS NULL OR plate LIKE ?1 OR corrected_plate LIKE ?1)
-          AND (?4 IS NULL OR camera_id = ?4)
-          AND (?5 IS NULL OR date(timestamp) >= date(?5))
-          AND (?6 IS NULL OR date(timestamp) <= date(?6))
-          AND (?7 IS NULL OR (
-                (?7 = 'unverified' AND is_correct IS NULL AND COALESCE(verification_status, '') <> 'UNVERIFIABLE')
-             OR (?7 = 'unverifiable' AND verification_status = 'UNVERIFIABLE')
-             OR (?7 = 'verified' AND (verification_status = 'VERIFIED' OR (verification_status IS NULL AND is_correct = 1)))
-             OR (?7 = 'corrected' AND (verification_status = 'CORRECTED' OR (verification_status IS NULL AND is_correct = 0 AND COALESCE(corrected_plate, '') NOT LIKE '%?%')))
-             OR (?7 = 'uncertain' AND (COALESCE(corrected_plate, '') LIKE '%?%' OR (verification_status IS NULL AND is_correct IS NULL AND (COALESCE(plate, '') LIKE '%?%' OR detection_status = 'UNCERTAIN'))))
+        WHERE (? IS NULL OR plate LIKE ? OR corrected_plate LIKE ?)
+          AND (? IS NULL OR camera_id = ?)
+          AND (? IS NULL OR date(timestamp) >= date(?))
+          AND (? IS NULL OR date(timestamp) <= date(?))
+          AND (? IS NULL OR (
+                (? = 'unverified' AND is_correct IS NULL AND COALESCE(verification_status, '') <> 'UNVERIFIABLE')
+             OR (? = 'unverifiable' AND verification_status = 'UNVERIFIABLE')
+             OR (? = 'verified' AND (verification_status = 'VERIFIED' OR (verification_status IS NULL AND is_correct = 1)))
+             OR (? = 'corrected' AND (verification_status = 'CORRECTED' OR (verification_status IS NULL AND is_correct = 0 AND COALESCE(corrected_plate, '') NOT LIKE '%?%')))
+             OR (? = 'uncertain' AND (COALESCE(corrected_plate, '') LIKE '%?%' OR (verification_status IS NULL AND is_correct IS NULL AND (COALESCE(plate, '') LIKE '%?%' OR detection_status = 'UNCERTAIN'))))
           ))
-          AND (?8 IS NULL OR confidence < ?8)
-        ORDER BY id DESC
-        LIMIT ?2 OFFSET ?3
+          AND (? IS NULL OR confidence < ?)
         "#,
-    )
-    .bind(&search_pattern)
-    .bind(limit)
-    .bind(offset)
-    .bind(params.camera_id)
-    .bind(from)
-    .bind(to)
-    .bind(&status)
-    .bind(max_conf)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| AppError::internal(format!("Failed to load history: {e}")))?;
+    );
+    reads_query
+        .push(" ORDER BY ")
+        .push(order_by)
+        .push(" LIMIT ? OFFSET ?");
+    let reads = reads_query
+        .build_query_as::<PlateRead>()
+        .bind(&search_pattern)
+        .bind(&search_pattern)
+        .bind(&search_pattern)
+        .bind(params.camera_id)
+        .bind(params.camera_id)
+        .bind(from)
+        .bind(from)
+        .bind(to)
+        .bind(to)
+        .bind(&status)
+        .bind(&status)
+        .bind(&status)
+        .bind(&status)
+        .bind(&status)
+        .bind(&status)
+        .bind(max_conf)
+        .bind(max_conf)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| AppError::internal(format!("Failed to load history: {e}")))?;
 
     let total_pages = (total.max(0) as u64 + per_page - 1) / per_page;
 
@@ -314,6 +315,96 @@ pub struct SimilarHistoryItem {
     pub timestamp: DateTime<Utc>,
     pub visual_distance: u32,
     pub score: f32,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SimilarGroupItem {
+    pub id: i64,
+    pub plate: String,
+    pub confidence: f64,
+    pub camera_id: Option<i64>,
+    pub timestamp: DateTime<Utc>,
+    pub crop: String,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SimilarHistoryGroup {
+    pub items: Vec<SimilarGroupItem>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/history/similar-groups",
+    responses((status = 200, body = Vec<SimilarHistoryGroup>)),
+    tag = "history"
+)]
+pub async fn similar_history_groups(
+    State(state): State<AppState>,
+    Extension(_user): Extension<User>,
+    Query(params): Query<PaginationParams>,
+) -> Result<Json<Vec<SimilarHistoryGroup>>, AppError> {
+    let search_pattern = params.plate.as_ref().map(|plate| format!("%{plate}%"));
+    let from = params.from.as_deref().map(str::trim).filter(|value| !value.is_empty());
+    let to = params.to.as_deref().map(str::trim).filter(|value| !value.is_empty());
+    let status = params
+        .status
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| matches!(value.as_str(), "unverified" | "verified" | "corrected" | "uncertain" | "unverifiable"));
+    let max_confidence = params
+        .max_confidence
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .map(|value| if value > 1.0 { value / 100.0 } else { value })
+        .map(|value| value.min(1.0));
+
+    let rows = sqlx::query_as::<_, (i64, String, f64, Option<i64>, DateTime<Utc>, Option<String>, Option<String>)>(
+        r#"SELECT id, plate, confidence, camera_id, timestamp, plate_crop_original, plate_crop
+           FROM plate_reads
+           WHERE (?1 IS NULL OR plate LIKE ?1 OR corrected_plate LIKE ?1)
+             AND (?2 IS NULL OR camera_id = ?2)
+             AND (?3 IS NULL OR date(timestamp) >= date(?3))
+             AND (?4 IS NULL OR date(timestamp) <= date(?4))
+             AND (?5 IS NULL OR (
+                   (?5 = 'unverified' AND is_correct IS NULL AND COALESCE(verification_status, '') <> 'UNVERIFIABLE')
+                OR (?5 = 'unverifiable' AND verification_status = 'UNVERIFIABLE')
+                OR (?5 = 'verified' AND (verification_status = 'VERIFIED' OR (verification_status IS NULL AND is_correct = 1)))
+                OR (?5 = 'corrected' AND (verification_status = 'CORRECTED' OR (verification_status IS NULL AND is_correct = 0 AND COALESCE(corrected_plate, '') NOT LIKE '%?%')))
+                OR (?5 = 'uncertain' AND (COALESCE(corrected_plate, '') LIKE '%?%' OR (verification_status IS NULL AND is_correct IS NULL AND (COALESCE(plate, '') LIKE '%?%' OR detection_status = 'UNCERTAIN'))))
+             ))
+             AND (?6 IS NULL OR confidence < ?6)
+             AND (plate_crop_original IS NOT NULL OR plate_crop IS NOT NULL)
+           ORDER BY timestamp DESC, id DESC"#,
+    )
+    .bind(&search_pattern)
+    .bind(params.camera_id)
+    .bind(from)
+    .bind(to)
+    .bind(&status)
+    .bind(max_confidence)
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| AppError::internal(format!("Gagal memuat data similarity: {e}")))?;
+
+    let mut hashed = Vec::new();
+    let mut metadata = std::collections::HashMap::new();
+    for (id, plate, confidence, camera_id, timestamp, original, rectified) in rows {
+        let Some(crop) = original.or(rectified) else { continue };
+        let Ok(name) = crate::validation::validate_snapshot_filename(&crop) else { continue };
+        let Ok(bytes) = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(name)).await else { continue };
+        let Ok(image) = image::load_from_memory(&bytes) else { continue };
+        hashed.push((id, similarity::hash_image(&image)));
+        metadata.insert(id, SimilarGroupItem { id, plate, confidence, camera_id, timestamp, crop });
+    }
+
+    let groups = similarity::group_by_similarity(&hashed)
+        .into_iter()
+        .filter(|items| items.len() > 1)
+        .map(|ids| SimilarHistoryGroup {
+            items: ids.into_iter().filter_map(|id| metadata.remove(&id)).collect(),
+        })
+        .collect();
+
+    Ok(Json(groups))
 }
 
 #[utoipa::path(
