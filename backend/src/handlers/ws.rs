@@ -5,6 +5,8 @@ use axum::extract::{
 use axum::response::IntoResponse;
 use jsonwebtoken::{decode, Algorithm, Validation};
 use serde::Deserialize;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use crate::{
     error::{AppError, AppErrorResponse},
@@ -16,6 +18,8 @@ use crate::{
 pub struct WsAuthQuery {
     token: Option<String>,
     key: Option<String>,
+    group: Option<String>,
+    group_token: Option<String>,
 }
 
 #[utoipa::path(
@@ -35,6 +39,17 @@ pub async fn websocket_handler(
     Query(query): Query<WsAuthQuery>,
     State(state): State<AppState>,
 ) -> Result<axum::response::Response, AppError> {
+    let group_id = match (query.group.as_deref(), query.group_token.as_deref()) {
+        (Some(slug), Some(token)) => Some(
+            crate::display_groups::resolve_public_group(&state.db, slug, token)
+                .await?
+                .ok_or_else(|| AppError::unauthorized("Display URL tidak valid"))?
+                .id,
+        ),
+        (None, None) => None,
+        _ => return Err(AppError::unauthorized("Parameter display grup tidak lengkap")),
+    };
+
     if let Some(token) = query.token.as_deref() {
         let mut validation = Validation::default();
         validation.algorithms = vec![Algorithm::EdDSA];
@@ -53,23 +68,45 @@ pub async fn websocket_handler(
         if !crate::auth::display::authorize(&state.db, key, "/api/ws", true).await {
             return Err(AppError::unauthorized("Invalid display key"));
         }
-    } else {
+    } else if group_id.is_none() {
         return Err(AppError::unauthorized("Token atau display key diperlukan"));
     }
 
     Ok(ws
-        .on_upgrade(move |socket| handle_websocket(socket, state))
+        .on_upgrade(move |socket| handle_websocket(socket, state, group_id))
         .into_response())
 }
 
-async fn handle_websocket(mut socket: WebSocket, state: AppState) {
+async fn handle_websocket(mut socket: WebSocket, state: AppState, group_id: Option<i64>) {
     let mut plate_rx = state.plate_tx.subscribe();
+    let mut recent: HashMap<String, Instant> = HashMap::new();
     let mut detection_rx = state.detection_tx.subscribe();
 
     loop {
         tokio::select! {
             result = plate_rx.recv() => match result {
                 Ok(read) => {
+                    if let Some(group_id) = group_id {
+                        let member = sqlx::query_scalar::<_, i64>(
+                            "SELECT 1 FROM camera_group_members WHERE group_id = ? AND camera_id = ?",
+                        )
+                        .bind(group_id)
+                        .bind(read.camera_id)
+                        .fetch_optional(&state.db)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some();
+                        if !member {
+                            continue;
+                        }
+                        let now = Instant::now();
+                        recent.retain(|_, at| now.duration_since(*at) < Duration::from_secs(30));
+                        if recent.contains_key(&read.plate) {
+                            continue;
+                        }
+                        recent.insert(read.plate.clone(), now);
+                    }
                     let Ok(text) = serde_json::to_string(&read) else { continue };
                     if socket.send(Message::Text(text.into())).await.is_err() { break; }
                 }

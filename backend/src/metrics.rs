@@ -146,6 +146,9 @@ pub fn on_submitted(camera_id: i64) {
 pub fn on_processed(camera_id: i64, queue_latency_ms: u64, processing_latency_ms: u64) {
     let metrics = camera(camera_id);
     metrics.frames_processed.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut last_error) = metrics.last_error.write() {
+        *last_error = None;
+    }
     metrics
         .last_inference_at
         .store(now_secs(), Ordering::Relaxed);
@@ -549,6 +552,19 @@ mod tests {
         assert_eq!(camera_status(&metrics, false, Some(0), 15, 30), "disabled");
         metrics.frames_in.fetch_add(10, Ordering::Relaxed);
         assert_eq!(camera_status(&metrics, true, Some(1), 15, 30), "healthy");
+    }
+
+    #[test]
+    fn successful_inference_clears_stale_error() {
+        let id = 9103;
+        forget(id);
+        on_error(id, "sidecar connection failed");
+        assert!(camera(id).last_error.read().unwrap().is_some());
+
+        on_processed(id, 1, 2);
+
+        assert!(camera(id).last_error.read().unwrap().is_none());
+        forget(id);
     }
 
     #[test]

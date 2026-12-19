@@ -49,8 +49,10 @@ pub struct PlateRead {
     pub plate_raw: Option<String>,
     /// Probabilitas per karakter untuk `plate_raw` (JSON array).
     pub raw_scores: Option<String>,
-    /// File crop plat (kualitas tinggi) untuk verifikasi/dataset.
+    /// Crop pilihan utama (rectified bila tersedia) untuk verifikasi/dataset/notifikasi.
     pub plate_crop: Option<String>,
+    /// Crop asli yang tidak pernah ditimpa; bukti sumber.
+    pub plate_crop_original: Option<String>,
     /// File crop hasil Real-ESRGAN untuk visualisasi; bukan sumber bukti asli.
     pub plate_crop_enhanced: Option<String>,
     /// NULL = belum diverifikasi, 1 = benar, 0 = salah.
@@ -94,6 +96,28 @@ pub struct VerifyPlatePayload {
     /// Setel "unverifiable" bila foto terlalu blur untuk dinilai.
     pub verification_status: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+pub struct CameraGroup {
+    pub id: i64,
+    pub name: String,
+    pub slug: String,
+    #[serde(skip_serializing)]
+    pub display_token_hash: String,
+    pub enabled: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct CameraGroupInput {
+    pub name: String,
+    pub slug: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool { true }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
 pub struct Camera {
@@ -478,10 +502,14 @@ pub struct PipelineConfig {
 #[derive(Clone, Debug)]
 pub struct PlateEvent {
     pub camera_id: i64,
+    /// Identitas kendaraan sementara dari tracker, hanya untuk pengelompokan runtime.
+    pub track_id: u64,
     pub plate: String,
     pub raw_text: String,
     pub raw_scores: Vec<f32>,
     pub confidence: f32,
+    /// Rectified crop from the OCR pass, reused when persisting evidence.
+    pub rectified_crop: Option<Vec<u8>>,
     pub bbox: (f32, f32, f32, f32),
     pub frame: VideoFrame,
     /// Waktu frame diterima server (UTC).

@@ -4,6 +4,7 @@ mod camera_auth;
 mod cameras;
 mod config;
 mod crypto;
+mod display_groups;
 mod db;
 mod error;
 mod handlers;

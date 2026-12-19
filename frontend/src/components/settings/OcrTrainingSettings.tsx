@@ -29,6 +29,8 @@ interface TrainStatus {
   export_log?: string;
   trainer_url?: string;
   workdir?: string;
+  device?: string;
+  device_supported?: boolean;
 }
 
 const QUERY_KEY = ['ocr-train-status'];
@@ -265,7 +267,7 @@ export default function OcrTrainingSettings() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-7">
               <div className="rounded-md border p-2">
                 <p className="text-[11px] text-muted-foreground">Akurasi batch</p>
                 <p className="font-mono font-semibold">{fmtPct(data.acc)}</p>
@@ -299,6 +301,12 @@ export default function OcrTrainingSettings() {
                 <p className="text-[11px] text-muted-foreground">Model ONNX</p>
                 <p className="font-mono font-semibold">
                   {data.model_ready ? 'siap ✅' : 'belum'}
+                </p>
+              </div>
+              <div className="rounded-md border p-2">
+                <p className="text-[11px] text-muted-foreground">Perangkat</p>
+                <p className="font-mono font-semibold">
+                  {(data.device ?? '—').toUpperCase()}{data.device_supported === false ? ' ⚠️' : ''}
                 </p>
               </div>
             </div>

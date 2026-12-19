@@ -13,6 +13,7 @@ import os
 import cv2
 import numpy as np
 from fast_alpr import ALPR
+from rectify import select_candidate, validate_points, warp_candidate
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from upscale import MAX_INPUT_BYTES, get_upscaler, validate_image_bytes
@@ -110,101 +111,41 @@ async def rectify(request: Request):
     if img is None:
         raise HTTPException(status_code=400, detail="Invalid image")
 
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    image_area = img.shape[0] * img.shape[1]
-    candidate = None
-    candidate_area = 0.0
     manual_header = request.headers.get("x-rectify-points")
-    if manual_header:
-        try:
-            points = np.array(json.loads(manual_header), dtype=np.float32)
-            if points.shape != (4, 2):
-                raise ValueError
+    try:
+        if manual_header:
+            points = np.asarray(json.loads(manual_header), dtype=np.float32)
             if np.max(points) <= 100.0:
                 points[:, 0] *= img.shape[1] / 100.0
                 points[:, 1] *= img.shape[0] / 100.0
-            candidate = points
-            candidate_area = image_area
-        except (ValueError, TypeError, json.JSONDecodeError) as exc:
-            raise HTTPException(status_code=400, detail="Invalid rectification points") from exc
+            ordered = validate_points(points, img.shape[1], img.shape[0])
+            center = ordered.mean(axis=0)
+            expanded = center + (ordered - center) * 1.06
+            expanded[:, 0] = np.clip(expanded[:, 0], 0, img.shape[1] - 1)
+            expanded[:, 1] = np.clip(expanded[:, 1], 0, img.shape[0] - 1)
+            warped, ordered, score = warp_candidate(img, expanded)
+            method = "manual"
+        else:
+            selected = select_candidate(img)
+            if selected is None:
+                raise HTTPException(status_code=422, detail="Plate quadrilateral not found with confidence")
+            warped, ordered, score = warp_candidate(img, selected.points)
+            score = selected.score
+            method = "perspective"
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, json.JSONDecodeError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
-    yellow = cv2.inRange(hsv, np.array([10, 45, 60]), np.array([45, 255, 255]))
-    yellow = cv2.morphologyEx(yellow, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    color_contours, _ = cv2.findContours(yellow, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    for contour in color_contours:
-        area = cv2.contourArea(contour)
-        if area < image_area * 0.12 or area <= candidate_area:
-            continue
-        rect = cv2.minAreaRect(contour)
-        width, height = rect[1]
-        if min(width, height) == 0 or max(width, height) / min(width, height) < 1.5:
-            continue
-        candidate = cv2.boxPoints(rect).astype(np.float32)
-        candidate_area = area
-
-    edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 50, 150)
-    contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    for contour in contours:
-        area = cv2.contourArea(contour)
-        if area < image_area * 0.12 or area <= candidate_area:
-            continue
-        perimeter = cv2.arcLength(contour, True)
-        polygon = cv2.approxPolyDP(contour, 0.04 * perimeter, True)
-        if len(polygon) != 4:
-            continue
-        x, y, width, height = cv2.boundingRect(polygon)
-        if height == 0 or width / height < 1.5:
-            continue
-        candidate = polygon.reshape(4, 2).astype(np.float32)
-        candidate_area = area
-
-    if candidate is None:
-        for result in alpr.predict(img):
-            box = result.detection.bounding_box
-            x1, y1, x2, y2 = map(float, (box.x1, box.y1, box.x2, box.y2))
-            candidate = np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], dtype=np.float32)
-            break
-
-    if candidate is None:
-        for contour in sorted(contours, key=cv2.contourArea, reverse=True):
-            area = cv2.contourArea(contour)
-            if area < image_area * 0.08:
-                continue
-            rect = cv2.minAreaRect(contour)
-            width, height = rect[1]
-            if min(width, height) == 0 or max(width, height) / min(width, height) < 1.5:
-                continue
-            candidate = cv2.boxPoints(rect).astype(np.float32)
-            break
-
-    if candidate is None:
-        raise HTTPException(status_code=422, detail="Plate quadrilateral not found")
-
-    if manual_header:
-        center = candidate.mean(axis=0)
-        candidate = center + (candidate - center) * 1.06
-        candidate[:, 0] = np.clip(candidate[:, 0], 0, img.shape[1] - 1)
-        candidate[:, 1] = np.clip(candidate[:, 1], 0, img.shape[0] - 1)
-
-    ordered = np.zeros((4, 2), dtype=np.float32)
-    sums = candidate.sum(axis=1)
-    diffs = np.diff(candidate, axis=1).reshape(-1)
-    ordered[0] = candidate[np.argmin(sums)]
-    ordered[2] = candidate[np.argmax(sums)]
-    ordered[1] = candidate[np.argmin(diffs)]
-    ordered[3] = candidate[np.argmax(diffs)]
-
-    width = int(max(np.linalg.norm(ordered[1] - ordered[0]), np.linalg.norm(ordered[2] - ordered[3])))
-    height = int(max(np.linalg.norm(ordered[3] - ordered[0]), np.linalg.norm(ordered[2] - ordered[1])))
-    width = max(width, 64)
-    height = max(height, 24)
-    target = np.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype=np.float32)
-    warped = cv2.warpPerspective(img, cv2.getPerspectiveTransform(ordered, target), (width, height))
     ok, encoded = cv2.imencode(".webp", warped, [cv2.IMWRITE_WEBP_QUALITY, 90])
     if not ok:
         raise HTTPException(status_code=503, detail="Failed to encode rectified image")
-    return Response(content=encoded.tobytes(), media_type="image/webp")
+    headers = {
+        "X-Rectify-Method": method,
+        "X-Rectify-Score": f"{score:.4f}",
+        "X-Rectify-Points": json.dumps(np.rint(ordered).astype(int).tolist(), separators=(",", ":")),
+    }
+    return Response(content=encoded.tobytes(), media_type="image/webp", headers=headers)
 
 
 @app.post("/upscale")

@@ -5,19 +5,20 @@ pub async fn log_read(
     event: &PlateEvent,
     snapshot_path: Option<String>,
     crop_path: Option<String>,
+    original_crop_path: Option<String>,
     enhanced_crop_path: Option<String>,
     db: &Pool<Sqlite>,
 ) -> Option<PlateRead> {
     let result = sqlx::query_as::<_, PlateRead>(
         r#"
         INSERT INTO plate_reads
-            (plate, confidence, snapshot_image, camera_id, plate_raw, plate_crop, plate_crop_enhanced, raw_scores, was_allowed,
+            (plate, confidence, snapshot_image, camera_id, plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, raw_scores, was_allowed,
              captured_at, processed_at, created_at, processing_latency_ms, queue_latency_ms,
              engine, ocr_model, bbox, detection_status)
-        WITH input(plate, confidence, snapshot_image, camera_id, plate_raw, plate_crop, plate_crop_enhanced, raw_scores,
+        WITH input(plate, confidence, snapshot_image, camera_id, plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, raw_scores,
                    captured_at, processed_at, created_at, processing_latency_ms, queue_latency_ms,
                    engine, ocr_model, bbox, detection_status) AS (
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         )
         SELECT 
             plate, 
@@ -26,6 +27,7 @@ pub async fn log_read(
             camera_id,
             plate_raw,
             plate_crop,
+            plate_crop_original,
             plate_crop_enhanced,
             raw_scores,
             EXISTS (
@@ -46,7 +48,7 @@ pub async fn log_read(
             detection_status
         FROM input
         RETURNING id, plate, confidence, snapshot_image, timestamp, was_allowed, camera_id,
-                  plate_raw, plate_crop, plate_crop_enhanced, is_correct, corrected_plate, verification_status, verified_at, raw_scores,
+                  plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, is_correct, corrected_plate, verification_status, verified_at, raw_scores,
                   detection_status, captured_at, processed_at, created_at,
                   processing_latency_ms, queue_latency_ms, engine, ocr_model, bbox, source_timestamp;
         "#,
@@ -57,6 +59,7 @@ pub async fn log_read(
     .bind(event.camera_id)
     .bind(&event.raw_text)
     .bind(crop_path)
+    .bind(original_crop_path)
     .bind(enhanced_crop_path)
     .bind(serde_json::to_string(&event.raw_scores).unwrap_or_else(|_| "[]".to_string()))
     .bind(event.captured_at.to_rfc3339())
@@ -110,15 +113,15 @@ pub async fn check_whitelist(plate: &str, db: &Pool<Sqlite>) -> bool {
 
 /// Nama file yang dilindungi dari pembersihan (deteksi terverifikasi = dataset).
 pub async fn protected_files(db: &Pool<Sqlite>) -> Vec<String> {
-    let rows: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT plate_crop, plate_crop_enhanced, snapshot_image FROM plate_reads          WHERE detection_status IN ('VERIFIED', 'CORRECTED')",
+    let rows: Vec<(Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT plate_crop, plate_crop_original, plate_crop_enhanced, snapshot_image FROM plate_reads WHERE detection_status IN ('VERIFIED', 'CORRECTED')",
     )
     .fetch_all(db)
     .await
     .unwrap_or_default();
 
     rows.into_iter()
-        .flat_map(|(crop, enhanced, snapshot)| [crop, enhanced, snapshot])
+        .flat_map(|(crop, original, enhanced, snapshot)| [crop, original, enhanced, snapshot])
         .flatten()
         .collect()
 }
@@ -131,12 +134,16 @@ pub async fn trim_history(days: u64, db: &Pool<Sqlite>, snapshot_dir: &str) {
     // Retensi hanya untuk deteksi yang belum diverifikasi. VERIFIED/CORRECTED
     // adalah dataset bukti — tidak boleh ikut terhapus.
     let modifier = format!("-{days} days");
-    let result: Result<Vec<(Option<String>, Option<String>, Option<String>)>, _> = sqlx::query_as(
+    let _ = sqlx::query("DELETE FROM group_display_events WHERE created_at < datetime('now', ?1)")
+        .bind(&modifier)
+        .execute(db)
+        .await;
+    let result: Result<Vec<(Option<String>, Option<String>, Option<String>, Option<String>)>, _> = sqlx::query_as(
         r#"
         DELETE FROM plate_reads
         WHERE timestamp < datetime('now', ?1)
           AND detection_status IN ('CONFIRMED', 'UNCONFIRMED')
-            RETURNING snapshot_image, plate_crop, plate_crop_enhanced
+            RETURNING snapshot_image, plate_crop, plate_crop_original, plate_crop_enhanced
         "#,
     )
     .bind(modifier)
@@ -150,8 +157,8 @@ pub async fn trim_history(days: u64, db: &Pool<Sqlite>, snapshot_dir: &str) {
                     "[DB] Trimmed {} old plate read(s) from history.",
                     deleted_rows.len()
                 );
-                for (snapshot, crop, enhanced) in deleted_rows {
-                    for name in [snapshot, crop, enhanced].into_iter().flatten() {
+                for (snapshot, crop, original, enhanced) in deleted_rows {
+                    for name in [snapshot, crop, original, enhanced].into_iter().flatten() {
                         let filepath = format!("{snapshot_dir}/{name}");
                         if let Err(e) = tokio::fs::remove_file(&filepath).await {
                             tracing::debug!(
@@ -177,12 +184,12 @@ pub async fn trim_unconfirmed(hours: u64, db: &Pool<Sqlite>, snapshot_dir: &str)
     }
 
     let modifier = format!("-{hours} hours");
-    let result: Result<Vec<(Option<String>, Option<String>, Option<String>)>, _> = sqlx::query_as(
+    let result: Result<Vec<(Option<String>, Option<String>, Option<String>, Option<String>)>, _> = sqlx::query_as(
         r#"
         DELETE FROM plate_reads
         WHERE detection_status = 'UNCONFIRMED'
           AND timestamp < datetime('now', ?1)
-            RETURNING snapshot_image, plate_crop, plate_crop_enhanced
+            RETURNING snapshot_image, plate_crop, plate_crop_original, plate_crop_enhanced
         "#,
     )
     .bind(modifier)
@@ -191,8 +198,8 @@ pub async fn trim_unconfirmed(hours: u64, db: &Pool<Sqlite>, snapshot_dir: &str)
 
     match result {
         Ok(rows) => {
-            for (snapshot, crop, enhanced) in rows {
-                for name in [snapshot, crop, enhanced].into_iter().flatten() {
+            for (snapshot, crop, original, enhanced) in rows {
+                for name in [snapshot, crop, original, enhanced].into_iter().flatten() {
                     let _ = tokio::fs::remove_file(format!("{snapshot_dir}/{name}")).await;
                 }
             }

@@ -11,6 +11,9 @@ memasangnya ke backend lewat dashboard (Settings → Pelatihan Model OCR).
 - `scripts/setup.ps1` — buat venv Python, install PaddlePaddle GPU + CUDA/cuDNN via pip,
   unduh PaddleOCR 2.7 + bobot pra-latih, siapkan dataset & config (sekali jalan)
 - `scripts/start_trainer.ps1` — jalankan service trainer
+- `trainer.exe` — launcher siap klik (dibangun dari source Go)
+- `scripts/build_trainer_exe.ps1` — build launcher Go menjadi `trainer.exe`
+- `launcher/` — source launcher CPU/CUDA/ROCm dan test
 - `scripts/make_config.py` — pembuat config_gpu.yml sesuai folder kerja
 
 ## Prasyarat
@@ -27,12 +30,18 @@ Windows 10/11 + GPU NVIDIA (driver terpasang), Python 3.12, Git, internet.
      -DatasetZip D:\Downloads\dataset_ocr.zip
    ```
    `-DatasetZip` opsional; tanpa itu script membuat dataset sintetis 500 gambar sebagai contoh.
-3. Jalankan trainer (token harus SAMA dengan `OCR_TRAINER_TOKEN` di `.env` server):
+3. Jalankan `trainer.exe`. Pada komputer baru, EXE akan menawarkan instalasi Python
+   melalui `winget`, membuat environment trainer, dan menjalankan setup dependency
+   otomatis. Proses pertama membutuhkan internet dan bisa cukup lama.
+4. (Opsional) Build ulang launcher dari source; hanya perlu Go 1.23+:
    ```powershell
-   $env:OCR_TRAINER_TOKEN = "token-dari-env-server"
-   powershell -ExecutionPolicy Bypass -File .\scripts\start_trainer.ps1 -WorkDir D:\alpr_ocr_work -VenvDir D:\alpr_ocr_venv
+   powershell -ExecutionPolicy Bypass -File .\scripts\build_trainer_exe.ps1
    ```
-4. Buka dashboard → **Settings → Pelatihan Model OCR**:
+5. Jalankan `trainer.exe` atau script lama. Launcher menawarkan CPU/CUDA/ROCm,
+   mendeteksi dukungan lokal, menjalankan trainer, lalu membuka dashboard ALPR
+   (`http://localhost:8888`) untuk status training. API trainer tetap berjalan di
+   `http://127.0.0.1:8890`. AMD Windows diberi peringatan dan memakai CPU untuk training.
+6. Buka dashboard → **Settings → Pelatihan Model OCR**:
    - tombol **Mulai latih** (pantau epoch/akurasi/log),
    - setelah selesai otomatis ekspor `rec_plat.onnx`,
    - tombol **Pasang model ini** (backend copy + restart otomatis).

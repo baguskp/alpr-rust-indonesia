@@ -168,7 +168,12 @@ def start_training() -> tuple[int, dict]:
         env = os.environ.copy()
         env.setdefault("FLAGS_fraction_of_gpu_memory_to_use", "0.85")
         env.setdefault("OMP_NUM_THREADS", "4")
+        device = getattr(ARGS, "device", "cpu")
         cmd = [sys.executable, "tools/train.py", "-c", ARGS.config]
+        if device == "cpu":
+            cmd += ["-o", "Global.use_gpu=False"]
+        elif device in ("cuda", "rocm"):
+            cmd += ["-o", "Global.use_gpu=True"]
         try:
             with open(log_path, "w", encoding="utf-8") as f:
                 PROC = subprocess.Popen(
@@ -228,6 +233,8 @@ def status() -> dict:
             "model_ready": model_ready(),
             "onnx_path": ARGS.out_onnx if model_ready() else None,
             "workdir": ARGS.workdir,
+            "device": getattr(ARGS, "device", "cpu"),
+            "device_supported": not (getattr(ARGS, "device", "cpu") == "rocm" and sys.platform == "win32"),
             "export_log": "\n".join(EXPORT_LOG)[-1500:],
         }
     )
@@ -323,6 +330,7 @@ def main():
     ap.add_argument("--token", default=os.environ.get("OCR_TRAINER_TOKEN", ""),
                     help="wajibkan header X-Trainer-Token (kosong = tanpa auth, hanya untuk localhost)")
     ARGS = ap.parse_args()
+    ARGS.device = os.environ.get("TRAINER_DEVICE", "cuda").lower()
     wd = Path(ARGS.workdir)
     ARGS.paddleocr_dir = ARGS.paddleocr_dir or str(wd / "PaddleOCR")
     ARGS.config = ARGS.config or str(wd / "config_gpu.yml")

@@ -55,6 +55,7 @@ export default function App() {
   const [dateTo, setDateTo] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [maxConfidence, setMaxConfidence] = useState('');
+  const [historySort, setHistorySort] = useState('time_desc');
   const perPage = 10;
 
   const handleSearchChange = useCallback((newSearch: string) => {
@@ -75,8 +76,9 @@ export default function App() {
         maxConfidence !== '' && !Number.isNaN(Number(maxConfidence))
           ? Number(maxConfidence) / 100
           : undefined,
+      sort: historySort,
     }),
-    [page, perPage, search, cameraFilter, dateFrom, dateTo, statusFilter, maxConfidence]
+    [page, perPage, search, cameraFilter, dateFrom, dateTo, statusFilter, maxConfidence, historySort]
   );
 
   const historyQueryKey = useMemo(() => {
@@ -334,6 +336,8 @@ export default function App() {
               setPage(1);
             }}
             maxConfidence={maxConfidence}
+            sort={historySort}
+            onSortChange={(v) => { setHistorySort(v); setPage(1); }}
             onMaxConfidenceChange={(v) => {
               setMaxConfidence(v);
               setPage(1);
