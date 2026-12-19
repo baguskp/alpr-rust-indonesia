@@ -11,6 +11,7 @@ memasangnya ke backend lewat dashboard (Settings → Pelatihan Model OCR).
 - `scripts/setup.ps1` — buat venv Python, install PaddlePaddle GPU + CUDA/cuDNN via pip,
   unduh PaddleOCR 2.7 + bobot pra-latih, siapkan dataset & config (sekali jalan)
 - `scripts/start_trainer.ps1` — jalankan service trainer
+- `trainer.exe` — launcher siap klik (dibangun dari source Go)
 - `scripts/build_trainer_exe.ps1` — build launcher Go menjadi `trainer.exe`
 - `launcher/` — source launcher CPU/CUDA/ROCm dan test
 - `scripts/make_config.py` — pembuat config_gpu.yml sesuai folder kerja

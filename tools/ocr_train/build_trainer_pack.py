@@ -44,6 +44,11 @@ def main():
         add_file(z, ROOT / "tools/ocr_train/launcher/main.go", "launcher/main.go")
         add_file(z, ROOT / "tools/ocr_train/launcher/main_test.go", "launcher/main_test.go")
         add_file(z, ROOT / "tools/ocr_train/launcher/go.mod", "launcher/go.mod")
+        exe = PACK / "trainer.exe"
+        if exe.exists():
+            add_file(z, exe, "trainer.exe")
+        else:
+            print("  (trainer.exe tidak ada — jalankan build_trainer_exe.ps1 untuk menyertakannya)")
         for f in sorted((ROOT / "tools/fonts").iterdir()):
             if f.is_file():
                 add_file(z, f, f"fonts/{f.name}")
