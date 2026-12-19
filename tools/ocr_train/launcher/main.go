@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 )
 
 var validDevices = map[string]bool{"cpu": true, "cuda": true, "rocm": true}
@@ -53,13 +55,26 @@ func defaultPython() string {
 	}
 	return "python"
 }
+func executableDir() string {
+	path, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	return filepath.Dir(path)
+}
+
 func defaultTrainer() string {
-	for _, p := range []string{"trainer_server.py", "tools/ocr_train/trainer_server.py"} {
+	candidates := []string{
+		filepath.Join(executableDir(), "trainer_server.py"),
+		"trainer_server.py",
+		"tools/ocr_train/trainer_server.py",
+	}
+	for _, p := range candidates {
 		if fileExists(p) {
 			return p
 		}
 	}
-	return "trainer_server.py"
+	return filepath.Join(executableDir(), "trainer_server.py")
 }
 func fileExists(path string) bool { _, err := os.Stat(path); return err == nil }
 func detectedDevices() []string {
@@ -234,18 +249,53 @@ func main() {
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		pauseOnError()
 		os.Exit(1)
 	}
 	defer cmd.Process.Kill()
 	a := &app{trainerURL: fmt.Sprintf("http://127.0.0.1:%d", trainerPort), client: &http.Client{}}
 	a.serve()
 	url := fmt.Sprintf("http://127.0.0.1:%d", *port)
-	fmt.Println("Buka", url)
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "port web %d tidak tersedia: %v\n", *port, err)
+		pauseOnError()
+		os.Exit(1)
+	}
+	server := &http.Server{Handler: nil}
+	go func() { _ = server.Serve(listener) }()
+	fmt.Println("Web trainer:", url)
+	if !waitFor(url) {
+		fmt.Fprintln(os.Stderr, "web trainer tidak merespons")
+		pauseOnError()
+		os.Exit(1)
+	}
 	openBrowser(url)
-	if err := http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", *port), nil); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	if err := cmd.Wait(); err != nil {
+		fmt.Fprintln(os.Stderr, "trainer Python berhenti:", err)
+		pauseOnError()
 	}
 }
+func waitFor(url string) bool {
+	client := &http.Client{Timeout: 500 * time.Millisecond}
+	for i := 0; i < 30; i++ {
+		resp, err := client.Get(url)
+		if err == nil {
+			resp.Body.Close()
+			return true
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return false
+}
+
+func pauseOnError() {
+	if runtime.GOOS == "windows" {
+		fmt.Print("\nTekan Enter untuk menutup...")
+		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
+	}
+}
+
 func openBrowser(url string) {
 	var c *exec.Cmd
 	switch runtime.GOOS {
