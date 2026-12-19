@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import statistics
 import time
 import urllib.request
 from pathlib import Path
@@ -18,6 +17,8 @@ from typing import Any
 
 import cv2
 import numpy as np
+
+from benchmark_utils import is_complete_label, resized_width, score as score_predictions
 
 
 def load_rows(csv_path: str) -> list[tuple[Path, str]]:
@@ -28,17 +29,23 @@ def load_rows(csv_path: str) -> list[tuple[Path, str]]:
             if not image.is_absolute():
                 image = Path(csv_path).parent / image
             label = row["label"].strip().upper().replace(" ", "")
-            if "?" in label or not label:
+            if not image.is_file() or not is_complete_label(label):
                 continue
             rows.append((image, label))
     return rows
 
 
 def make_input(image: np.ndarray) -> np.ndarray:
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    resized = cv2.resize(gray, (320, 48), interpolation=cv2.INTER_LINEAR)
-    # Rust's DynamicImage pixels are RGB, then assigned into BGR model channels.
-    bgr = resized[:, :, ::-1].astype(np.float32) / 255.0
+    height, width = image.shape[:2]
+    new_width = resized_width(width, height)
+    rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+    resized = cv2.resize(rgb, (new_width, 48), interpolation=cv2.INTER_LINEAR)
+    # Rust uses aspect-ratio preservation, zero padding, and Triangle resizing.
+    # OpenCV INTER_LINEAR is the equivalent triangle kernel for this benchmark.
+    padded = np.zeros((48, 320, 3), dtype=np.uint8)
+    padded[:, :new_width] = resized
+    # Rust's RGB DynamicImage is assigned into BGR model channels.
+    bgr = padded[:, :, ::-1].astype(np.float32) / 255.0
     return ((bgr - 0.5) / 0.5).transpose(2, 0, 1)[None, ...]
 
 
@@ -48,11 +55,19 @@ def load_onnx(path: str) -> tuple[Any, list[str]]:
     session = ort.InferenceSession(path, providers=["CPUExecutionProvider"])
     dictionary = Path(path).with_name("charset_nospace.txt")
     chars = [line.rstrip("\r\n") for line in dictionary.read_text(encoding="utf-8").splitlines()]
+    if not chars or len(chars) != len(set(chars)) or any(not char for char in chars):
+        raise ValueError(f"dictionary tidak valid: {dictionary}")
+    shape = session.get_inputs()[0].shape
+    if list(shape[-3:]) != [3, 48, 320]:
+        raise ValueError(f"dimensi input model tidak cocok [N,3,48,320]: {shape}")
     return session, ["blank", *chars, " "]
 
 
 def predict_onnx(session: Any, vocab: list[str], image: np.ndarray) -> str:
-    output = session.run(None, {session.get_inputs()[0].name: make_input(image)})[0][0]
+    output = session.run(None, {session.get_inputs()[0].name: make_input(image)})[0]
+    if output.ndim != 3 or output.shape[2] != len(vocab):
+        raise ValueError(f"dimensi output model tidak cocok: {output.shape}")
+    output = output[0]
     indices = np.argmax(output, axis=1)
     result: list[str] = []
     previous = -1
@@ -65,18 +80,7 @@ def predict_onnx(session: Any, vocab: list[str], image: np.ndarray) -> str:
 
 
 def score(predictions: list[tuple[str, str, float]]) -> dict[str, float]:
-    exact = sum(pred == truth for pred, truth, _ in predictions)
-    chars = sum(min(len(pred), len(truth)) for pred, truth, _ in predictions)
-    correct_chars = sum(a == b for pred, truth, _ in predictions for a, b in zip(pred, truth))
-    return {
-        "samples": float(len(predictions)),
-        "exact_accuracy": exact / len(predictions) if predictions else 0.0,
-        "character_accuracy": correct_chars / chars if chars else 0.0,
-        "mean_latency_ms": statistics.mean(item[2] for item in predictions) if predictions else 0.0,
-        "p95_latency_ms": (
-            float(np.percentile([item[2] for item in predictions], 95)) if predictions else 0.0
-        ),
-    }
+    return score_predictions(predictions)
 
 
 def benchmark_onnx(model: str, rows: list[tuple[Path, str]]) -> dict[str, Any]:

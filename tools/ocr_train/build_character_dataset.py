@@ -16,6 +16,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from benchmark_utils import is_complete_label
+
 
 def build(input_zip: Path, output: Path) -> int:
     output.mkdir(parents=True, exist_ok=True)
@@ -27,8 +29,8 @@ def build(input_zip: Path, output: Path) -> int:
         for row in rows:
             if len(row) < 2:
                 continue
-            image_name, label = row[0], row[1].strip().replace(" ", "")
-            if not label or "?" in label:
+            image_name, label = row[0], row[1].strip().upper().replace(" ", "")
+            if not is_complete_label(label):
                 continue
             try:
                 image = Image.open(io.BytesIO(archive.read(image_name))).convert("RGB")

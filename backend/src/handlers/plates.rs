@@ -735,6 +735,26 @@ pub async fn verify_plate(
     Ok(Json(read))
 }
 
+fn dataset_label(value: &str) -> Option<String> {
+    let normalized = value.trim().to_ascii_uppercase().replace(' ', "");
+    if normalized.contains('?') {
+        return None;
+    }
+    let valid = crate::lpr::plate::normalize_plate(&normalized)?;
+    (valid == normalized).then_some(valid)
+}
+
+fn csv_field(value: &str) -> String {
+    if value
+        .chars()
+        .any(|character| matches!(character, ',' | '"' | '\n' | '\r'))
+    {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DatasetParams {
@@ -773,6 +793,7 @@ pub async fn export_dataset(
             FROM plate_reads
             WHERE plate_crop IS NOT NULL
               AND is_correct IS NOT NULL
+              AND (verification_status IN ('VERIFIED', 'CORRECTED') OR verification_status IS NULL)
               AND (?1 IS NULL OR camera_id = ?1)
             ORDER BY id DESC
             LIMIT ?2
@@ -796,7 +817,6 @@ pub async fn export_dataset(
             continue;
         };
 
-        // Label: plat apa adanya kalau benar, atau plat koreksi kalau salah.
         let label = if is_correct {
             plate.clone()
         } else {
@@ -805,18 +825,24 @@ pub async fn export_dataset(
                 None => continue,
             }
         };
-        // Label dengan '?' (tidak yakin) tidak boleh masuk dataset latih.
-        if label.contains('?') {
+        let Some(label) = dataset_label(&label) else { continue };
+        let Ok(safe_crop) = crate::validation::validate_snapshot_filename(&crop) else {
+            continue;
+        };
+        let Ok(bytes) = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(safe_crop)).await
+        else {
+            continue;
+        };
+        if image::load_from_memory(&bytes).is_err() {
             continue;
         }
-
         csv.push_str(&format!(
             "{},{},{},{}
 ",
-            crop,
-            label,
-            plate,
-            raw.unwrap_or_default()
+            csv_field(safe_crop),
+            csv_field(&label),
+            csv_field(&plate),
+            csv_field(&raw.unwrap_or_default())
         ));
         exported += 1;
     }
@@ -900,6 +926,7 @@ pub async fn export_dataset_zip(
             FROM plate_reads
             WHERE plate_crop IS NOT NULL
               AND is_correct IS NOT NULL
+              AND (verification_status IN ('VERIFIED', 'CORRECTED') OR verification_status IS NULL)
               AND (?1 IS NULL OR camera_id = ?1)
               AND (?2 IS NULL OR date(timestamp) >= date(?2))
               AND (?3 IS NULL OR date(timestamp) <= date(?3))
@@ -944,26 +971,31 @@ pub async fn export_dataset_zip(
                 None => continue,
             }
         };
-        if label.contains('?') {
+        let Some(label) = dataset_label(&label) else { continue };
+        let Ok(safe_crop) = crate::validation::validate_snapshot_filename(&crop) else {
+            skipped += 1;
             continue;
-        }
-        let base = std::path::Path::new(&crop)
+        };
+        let base = std::path::Path::new(safe_crop)
             .file_name()
             .map(|f| f.to_string_lossy().to_string())
-            .unwrap_or_else(|| crop.clone());
+            .unwrap_or_else(|| safe_crop.to_string());
         let path = std::path::Path::new(&snapshot_dir).join(&base);
         let Ok(bytes) = std::fs::read(&path) else {
             skipped += 1;
             continue;
         };
-        let raw_s = raw.unwrap_or_default().replace('"', "\"\"");
+        if image::load_from_memory(&bytes).is_err() {
+            skipped += 1;
+            continue;
+        }
         csv.push_str(&format!(
-            "images/{},{},{},{},{},{}\n",
-            base,
-            label,
-            plate,
-            raw_s,
-            model.unwrap_or_default(),
+            "{},{},{},{},{},{}\n",
+            csv_field(&format!("images/{base}")),
+            csv_field(&label),
+            csv_field(&plate),
+            csv_field(&raw.unwrap_or_default()),
+            csv_field(&model.unwrap_or_default()),
             if is_correct { "verified" } else { "corrected" }
         ));
         zip.add(&format!("images/{base}"), &bytes);
