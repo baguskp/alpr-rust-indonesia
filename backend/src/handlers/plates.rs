@@ -571,6 +571,12 @@ pub async fn verify_plate(
         ),
     };
 
+    let mut tx = state
+        .db
+        .begin()
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
+
     if requested_status == Some(VerificationStatus::Unverifiable) {
         sqlx::query(
             "UPDATE plate_reads
@@ -582,9 +588,14 @@ pub async fn verify_plate(
         )
         .bind(VerificationStatus::Unverifiable.as_db_value())
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
+        sqlx::query("DELETE FROM plate_correction_evidence WHERE plate_read_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
     } else {
         let corrected = match payload.correct {
             true => None,
@@ -614,45 +625,73 @@ pub async fn verify_plate(
             VerificationStatus::Corrected
         };
 
-        // Pembelajaran dari koreksi: simpan pasangan (bacaan OCR salah -> plat benar)
-        // supaya bacaan berikutnya langsung dibetulkan; atau hapus entri bila plat
-        // dinyatakan sudah benar.
+        // Store one current evidence row per read. A repeated correction of the
+        // same read updates this row and cannot create another confirmation.
         if let Some(corrected_plate) = &corrected {
-            if let Some(raw_plate) =
-                sqlx::query_scalar::<_, String>("SELECT plate FROM plate_reads WHERE id = ?")
-                    .bind(id)
-                    .fetch_optional(&state.db)
-                    .await
-                    .map_err(|e| AppError::internal(e.to_string()))?
+            if let Some((raw_plate, passage_id)) = sqlx::query_as::<_, (String, String)>(
+                "SELECT plate, passage_id FROM plate_reads WHERE id = ?",
+            )
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?
             {
-                // Pola dengan '?' tidak dipakai untuk kamus belajar OCR (belum lengkap).
                 if !corrected_plate.contains('?')
                     && !raw_plate.contains('?')
-                    && &raw_plate != corrected_plate
+                    && raw_plate != *corrected_plate
                 {
                     sqlx::query(
-                        "INSERT INTO plate_corrections (raw, corrected, hits, confirmations) VALUES (?, ?, 0, 1) \
-                         ON CONFLICT(raw) DO UPDATE SET \
-                         corrected = excluded.corrected, \
-                         confirmations = CASE WHEN plate_corrections.corrected = excluded.corrected \
-                                              THEN plate_corrections.confirmations + 1 ELSE 1 END, \
-                         updated_at = CURRENT_TIMESTAMP",
+                        "INSERT INTO plate_correction_evidence
+                            (plate_read_id, passage_id, raw, corrected)
+                         VALUES (?, ?, ?, ?)
+                         ON CONFLICT(plate_read_id) DO UPDATE SET
+                            passage_id = excluded.passage_id,
+                            raw = excluded.raw,
+                            corrected = excluded.corrected,
+                            verified_at = CURRENT_TIMESTAMP",
+                    )
+                    .bind(id)
+                    .bind(&passage_id)
+                    .bind(&raw_plate)
+                    .bind(corrected_plate)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+
+                    // Keep the legacy table synchronized for old operators/tools;
+                    // runtime correction memory reads only the provenance table.
+                    let confirmations: i64 = sqlx::query_scalar(
+                        "SELECT COUNT(DISTINCT passage_id)
+                         FROM plate_correction_evidence
+                         WHERE raw = ? AND corrected = ?",
                     )
                     .bind(&raw_plate)
                     .bind(corrected_plate)
-                    .execute(&state.db)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|e| AppError::internal(e.to_string()))?;
+                    sqlx::query(
+                        "INSERT INTO plate_corrections (raw, corrected, hits, confirmations)
+                         VALUES (?, ?, 0, ?)
+                         ON CONFLICT(raw) DO UPDATE SET
+                            corrected = excluded.corrected,
+                            confirmations = excluded.confirmations,
+                            updated_at = CURRENT_TIMESTAMP",
+                    )
+                    .bind(&raw_plate)
+                    .bind(corrected_plate)
+                    .bind(confirmations)
+                    .execute(&mut *tx)
                     .await
                     .map_err(|e| AppError::internal(e.to_string()))?;
                 }
             }
         } else {
-            sqlx::query(
-                "DELETE FROM plate_corrections WHERE raw = (SELECT plate FROM plate_reads WHERE id = ?)",
-            )
-            .bind(id)
-            .execute(&state.db)
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?;
+            sqlx::query("DELETE FROM plate_correction_evidence WHERE plate_read_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| AppError::internal(e.to_string()))?;
         }
 
         sqlx::query(
@@ -669,10 +708,14 @@ pub async fn verify_plate(
         .bind(status.as_db_value())
         .bind(status.as_db_value())
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     }
+
+    tx.commit()
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
 
     let read = sqlx::query_as::<_, PlateRead>(
         r#"

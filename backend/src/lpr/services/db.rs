@@ -14,11 +14,11 @@ pub async fn log_read(
         INSERT INTO plate_reads
             (plate, confidence, snapshot_image, camera_id, plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, raw_scores, was_allowed,
              captured_at, processed_at, created_at, processing_latency_ms, queue_latency_ms,
-             engine, ocr_model, bbox, detection_status)
+             engine, ocr_model, bbox, detection_status, passage_id)
         WITH input(plate, confidence, snapshot_image, camera_id, plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, raw_scores,
                    captured_at, processed_at, created_at, processing_latency_ms, queue_latency_ms,
-                   engine, ocr_model, bbox, detection_status) AS (
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   engine, ocr_model, bbox, detection_status, passage_id) AS (
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         )
         SELECT 
             plate, 
@@ -45,7 +45,8 @@ pub async fn log_read(
             engine,
             ocr_model,
             bbox,
-            detection_status
+            detection_status,
+            passage_id
         FROM input
         RETURNING id, plate, confidence, snapshot_image, timestamp, was_allowed, camera_id,
                   plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, is_correct, corrected_plate, verification_status, verified_at, raw_scores,
@@ -74,6 +75,7 @@ pub async fn log_read(
         event.bbox.0, event.bbox.1, event.bbox.2, event.bbox.3
     ))
     .bind(&event.detection_status)
+    .bind(&event.passage_id)
     .fetch_one(db)
     .await;
 

@@ -502,6 +502,8 @@ pub struct PipelineConfig {
 #[derive(Clone, Debug)]
 pub struct PlateEvent {
     pub camera_id: i64,
+    /// Identitas passage yang disimpan bersama evidence operator.
+    pub passage_id: String,
     /// Identitas kendaraan sementara dari tracker, hanya untuk pengelompokan runtime.
     pub track_id: u64,
     pub plate: String,

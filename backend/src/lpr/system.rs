@@ -85,8 +85,8 @@ pub fn start_lpr_system(
         // dianggap sah (mengurangi salah-baca yang berujung gerbang terbuka).
         // Semua jendela waktu disimpan sebagai timestamp (bukan TTL cache) supaya
         // perubahan dari panel Setting langsung berlaku tanpa restart.
-        // (plat terakhir disimpan utk UNCONFIRMED per kamera, waktu simpan)
-        let unconfirmed_cache: Cache<i64, (String, std::time::Instant)> = Cache::builder()
+        // (plat terakhir disimpan utk UNCONFIRMED per kamera, waktu simpan, passage id)
+        let unconfirmed_cache: Cache<i64, (String, std::time::Instant, String)> = Cache::builder()
             .time_to_idle(Duration::from_secs(3600))
             .build();
         // (jumlah vote, pertama terlihat, plat terbaik, confidence terbaik)
@@ -96,8 +96,8 @@ pub fn start_lpr_system(
         let debounce_cache: Cache<(i64, String), std::time::Instant> = Cache::builder()
             .time_to_idle(Duration::from_secs(3600))
             .build();
-        // Satu kendaraan lewat = satu event: plat terakhir yang dikonfirmasi per kamera.
-        let pass_cache: Cache<i64, (String, std::time::Instant)> = Cache::builder()
+        // Satu kendaraan lewat = satu event: plat terakhir + passage id per kamera.
+        let pass_cache: Cache<i64, (String, std::time::Instant, String)> = Cache::builder()
             .time_to_idle(Duration::from_secs(3600))
             .build();
         // Batch kendaraan per kamera: kandidat OCR yang berbeda tetapi berada pada
@@ -151,7 +151,22 @@ pub fn start_lpr_system(
                 corrections_at = std::time::Instant::now();
                 if let Ok(rows) = rt.block_on(
                     sqlx::query_as::<_, (String, String, i64)>(
-                        "SELECT raw, corrected, confirmations FROM plate_corrections WHERE confirmations >= 2",
+                        r#"
+                        WITH counts AS (
+                            SELECT raw, corrected, COUNT(DISTINCT passage_id) AS confirmations
+                            FROM plate_correction_evidence
+                            WHERE raw NOT LIKE '%?%' AND corrected NOT LIKE '%?%'
+                            GROUP BY raw, corrected
+                        )
+                        SELECT raw, corrected, confirmations
+                        FROM counts AS selected
+                        WHERE confirmations >= 3
+                          AND confirmations * 100 >= (
+                              SELECT SUM(all_counts.confirmations) * 90
+                              FROM counts AS all_counts
+                              WHERE all_counts.raw = selected.raw
+                          )
+                        "#,
                     )
                     .fetch_all(&db_pool_corr),
                 ) {
@@ -537,8 +552,18 @@ pub fn start_lpr_system(
                                 candidate.bbox.x2,
                                 candidate.bbox.y2,
                             );
+                            let passage_id = pass_cache
+                                .get(&camera_id)
+                                .filter(|(previous, at, _)| {
+                                    std::time::Instant::now().duration_since(*at).as_secs()
+                                        < crate::config::u64_var("PLATE_PASS_WINDOW_SECS", 12).max(1)
+                                        && plate_distance(previous, &plate) <= 2
+                                })
+                                .map(|(_, _, passage_id)| passage_id)
+                                .unwrap_or_else(|| new_passage_id(camera_id));
                             let event = PlateEvent {
                                 camera_id,
+                                passage_id,
                                 track_id: tracked_box.track_id,
                                 plate: plate.clone(),
                                 raw_text: candidate.raw,
@@ -672,7 +697,7 @@ pub fn start_lpr_system(
                             // Mode monitoring: simpan kandidat single-vote sebagai
                             // UNCONFIRMED (tidak pernah dipakai untuk gate akses).
                             let cooldown_ok = match unconfirmed_cache.get(&camera_id) {
-                                Some((p, at)) => {
+                                Some((p, at, _)) => {
                                     plate_distance(&p, &plate) > 2
                                         || now_instant.duration_since(at).as_secs() >= cooldown_secs
                                 }
@@ -680,7 +705,7 @@ pub fn start_lpr_system(
                             };
                             let already_passed = pass_cache
                                 .get(&camera_id)
-                                .map(|(p, at)| {
+                                .map(|(p, at, _)| {
                                     now_instant.duration_since(at).as_secs() < pass_window
                                         && plate_distance(&p, &plate) <= 2
                                 })
@@ -692,12 +717,24 @@ pub fn start_lpr_system(
                                 && confidence >= unconfirmed_min_conf
                                 && cooldown_ok
                             {
-                                unconfirmed_cache.insert(camera_id, (plate.clone(), now_instant));
+                                let passage_id = unconfirmed_cache
+                                    .get(&camera_id)
+                                    .filter(|(previous, at, _)| {
+                                        now_instant.duration_since(*at).as_secs() < pass_window
+                                            && plate_distance(previous, &plate) <= 2
+                                    })
+                                    .map(|(_, _, passage_id)| passage_id)
+                                    .unwrap_or_else(|| new_passage_id(camera_id));
+                                unconfirmed_cache.insert(
+                                    camera_id,
+                                    (plate.clone(), now_instant, passage_id.clone()),
+                                );
                                 if char_uncertain {
                                     crate::metrics::on_uncertain(camera_id);
                                 }
                                 let event = PlateEvent {
                                     camera_id,
+                                    passage_id,
                                     track_id: tracked_box.track_id,
                                     plate,
                                     raw_text: candidate.raw,
@@ -733,19 +770,27 @@ pub fn start_lpr_system(
 
                         // Satu kendaraan lewat = satu event: varian OCR lain dari
                         // kendaraan yang sama dalam pass_window dianggap duplikat.
-                        if let Some((last_plate, at)) = pass_cache.get(&camera_id) {
+                        if let Some((last_plate, at, passage_id)) = pass_cache.get(&camera_id) {
                             if now_instant.duration_since(at).as_secs() < pass_window
                                 && plate_distance(&last_plate, &plate) <= 2
                             {
                                 // Jendela geser: selama varian kendaraan yang sama masih
                                 // terlihat, ulur waktunya; event baru hanya setelah
                                 // kendaraan hilang dari kamera selama pass_window.
-                                pass_cache.insert(camera_id, (last_plate, now_instant));
+                                pass_cache.insert(camera_id, (last_plate, now_instant, passage_id));
                                 crate::metrics::on_duplicate(camera_id);
                                 continue;
                             }
                         }
-                        pass_cache.insert(camera_id, (plate.clone(), now_instant));
+                        let passage_id = unconfirmed_cache
+                            .get(&camera_id)
+                            .filter(|(previous, at, _)| {
+                                now_instant.duration_since(*at).as_secs() < pass_window
+                                    && plate_distance(previous, &plate) <= 2
+                            })
+                            .map(|(_, _, passage_id)| passage_id)
+                            .unwrap_or_else(|| new_passage_id(camera_id));
+                        pass_cache.insert(camera_id, (plate.clone(), now_instant, passage_id.clone()));
                         debounce_cache.insert((camera_id, plate.clone()), now_instant);
                         crate::metrics::on_vote_confirmed(camera_id);
 
@@ -764,6 +809,7 @@ pub fn start_lpr_system(
                         }
                         let event = PlateEvent {
                             camera_id,
+                            passage_id,
                             track_id: tracked_box.track_id,
                             plate,
                             raw_text: candidate.raw,
@@ -1018,18 +1064,18 @@ pub fn start_lpr_system(
 fn send_finalized_batch(
     batch: PlateBatch<PlateEvent>,
     event_tx: &mpsc::Sender<PlateEvent>,
-    pass_cache: &Cache<i64, (String, std::time::Instant)>,
+    pass_cache: &Cache<i64, (String, std::time::Instant, String)>,
 ) -> bool {
     let result = batch.finish();
     let mut event = result.selected.payload;
     let now = std::time::Instant::now();
-    if let Some((last_plate, at)) = pass_cache.get(&event.camera_id) {
+    if let Some((last_plate, at, _passage_id)) = pass_cache.get(&event.camera_id) {
         if now.duration_since(at).as_secs() < 30 && plate_distance(&last_plate, &event.plate) <= 2 {
             crate::metrics::on_duplicate(event.camera_id);
             return true;
         }
     }
-    pass_cache.insert(event.camera_id, (event.plate.clone(), now));
+    pass_cache.insert(event.camera_id, (event.plate.clone(), now, event.passage_id.clone()));
     if result.uncertain {
         event.detection_status = "UNCERTAIN".to_string();
     }
@@ -1043,11 +1089,20 @@ fn send_finalized_batch(
     event_tx.blocking_send(event).is_ok()
 }
 
+fn new_passage_id(camera_id: i64) -> String {
+    let bytes: [u8; 12] = rand::random();
+    let token = bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("camera-{camera_id}-{token}")
+}
+
 fn flush_due_batches(
     batches: &mut std::collections::HashMap<(i64, u64), PlateBatch<PlateEvent>>,
     now: std::time::Instant,
     event_tx: &mpsc::Sender<PlateEvent>,
-    pass_cache: &Cache<i64, (String, std::time::Instant)>,
+    pass_cache: &Cache<i64, (String, std::time::Instant, String)>,
 ) -> bool {
     let due_ids: Vec<(i64, u64)> = batches
         .iter()
