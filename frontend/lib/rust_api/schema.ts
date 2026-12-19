@@ -105,6 +105,8 @@ export interface PlateRead {
   /** @nullable */
   plate_crop?: string | null;
   /** @nullable */
+  plate_crop_original?: string | null;
+  /** @nullable */
   plate_crop_enhanced?: string | null;
   /** @nullable */
   verification_status?: string | null;

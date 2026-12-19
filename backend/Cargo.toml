@@ -38,6 +38,7 @@ gstreamer-pbutils = "0.25.2"
 reqwest = { version = "0.13.4", features = ["multipart", "query"] }
 aes-gcm = "0.11.0"
 base64 = "0.23.1"
+sha2 = "0.10.9"
 futures = "0.3.33"
 csv = "1.4.0"
 fast_image_resize = "6.1.0"

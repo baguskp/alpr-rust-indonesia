@@ -17,6 +17,7 @@ import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
 import { replaceCorrectionChar } from '@/lib/plate-correction-utils';
 import PerspectiveCropEditor, { type PerspectivePoint } from './PerspectiveCropEditor';
+import { clampRectifyPoints } from './perspective-rectify-utils';
 
 export interface CorrectablePlate {
   id?: number | null;
@@ -25,6 +26,7 @@ export interface CorrectablePlate {
   plate_raw?: string | null;
   raw_scores?: string | null;
   plate_crop?: string | null;
+  plate_crop_original?: string | null;
   snapshot_image?: string | null;
 }
 
@@ -104,9 +106,17 @@ export default function PlateCorrectDialog({
   } | null>(null);
   const [secondOpinionLoading, setSecondOpinionLoading] = useState(false);
   const [secondOpinionError, setSecondOpinionError] = useState<string | null>(null);
-  const [derivedImage, setDerivedImage] = useState<{ mode: 'gray' | 'rectify' | 'esrgan'; url: string } | null>(null);
+  const [derivedImage, setDerivedImage] = useState<{
+    mode: 'gray' | 'rectify' | 'esrgan';
+    url: string;
+    method?: string;
+    score?: number;
+    points?: [number, number][];
+  } | null>(null);
   const [derivedBusy, setDerivedBusy] = useState<'gray' | 'rectify' | 'esrgan' | null>(null);
   const [manualEditor, setManualEditor] = useState(false);
+  const [showRectifyPoints, setShowRectifyPoints] = useState(false);
+  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
     if (!open || !plate) return;
@@ -119,6 +129,8 @@ export default function PlateCorrectDialog({
     setBusy(null);
     setDerivedBusy(null);
     setManualEditor(false);
+    setShowRectifyPoints(false);
+    setImageSize(null);
     setDerivedImage((previous) => {
       if (previous) URL.revokeObjectURL(previous.url);
       return null;
@@ -128,15 +140,19 @@ export default function PlateCorrectDialog({
   const generateDerivedImage = async (
     mode: 'gray' | 'rectify' | 'esrgan',
     points?: PerspectivePoint[],
-  ) => {
-    if (!plate?.id) return;
+  ): Promise<boolean> => {
+    if (!plate?.id) return false;
     setDerivedBusy(mode);
     setError(null);
     try {
-      const result = await AXIOS_INSTANCE.post<{ filename: string }>(
-        `/api/history/${plate.id}/enhance/${mode}`,
-        { points: points?.length === 4 ? points : undefined },
-      );
+      const result = await AXIOS_INSTANCE.post<{
+        filename: string;
+        method?: string;
+        score?: number;
+        points?: [number, number][];
+      }>(`/api/history/${plate.id}/enhance/${mode}`, {
+        points: points?.length === 4 ? points : undefined,
+      });
       const image = await AXIOS_INSTANCE.get<Blob>(
         `/api/snapshot/${encodeURIComponent(result.data.filename)}`,
         { responseType: 'blob' },
@@ -144,10 +160,31 @@ export default function PlateCorrectDialog({
       const url = URL.createObjectURL(image.data);
       setDerivedImage((previous) => {
         if (previous) URL.revokeObjectURL(previous.url);
-        return { mode, url };
+        return {
+          mode,
+          url,
+          method: result.data.method,
+          score: result.data.score,
+          points: result.data.points,
+        };
       });
+      setShowRectifyPoints(false);
+      return true;
     } catch (err) {
-      setError(getErrorMessage(err) || 'Gagal membuat gambar bantuan');
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (mode === 'rectify' && status === 422) {
+        setDerivedImage((previous) => {
+          if (previous) URL.revokeObjectURL(previous.url);
+          return null;
+        });
+        setShowRectifyPoints(false);
+        setError('Sudut plat belum terdeteksi dengan yakin. Gunakan Atur 4 titik.');
+      } else if (mode === 'rectify') {
+        setError('Layanan koreksi perspektif sedang tidak tersedia.');
+      } else {
+        setError(getErrorMessage(err) || 'Gagal membuat gambar bantuan');
+      }
+      return false;
     } finally {
       setDerivedBusy(null);
     }
@@ -183,18 +220,31 @@ export default function PlateCorrectDialog({
     };
   }, [open, plate?.id, plate?.plate_crop]);
 
-  const snapshotName = plate?.plate_crop || plate?.snapshot_image || '';
-  const { data: image, isLoading: imageLoading } = useGetSnapshot(snapshotName);
+  const originalName = plate?.plate_crop_original || plate?.snapshot_image || '';
+  const rectifiedName = plate?.plate_crop || '';
+  const { data: originalImage, isLoading: originalLoading } = useGetSnapshot(originalName);
+  const { data: rectifiedImage } = useGetSnapshot(rectifiedName);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [rectifiedUrl, setRectifiedUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!image) {
+    if (!originalImage) {
       setImageUrl(null);
       return;
     }
-    const url = URL.createObjectURL(image);
+    const url = URL.createObjectURL(originalImage);
     setImageUrl(url);
     return () => URL.revokeObjectURL(url);
-  }, [image]);
+  }, [originalImage]);
+  useEffect(() => {
+    if (!rectifiedImage) {
+      setRectifiedUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(rectifiedImage);
+    setRectifiedUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [rectifiedImage]);
+  const snapshotName = originalName;
 
   const scores = useMemo(() => (plate ? parseRawScores(plate) : []), [plate]);
   const original = useMemo(
@@ -305,18 +355,33 @@ export default function PlateCorrectDialog({
 
         <div className="space-y-3">
           <div className="space-y-2">
-            <div className="flex min-h-24 items-center justify-center overflow-hidden rounded-lg border bg-slate-950 p-2">
-              {imageUrl ? (
-                <img
-                  src={imageUrl}
-                  alt="Crop plat asli"
-                  className="max-h-44 w-auto max-w-full rounded object-contain"
-                />
-              ) : (
-                <span className="text-xs text-slate-500">
-                  {imageLoading || snapshotName ? 'Memuat gambar…' : 'Tidak ada gambar crop'}
-                </span>
-              )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-lg border bg-slate-950 p-2">
+                <p className="mb-1 text-[11px] text-slate-400">Crop asli Rust</p>
+                <div className="flex min-h-24 items-center justify-center overflow-hidden">
+                  {imageUrl ? (
+                    <div className="relative inline-block max-w-full">
+                      <img
+                        src={imageUrl}
+                        alt="Crop plat asli Rust"
+                        className="block max-h-44 w-auto max-w-full rounded object-contain"
+                        onLoad={(event) => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+                      />
+                      {showRectifyPoints && derivedImage?.points?.length === 4 && imageSize && (
+                        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${imageSize.width} ${imageSize.height}`} preserveAspectRatio="none">
+                          <polygon points={clampRectifyPoints(derivedImage.points, imageSize.width, imageSize.height).map(([x, y]) => `${x},${y}`).join(' ')} fill="rgba(34,211,238,.16)" stroke="#22d3ee" strokeWidth={Math.max(1, imageSize.width / 240)} />
+                        </svg>
+                      )}
+                    </div>
+                  ) : <span className="text-xs text-slate-500">{originalLoading || snapshotName ? 'Memuat gambar…' : 'Tidak ada crop asli'}</span>}
+                </div>
+              </div>
+              <div className="rounded-lg border bg-slate-950 p-2">
+                <p className="mb-1 text-[11px] text-slate-400">Crop rectified</p>
+                <div className="flex min-h-24 items-center justify-center overflow-hidden">
+                  {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-44 w-auto max-w-full rounded object-contain" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
+                </div>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -370,14 +435,29 @@ export default function PlateCorrectDialog({
                 busy={derivedBusy === 'rectify'}
                 onCancel={() => setManualEditor(false)}
                 onApply={(points) => {
-                  generateDerivedImage('rectify', points).then(() => setManualEditor(false));
+                  generateDerivedImage('rectify', points).then((success) => {
+                    if (success) setManualEditor(false);
+                  });
                 }}
               />
+            )}
+            {derivedImage?.points?.length === 4 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[11px]"
+                onClick={() => setShowRectifyPoints((value) => !value)}
+              >
+                {showRectifyPoints ? 'Sembunyikan sudut' : 'Tampilkan sudut'}
+              </Button>
             )}
             {derivedImage && (
               <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2">
                 <p className="mb-1 text-[11px] text-muted-foreground">
                   Preview bantuan — gambar asli tetap di atas
+                  {derivedImage.method && ` · metode ${derivedImage.method}`}
+                  {typeof derivedImage.score === 'number' && ` · skor ${(derivedImage.score * 100).toFixed(0)}%`}
                 </p>
                 <img
                   src={derivedImage.url}

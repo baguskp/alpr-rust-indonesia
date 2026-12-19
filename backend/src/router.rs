@@ -1,4 +1,10 @@
-use axum::{extract::DefaultBodyLimit, http::HeaderValue, middleware, Router};
+use axum::{
+    extract::DefaultBodyLimit,
+    http::HeaderValue,
+    middleware,
+    routing::{get, patch, post},
+    Router,
+};
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -29,6 +35,18 @@ pub fn build_router(state: AppState) -> Router {
     };
 
     let public_routes = OpenApiRouter::new()
+        .route(
+            "/api/display/groups/{slug}",
+            get(handlers::get_display_group),
+        )
+        .route(
+            "/api/display/groups/{slug}/events",
+            get(handlers::get_display_events),
+        )
+        .route(
+            "/api/display/groups/{slug}/image/{filename}",
+            get(handlers::get_display_image),
+        )
         .routes(routes!(handlers::websocket_handler))
         .routes(routes!(handlers::login_user))
         .routes(routes!(handlers::health::health))
@@ -66,6 +84,26 @@ pub fn build_router(state: AppState) -> Router {
             handlers::delete_user,
             handlers::get_users
         ))
+        .route(
+            "/api/camera-groups",
+            get(handlers::list_camera_groups).post(handlers::create_camera_group),
+        )
+        .route(
+            "/api/camera-groups/{id}",
+            patch(handlers::update_camera_group).delete(handlers::delete_camera_group),
+        )
+        .route(
+            "/api/camera-groups/{id}/regenerate-token",
+            post(handlers::regenerate_camera_group_token),
+        )
+        .route(
+            "/api/camera-groups/{id}/cameras",
+            get(handlers::list_group_cameras),
+        )
+        .route(
+            "/api/camera-groups/{id}/cameras/{camera_id}",
+            post(handlers::add_camera_to_group).delete(handlers::remove_camera_from_group),
+        )
         .routes(routes!(
             handlers::create_camera,
             handlers::update_camera,

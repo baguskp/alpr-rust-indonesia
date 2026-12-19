@@ -82,6 +82,7 @@ impl FastAlprClient {
             raw_scores,
             raw: response.text,
             confidence: response.confidence,
+            rectified_crop: None,
             bbox: BoundingBox {
                 x1: 0.0,
                 y1: 0.0,
@@ -145,6 +146,7 @@ impl FastAlprClient {
                 raw_scores: vec![score; plate.text.chars().count()],
                 raw: plate.text,
                 confidence: score,
+                rectified_crop: None,
                 bbox: BoundingBox {
                     x1: plate.bbox[0] + ox,
                     y1: plate.bbox[1] + oy,

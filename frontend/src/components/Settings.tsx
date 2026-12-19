@@ -21,6 +21,7 @@ import OcrTrainingSettings from './settings/OcrTrainingSettings';
 import BrandingSettings from './settings/BrandingSettings';
 import StorageSettings from './settings/StorageSettings';
 import UserManagement from './settings/UserManagement';
+import CameraGroupsSettings from './settings/CameraGroupsSettings';
 
 interface Section {
   id: string;
@@ -65,6 +66,13 @@ const SECTIONS: Section[] = [
     hint: 'Webhook, buka gerbang, confidence',
     icon: Zap,
     content: <EngineSettings />,
+  },
+  {
+    id: 'grup-kamera',
+    label: 'Grup Kamera Display',
+    hint: 'Halaman transaksi per timbangan',
+    icon: Palette,
+    content: <CameraGroupsSettings />,
   },
   {
     id: 'tampilan',

@@ -298,11 +298,11 @@ pub async fn test_saved_action_history(
         Option<String>,
     )> = sqlx::query_as(
         r#"
-        SELECT pr.id, pr.plate, pr.camera_id, pr.confidence, pr.plate_crop, pr.timestamp, c.name
+        SELECT pr.id, pr.plate, pr.camera_id, pr.confidence, COALESCE(pr.plate_crop_original, pr.plate_crop), pr.timestamp, c.name
         FROM plate_reads pr
         LEFT JOIN cameras c ON c.id = pr.camera_id
-        WHERE pr.plate_crop IS NOT NULL
-          AND TRIM(pr.plate_crop) <> ''
+        WHERE COALESCE(pr.plate_crop_original, pr.plate_crop) IS NOT NULL
+          AND TRIM(COALESCE(pr.plate_crop_original, pr.plate_crop)) <> ''
         ORDER BY pr.id DESC
         LIMIT ?
         "#,

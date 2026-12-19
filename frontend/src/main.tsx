@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import './App.css'
 import App from './App.tsx'
 import Display from './components/Display.tsx'
+import CameraGroupDisplay from './components/CameraGroupDisplay.tsx'
 import { Toaster } from '@/components/ui/sonner.tsx'
 import { ThemeProvider } from 'next-themes'
 import { useAuthStore } from './store/useAuthStore.ts';
@@ -62,13 +63,15 @@ export const queryClient = new QueryClient({
   },
 })
 
-const isDisplay = window.location.pathname.replace(/\/+$/, '') === '/display'
+const normalizedPath = window.location.pathname.replace(/\/+$/, '')
+const isDisplay = normalizedPath === '/display'
+const isCameraGroupDisplay = normalizedPath.startsWith('/display/group/')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
-        {isDisplay ? <Display /> : <App />}
+        {isCameraGroupDisplay ? <CameraGroupDisplay /> : isDisplay ? <Display /> : <App />}
         <Toaster />
       </ThemeProvider>
     </QueryClientProvider>

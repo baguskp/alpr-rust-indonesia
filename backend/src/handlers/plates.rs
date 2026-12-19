@@ -10,7 +10,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     error::{AppError, AppErrorResponse},
-    lpr::fastalpr::FastAlprClient,
+    lpr::{fastalpr::FastAlprClient, services::snapshot::{RectifyFailure, RectifyResult}},
     models::{PlateRead, User, VerificationStatus, VerifyPlatePayload},
     state::AppState,
 };
@@ -18,6 +18,12 @@ use crate::{
 #[derive(Debug, Serialize, ToSchema)]
 pub struct DerivedImageResponse {
     pub filename: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub points: Option<[[i32; 2]; 4]>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -35,6 +41,7 @@ pub struct DerivedImagePayload {
     responses(
         (status = 200, description = "Derived image generated", body = DerivedImageResponse),
         (status = 400, description = "Invalid mode or image", body = AppErrorResponse),
+        (status = 422, description = "Plate quadrilateral not found with confidence", body = AppErrorResponse),
         (status = 404, description = "History/crop not found", body = AppErrorResponse),
         (status = 401, description = "Unauthorized", body = AppErrorResponse)
     ),
@@ -57,6 +64,7 @@ pub async fn enhance_history_image(
     let safe = crate::validation::validate_snapshot_filename(&crop)
         .map_err(AppError::bad_request)?;
 
+    let mut rectify_metadata: Option<RectifyResult> = None;
     let filename = match mode.trim().to_ascii_lowercase().as_str() {
         "esrgan" => crate::lpr::services::snapshot::upscale_crop_on_demand(
             Some(safe),
@@ -64,13 +72,21 @@ pub async fn enhance_history_image(
         )
         .await
         .ok_or_else(|| AppError::bad_request("Gagal membuat gambar ESRGAN"))?,
-        "rectify" => crate::lpr::services::snapshot::rectify_crop_on_demand(
-            Some(safe),
-            &state.snapshot_dir,
-            payload.points.as_ref(),
-        )
-        .await
-        .ok_or_else(|| AppError::bad_request("Sudut plat tidak cukup jelas untuk diluruskan"))?,
+        "rectify" => {
+            let result = crate::lpr::services::snapshot::rectify_crop_on_demand(
+                Some(safe),
+                &state.snapshot_dir,
+                payload.points.as_ref(),
+            )
+            .await
+            .map_err(|failure| match failure {
+                RectifyFailure::Geometry(message) => AppError::unprocessable(message),
+                RectifyFailure::Service(message) => AppError::internal(message),
+            })?;
+            let filename = result.filename.clone();
+            rectify_metadata = Some(result);
+            filename
+        },
         "gray" => {
             let (filename, encoded) = {
                 let input = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(safe))
@@ -98,7 +114,12 @@ pub async fn enhance_history_image(
         _ => return Err(AppError::bad_request("Mode harus gray, rectify, atau esrgan")),
     };
 
-    Ok(Json(DerivedImageResponse { filename }))
+    Ok(Json(DerivedImageResponse {
+        filename,
+        method: rectify_metadata.as_ref().and_then(|value| value.method.clone()),
+        score: rectify_metadata.as_ref().and_then(|value| value.score),
+        points: rectify_metadata.as_ref().and_then(|value| value.points),
+    }))
 }
 
 
@@ -226,6 +247,7 @@ pub async fn get_history_handler(
             camera_id,
             plate_raw,
             plate_crop,
+            plate_crop_original,
             plate_crop_enhanced,
             is_correct,
             corrected_plate,
@@ -438,8 +460,11 @@ pub async fn verify_plate(
                     && &raw_plate != corrected_plate
                 {
                     sqlx::query(
-                        "INSERT INTO plate_corrections (raw, corrected, hits) VALUES (?, ?, 0) \
-                         ON CONFLICT(raw) DO UPDATE SET corrected = excluded.corrected, \
+                        "INSERT INTO plate_corrections (raw, corrected, hits, confirmations) VALUES (?, ?, 0, 1) \
+                         ON CONFLICT(raw) DO UPDATE SET \
+                         corrected = excluded.corrected, \
+                         confirmations = CASE WHEN plate_corrections.corrected = excluded.corrected \
+                                              THEN plate_corrections.confirmations + 1 ELSE 1 END, \
                          updated_at = CURRENT_TIMESTAMP",
                     )
                     .bind(&raw_plate)
@@ -481,7 +506,7 @@ pub async fn verify_plate(
     let read = sqlx::query_as::<_, PlateRead>(
         r#"
         SELECT id, plate, confidence, snapshot_image, timestamp, was_allowed, camera_id,
-               plate_raw, plate_crop, plate_crop_enhanced, is_correct, corrected_plate, verification_status, verified_at, raw_scores,
+               plate_raw, plate_crop, plate_crop_original, plate_crop_enhanced, is_correct, corrected_plate, verification_status, verified_at, raw_scores,
                detection_status, captured_at, processed_at, created_at,
                processing_latency_ms, queue_latency_ms, engine, ocr_model, bbox, source_timestamp
         FROM plate_reads WHERE id = ?

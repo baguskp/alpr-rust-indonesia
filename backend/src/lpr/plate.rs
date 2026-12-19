@@ -592,13 +592,42 @@ mod tests {
 /// Terapkan kamus koreksi hasil belajar (bacaan OCR salah -> plat benar).
 /// Mengembalikan None bila tidak ada entri atau entri tidak mengubah apa-apa.
 pub fn apply_correction(
-    corrections: &std::collections::HashMap<String, String>,
+    corrections: &std::collections::HashMap<String, (String, i64)>,
     plate: &str,
 ) -> Option<String> {
-    corrections
-        .get(plate)
-        .filter(|c| c.as_str() != plate)
-        .cloned()
+    if let Some((corrected, confirmations)) = corrections.get(plate) {
+        if *confirmations >= 2 && corrected != plate {
+            return Some(corrected.clone());
+        }
+    }
+
+    // Conservative fuzzy fallback for one-character OCR errors. Apply only when
+    // there is exactly one supported mapping at edit distance 1.
+    let mut matches = corrections.iter().filter_map(|(raw, (corrected, confirmations))| {
+        (*confirmations >= 2 && levenshtein_distance(raw, plate) == 1 && raw != plate)
+            .then_some(corrected)
+    });
+    let Some(candidate) = matches.next() else { return None };
+    if matches.next().is_some() || candidate == plate {
+        return None;
+    }
+    Some(candidate.clone())
+}
+
+fn levenshtein_distance(left: &str, right: &str) -> usize {
+    let mut row: Vec<usize> = (0..=right.len()).collect();
+    for (i, left_char) in left.chars().enumerate() {
+        let mut next = vec![i + 1; right.len() + 1];
+        for (j, right_char) in right.chars().enumerate() {
+            next[j + 1] = if left_char == right_char {
+                row[j]
+            } else {
+                1 + row[j].min(row[j + 1]).min(next[j])
+            };
+        }
+        row = next;
+    }
+    row[right.len()]
 }
 
 #[cfg(test)]
@@ -607,15 +636,25 @@ mod correction_tests {
     use std::collections::HashMap;
 
     #[test]
-    fn applies_learned_correction_only_when_needed() {
+    fn applies_learned_correction_only_after_two_confirmations() {
         let mut map = HashMap::new();
-        map.insert("G7673TCA".to_string(), "B7673TDA".to_string());
-        map.insert("W3007CH".to_string(), "W3007CH".to_string());
+        map.insert("G7673TCA".to_string(), ("B7673TDA".to_string(), 2));
+        map.insert("W3007CH".to_string(), ("W3007CH".to_string(), 2));
         assert_eq!(
             apply_correction(&map, "G7673TCA").as_deref(),
             Some("B7673TDA")
         );
         assert_eq!(apply_correction(&map, "W3007CH"), None); // identik -> abaikan
         assert_eq!(apply_correction(&map, "L5255T"), None); // tidak ada di kamus
+    }
+
+    #[test]
+    fn fuzzy_correction_requires_one_unique_close_mapping() {
+        let mut map = HashMap::new();
+        map.insert("B1234O".to_string(), ("B1234D".to_string(), 2));
+        assert_eq!(apply_correction(&map, "B12340").as_deref(), Some("B1234D"));
+
+        map.insert("B1234I".to_string(), ("B1234L".to_string(), 2));
+        assert_eq!(apply_correction(&map, "B1234O"), None); // konflik, jangan menebak
     }
 }
