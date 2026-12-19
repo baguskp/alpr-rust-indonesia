@@ -192,6 +192,14 @@ pub enum RectifyFailure {
     Service(String),
 }
 
+impl std::fmt::Display for RectifyFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Geometry(message) | Self::Service(message) => formatter.write_str(message),
+        }
+    }
+}
+
 /// Rectify crop di memori sebelum OCR. Tidak menulis file dan gagal dengan aman.
 pub async fn rectify_image_for_ocr(image: &DynamicImage) -> Result<DynamicImage, RectifyFailure> {
     let encoded = Encoder::from_image(image)

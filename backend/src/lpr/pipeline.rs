@@ -151,6 +151,10 @@ impl LprPipeline {
         let Ok((text, scores)) = self.recognizer.recognize(ocr_crop) else {
             return None;
         };
+        if text.trim().is_empty() {
+            counters.ocr_empty += 1;
+            return None;
+        }
         counters.ocr_ok += 1;
         let confidence = if scores.is_empty() {
             0.0

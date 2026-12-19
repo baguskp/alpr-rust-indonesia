@@ -139,6 +139,7 @@ pub fn start_lpr_system(
             let Some((camera_id, roi, excludes, frame)) = next else {
                 break;
             };
+            crate::metrics::on_queue_depth(camera_id, frame_rx.len());
 
             if !flush_due_batches(&mut plate_batches, std::time::Instant::now(), &event_tx, &pass_cache) {
                 break;
@@ -224,9 +225,19 @@ pub fn start_lpr_system(
                                 counters.ocr_attempted += 1;
                                 // OCR kembali memakai crop asli; rectified tetap dibuat untuk evidence.
                                 let evidence_crop = if crate::config::bool_var("RECTIFY_ENABLED", true) {
+                                    crate::metrics::on_rectify_attempt(camera_id);
                                     match rt.block_on(snapshot::rectify_image_for_ocr(&crop)) {
-                                        Ok(rectified) => rectified,
+                                        Ok(rectified) => {
+                                            crate::metrics::on_rectify_success(camera_id);
+                                            rectified
+                                        }
                                         Err(error) => {
+                                            let message = error.to_string();
+                                            if message.contains("timeout") {
+                                                crate::metrics::on_rectify_timeout(camera_id);
+                                            } else {
+                                                crate::metrics::on_rectify_rejected(camera_id);
+                                            }
                                             tracing::debug!(
                                                 "[RECTIFY] FastALPR evidence fallback ke crop asli: {:?}",
                                                 error
@@ -297,6 +308,7 @@ pub fn start_lpr_system(
                                 Ok((candidates, tile_counters)) => {
                                     counters.ocr_attempted += tile_counters.ocr_attempted;
                                     counters.ocr_ok += tile_counters.ocr_ok;
+                                    counters.ocr_empty += tile_counters.ocr_empty;
                                     counters.normalize_rejected += tile_counters.normalize_rejected;
                                     for sample in tile_counters.rejected_samples {
                                         if counters.rejected_samples.len() < 5 {
@@ -330,9 +342,19 @@ pub fn start_lpr_system(
                             frame.height,
                             roi,
                             |crop| {
+                                crate::metrics::on_rectify_attempt(camera_id);
                                 match rt.block_on(snapshot::rectify_image_for_ocr(crop)) {
-                                    Ok(rectified) => Some(rectified),
+                                    Ok(rectified) => {
+                                        crate::metrics::on_rectify_success(camera_id);
+                                        Some(rectified)
+                                    }
                                     Err(error) => {
+                                        let message = error.to_string();
+                                        if message.contains("timeout") {
+                                            crate::metrics::on_rectify_timeout(camera_id);
+                                        } else {
+                                            crate::metrics::on_rectify_rejected(camera_id);
+                                        }
                                         tracing::debug!("[RECTIFY] evidence fallback ke crop asli: {:?}", error);
                                         None
                                     }
@@ -671,6 +693,9 @@ pub fn start_lpr_system(
                                 && cooldown_ok
                             {
                                 unconfirmed_cache.insert(camera_id, (plate.clone(), now_instant));
+                                if char_uncertain {
+                                    crate::metrics::on_uncertain(camera_id);
+                                }
                                 let event = PlateEvent {
                                     camera_id,
                                     track_id: tracked_box.track_id,
@@ -734,6 +759,9 @@ pub fn start_lpr_system(
                         // plate, raw, skor, confidence, bbox & crop harus dari kandidat
                         // yang sama (frame saat ini). Sebelumnya `best_plate` dari frame
                         // lain bisa berbeda -> baris tidak sinkron (plate != raw).
+                        if char_uncertain {
+                            crate::metrics::on_uncertain(camera_id);
+                        }
                         let event = PlateEvent {
                             camera_id,
                             track_id: tracked_box.track_id,
@@ -818,6 +846,7 @@ pub fn start_lpr_system(
                                 )
                                 .await
                             } else {
+                                crate::metrics::on_rectify_attempt(event_for_db.camera_id);
                                 match snapshot::rectify_crop_on_demand(
                                     original_crop_path.as_deref(),
                                     &snapshot_dir,
@@ -825,8 +854,17 @@ pub fn start_lpr_system(
                                 )
                                 .await
                                 {
-                                    Ok(result) => Some(result.filename),
+                                    Ok(result) => {
+                                        crate::metrics::on_rectify_success(event_for_db.camera_id);
+                                        Some(result.filename)
+                                    }
                                     Err(error) => {
+                                        let message = error.to_string();
+                                        if message.contains("timeout") {
+                                            crate::metrics::on_rectify_timeout(event_for_db.camera_id);
+                                        } else {
+                                            crate::metrics::on_rectify_rejected(event_for_db.camera_id);
+                                        }
                                         tracing::debug!("[RECTIFY] fallback ke crop asli: {:?}", error);
                                         None
                                     }

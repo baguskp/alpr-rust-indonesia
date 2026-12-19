@@ -86,7 +86,14 @@ pub struct CameraMetrics {
     pub normalized_ok: AtomicU64,
     pub ocr_attempted: AtomicU64,
     pub ocr_ok: AtomicU64,
+    pub ocr_empty: AtomicU64,
     pub ocr_conf_rejected: AtomicU64,
+    pub rectify_attempted: AtomicU64,
+    pub rectify_success: AtomicU64,
+    pub rectify_rejected: AtomicU64,
+    pub rectify_timeout: AtomicU64,
+    pub uncertain_reads: AtomicU64,
+    pub queue_depth: AtomicU64,
     pub normalize_rejected: AtomicU64,
     pub vote_pending: AtomicU64,
     pub vote_confirmed: AtomicU64,
@@ -172,6 +179,7 @@ pub fn on_candidates(camera_id: i64, accepted: u64, stats: &EngineCounters) {
         .ocr_attempted
         .fetch_add(stats.ocr_attempted, Ordering::Relaxed);
     metrics.ocr_ok.fetch_add(stats.ocr_ok, Ordering::Relaxed);
+    metrics.ocr_empty.fetch_add(stats.ocr_empty, Ordering::Relaxed);
     metrics
         .normalize_rejected
         .fetch_add(stats.normalize_rejected, Ordering::Relaxed);
@@ -181,6 +189,7 @@ pub fn on_candidates(camera_id: i64, accepted: u64, stats: &EngineCounters) {
 pub struct EngineCounters {
     pub ocr_attempted: u64,
     pub ocr_ok: u64,
+    pub ocr_empty: u64,
     pub normalize_rejected: u64,
     /// Contoh teks yang ditolak normalisasi (maks 5 per frame).
     pub rejected_samples: Vec<(String, f32)>,
@@ -226,6 +235,42 @@ pub fn rejections_json() -> Value {
 pub fn on_conf_rejected(camera_id: i64) {
     camera(camera_id)
         .ocr_conf_rejected
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_uncertain(camera_id: i64) {
+    camera(camera_id)
+        .uncertain_reads
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_queue_depth(camera_id: i64, depth: usize) {
+    camera(camera_id)
+        .queue_depth
+        .store(depth as u64, Ordering::Relaxed);
+}
+
+pub fn on_rectify_attempt(camera_id: i64) {
+    camera(camera_id)
+        .rectify_attempted
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_rectify_success(camera_id: i64) {
+    camera(camera_id)
+        .rectify_success
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_rectify_rejected(camera_id: i64) {
+    camera(camera_id)
+        .rectify_rejected
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_rectify_timeout(camera_id: i64) {
+    camera(camera_id)
+        .rectify_timeout
         .fetch_add(1, Ordering::Relaxed);
 }
 
@@ -420,7 +465,14 @@ pub fn camera_json(id: i64, metrics: &CameraMetrics) -> Value {
         "normalized_ok": metrics.normalized_ok.load(Ordering::Relaxed),
         "ocr_attempted": metrics.ocr_attempted.load(Ordering::Relaxed),
         "ocr_ok": metrics.ocr_ok.load(Ordering::Relaxed),
+        "ocr_empty": metrics.ocr_empty.load(Ordering::Relaxed),
         "ocr_conf_rejected": metrics.ocr_conf_rejected.load(Ordering::Relaxed),
+        "rectify_attempted": metrics.rectify_attempted.load(Ordering::Relaxed),
+        "rectify_success": metrics.rectify_success.load(Ordering::Relaxed),
+        "rectify_rejected": metrics.rectify_rejected.load(Ordering::Relaxed),
+        "rectify_timeout": metrics.rectify_timeout.load(Ordering::Relaxed),
+        "uncertain_reads": metrics.uncertain_reads.load(Ordering::Relaxed),
+        "queue_depth": metrics.queue_depth.load(Ordering::Relaxed),
         "normalize_rejected": metrics.normalize_rejected.load(Ordering::Relaxed),
         "vote_pending": metrics.vote_pending.load(Ordering::Relaxed),
         "vote_confirmed": metrics.vote_confirmed.load(Ordering::Relaxed),
@@ -459,6 +511,11 @@ pub fn funnel_json() -> Value {
         .unwrap_or_default();
 
     let sum = |f: fn(&CameraMetrics) -> u64| cameras.iter().map(|m| f(m)).sum::<u64>();
+    let queue_depth = cameras
+        .iter()
+        .map(|metrics| metrics.queue_depth.load(Ordering::Relaxed))
+        .max()
+        .unwrap_or(0);
 
     json!({
         // frame level
@@ -471,7 +528,14 @@ pub fn funnel_json() -> Value {
         "normalized_ok": sum(|m| m.normalized_ok.load(Ordering::Relaxed)),
         "ocr_attempted": sum(|m| m.ocr_attempted.load(Ordering::Relaxed)),
         "ocr_successful": sum(|m| m.ocr_ok.load(Ordering::Relaxed)),
+        "ocr_empty": sum(|m| m.ocr_empty.load(Ordering::Relaxed)),
         "ocr_confidence_rejected": sum(|m| m.ocr_conf_rejected.load(Ordering::Relaxed)),
+        "rectify_attempted": sum(|m| m.rectify_attempted.load(Ordering::Relaxed)),
+        "rectify_success": sum(|m| m.rectify_success.load(Ordering::Relaxed)),
+        "rectify_rejected": sum(|m| m.rectify_rejected.load(Ordering::Relaxed)),
+        "rectify_timeout": sum(|m| m.rectify_timeout.load(Ordering::Relaxed)),
+        "uncertain_reads": sum(|m| m.uncertain_reads.load(Ordering::Relaxed)),
+        "queue_depth": queue_depth,
         "normalization_rejected": sum(|m| m.normalize_rejected.load(Ordering::Relaxed)),
         "voting_pending": sum(|m| m.vote_pending.load(Ordering::Relaxed)),
         "voting_confirmed": sum(|m| m.vote_confirmed.load(Ordering::Relaxed)),
@@ -565,6 +629,23 @@ mod tests {
 
         assert!(camera(id).last_error.read().unwrap().is_none());
         forget(id);
+    }
+
+    #[test]
+    fn exposes_phase_zero_observation_counters() {
+        let metrics = CameraMetrics::default();
+        metrics.ocr_empty.fetch_add(2, Ordering::Relaxed);
+        metrics.rectify_attempted.fetch_add(3, Ordering::Relaxed);
+        metrics.rectify_timeout.fetch_add(1, Ordering::Relaxed);
+        metrics.uncertain_reads.fetch_add(4, Ordering::Relaxed);
+        metrics.queue_depth.store(5, Ordering::Relaxed);
+
+        let json = camera_json(9104, &metrics);
+        assert_eq!(json["ocr_empty"], 2);
+        assert_eq!(json["rectify_attempted"], 3);
+        assert_eq!(json["rectify_timeout"], 1);
+        assert_eq!(json["uncertain_reads"], 4);
+        assert_eq!(json["queue_depth"], 5);
     }
 
     #[test]

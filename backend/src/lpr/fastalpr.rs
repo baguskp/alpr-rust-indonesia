@@ -124,6 +124,10 @@ impl FastAlprClient {
 
         for plate in response.plates {
             counters.ocr_attempted += 1;
+            if plate.text.trim().is_empty() {
+                counters.ocr_empty += 1;
+                continue;
+            }
             // Teks dari sidecar masih mentah; hanya yang berbentuk plat RI dipakai.
             let Some(normalized) = crate::lpr::plate::normalize_plate(&plate.text) else {
                 counters.normalize_rejected += 1;
