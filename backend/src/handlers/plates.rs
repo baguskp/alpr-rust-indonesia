@@ -684,6 +684,12 @@ pub async fn verify_plate(
                     .execute(&mut *tx)
                     .await
                     .map_err(|e| AppError::internal(e.to_string()))?;
+                } else {
+                    sqlx::query("DELETE FROM plate_correction_evidence WHERE plate_read_id = ?")
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| AppError::internal(e.to_string()))?;
                 }
             }
         } else {
