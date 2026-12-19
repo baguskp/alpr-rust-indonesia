@@ -30,16 +30,18 @@ Windows 10/11 + GPU NVIDIA (driver terpasang), Python 3.12, Git, internet.
      -DatasetZip D:\Downloads\dataset_ocr.zip
    ```
    `-DatasetZip` opsional; tanpa itu script membuat dataset sintetis 500 gambar sebagai contoh.
-3. (Opsional) Buat launcher sekali:
+3. Jalankan `trainer.exe`. Pada komputer baru, EXE akan menawarkan instalasi Python
+   melalui `winget`, membuat environment trainer, dan menjalankan setup dependency
+   otomatis. Proses pertama membutuhkan internet dan bisa cukup lama.
+4. (Opsional) Build ulang launcher dari source; hanya perlu Go 1.23+:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\build_trainer_exe.ps1
    ```
-   Pastikan Go 1.23+ terpasang.
-4. Jalankan `trainer.exe` atau script lama. Launcher menawarkan CPU/CUDA/ROCm,
+5. Jalankan `trainer.exe` atau script lama. Launcher menawarkan CPU/CUDA/ROCm,
    mendeteksi dukungan lokal, menjalankan trainer, lalu membuka dashboard ALPR
    (`http://localhost:8888`) untuk status training. API trainer tetap berjalan di
    `http://127.0.0.1:8890`. AMD Windows diberi peringatan dan memakai CPU untuk training.
-5. Buka dashboard → **Settings → Pelatihan Model OCR**:
+6. Buka dashboard → **Settings → Pelatihan Model OCR**:
    - tombol **Mulai latih** (pantau epoch/akurasi/log),
    - setelah selesai otomatis ekspor `rec_plat.onnx`,
    - tombol **Pasang model ini** (backend copy + restart otomatis).

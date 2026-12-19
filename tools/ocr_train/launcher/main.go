@@ -52,8 +52,52 @@ func defaultPython() string {
 		if p := `D:\alpr_ocr_venv\Scripts\python.exe`; fileExists(p) {
 			return p
 		}
+		for _, p := range []string{os.Getenv("LOCALAPPDATA") + `\Programs\Python\Python312\python.exe`, `C:\Program Files\Python312\python.exe`} {
+			if fileExists(p) {
+				return p
+			}
+		}
 	}
 	return "python"
+}
+
+func installPython() (string, error) {
+	if runtime.GOOS != "windows" {
+		return "", errors.New("Python belum terpasang; install Python 3.12 terlebih dahulu")
+	}
+	fmt.Println("Python tidak ditemukan. Menginstal Python 3.12 dengan winget...")
+	cmd := exec.Command("winget", "install", "--id", "Python.Python.3.12", "--scope", "user", "--accept-package-agreements", "--accept-source-agreements")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("instalasi Python gagal: %w", err)
+	}
+	for _, p := range []string{os.Getenv("LOCALAPPDATA") + `\Programs\Python\Python312\python.exe`, `C:\Program Files\Python312\python.exe`} {
+		if fileExists(p) {
+			return p, nil
+		}
+	}
+	return "", errors.New("Python terinstal tetapi executable belum ditemukan; buka terminal baru lalu ulangi")
+}
+
+func ensureSetup(python, device, workdir, venv string) (string, error) {
+	if fileExists(filepath.Join(venv, "Scripts", "python.exe")) {
+		return filepath.Join(venv, "Scripts", "python.exe"), nil
+	}
+	setup := filepath.Join(executableDir(), "scripts", "setup.ps1")
+	if !fileExists(setup) {
+		return "", errors.New("setup.ps1 tidak ditemukan di paket trainer")
+	}
+	fmt.Println("Environment trainer belum ada. Menjalankan setup otomatis; proses pertama dapat lama...")
+	cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", setup, "-WorkDir", workdir, "-VenvDir", venv, "-Device", device, "-PythonPath", python)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("setup trainer gagal: %w", err)
+	}
+	result := filepath.Join(venv, "Scripts", "python.exe")
+	if !fileExists(result) {
+		return "", errors.New("setup selesai tetapi Python environment tidak ditemukan")
+	}
+	return result, nil
 }
 func executableDir() string {
 	path, err := os.Executable()
@@ -233,6 +277,7 @@ func main() {
 	python := flag.String("python", defaultPython(), "path Python/venv executable")
 	trainer := flag.String("trainer", defaultTrainer(), "path trainer_server.py")
 	workdir := flag.String("workdir", "D:/alpr_ocr_work", "folder kerja trainer")
+	venv := flag.String("venv", "D:/alpr_ocr_venv", "folder Python environment trainer")
 	port := flag.Int("port", 8890, "port web lokal")
 	flag.Parse()
 	device, err := chooseDevice(*deviceFlag)
@@ -241,9 +286,24 @@ func main() {
 		os.Exit(2)
 	}
 	fmt.Println(deviceNotice(device, runtime.GOOS))
+	pythonPath := *python
+	if _, err := exec.LookPath(pythonPath); err != nil && !fileExists(pythonPath) {
+		pythonPath, err = installPython()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			pauseOnError()
+			os.Exit(1)
+		}
+	}
+	pythonPath, err = ensureSetup(pythonPath, device, *workdir, *venv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		pauseOnError()
+		os.Exit(1)
+	}
 	trainerPort := *port + 1
 	trainerArgs := []string{*trainer, "--workdir", *workdir, "--port", fmt.Sprint(trainerPort), "--no-autostart"}
-	cmd := exec.Command(*python, trainerArgs...)
+	cmd := exec.Command(pythonPath, trainerArgs...)
 	cmd.Env = append(os.Environ(), "TRAINER_DEVICE="+device)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

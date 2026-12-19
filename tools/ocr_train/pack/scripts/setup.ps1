@@ -1,24 +1,30 @@
 param(
   [string]$WorkDir = "D:\alpr_ocr_work",
   [string]$VenvDir = "D:\alpr_ocr_venv",
-  [string]$DatasetZip = ""
+  [string]$DatasetZip = "",
+  [ValidateSet("cpu", "cuda", "rocm")][string]$Device = "cuda",
+  [string]$PythonPath = ""
 )
 $ErrorActionPreference = "Stop"
 $PackDir = Split-Path -Parent $PSScriptRoot
 Write-Host "== 1/6 venv =="
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
 if (-not (Test-Path "$VenvDir\Scripts\python.exe")) {
-  $base = Get-Command python -ErrorAction SilentlyContinue
-  if (-not $base) { throw "Python tidak ditemukan di PATH (butuh Python 3.12)" }
-  python -m venv $VenvDir
+  if ($PythonPath) { $base = Get-Command $PythonPath -ErrorAction SilentlyContinue } else { $base = Get-Command python -ErrorAction SilentlyContinue }
+  if (-not $base) { throw "Python tidak ditemukan (butuh Python 3.12)" }
+  & $base.Source -m venv $VenvDir
 }
 $py = "$VenvDir\Scripts\python.exe"
 
 Write-Host "== 2/6 paket Python =="
 & $py -m pip install -q --upgrade pip setuptools
 & $py -m pip install -q "numpy==1.26.4" requests visualdl imgaug pyclipper lmdb rapidfuzz shapely scikit-image pyyaml attrdict3 onnxruntime pillow tqdm "paddle2onnx==1.3.1"
-& $py -m pip install -q paddlepaddle-gpu==2.6.2.post120 --index-url https://www.paddlepaddle.org.cn/packages/stable/cu120/
-& $py -m pip install -q nvidia-cuda-runtime-cu12==12.0.146 nvidia-cublas-cu12==12.0.2.224 nvidia-cufft-cu12==11.0.1.95 nvidia-curand-cu12==10.3.1.124 nvidia-cusolver-cu12==11.4.3.1 nvidia-cusparse-cu12==12.0.1.140 nvidia-cuda-nvrtc-cu12==12.0.140 nvidia-cudnn-cu12==8.9.7.29
+if ($Device -eq "cpu") {
+  & $py -m pip install -q paddlepaddle==2.6.2
+} else {
+  & $py -m pip install -q paddlepaddle-gpu==2.6.2.post120 --index-url https://www.paddlepaddle.org.cn/packages/stable/cu120/
+  & $py -m pip install -q nvidia-cuda-runtime-cu12==12.0.146 nvidia-cublas-cu12==12.0.2.224 nvidia-cufft-cu12==11.0.1.95 nvidia-curand-cu12==10.3.1.124 nvidia-cusolver-cu12==11.4.3.1 nvidia-cusparse-cu12==12.0.1.140 nvidia-cuda-nvrtc-cu12==12.0.140 nvidia-cudnn-cu12==8.9.7.29
+}
 
 Write-Host "== 3/6 DLL CUDA/cuDNN (sitecustomize) =="
 $site = & $py -c "import site; print(site.getsitepackages()[0])"
