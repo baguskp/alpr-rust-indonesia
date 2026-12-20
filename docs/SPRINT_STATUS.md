@@ -10,7 +10,7 @@
 
 ## Stage B — offline YOLO character OCR
 
-Stage B tooling is **in progress**: verified manifest export, reviewed annotation validation,
+Stage B tooling is **complete; the experiment is data-blocked**: verified manifest export, reviewed annotation validation,
 conservative geometry decoding, passage-safe splitting, bounded augmentation, ONNX contract
 validation, and comparative benchmark tooling are implemented and covered by Python tests.
 The experiment remains offline-only; no character model is installed or selected by VISTA.
