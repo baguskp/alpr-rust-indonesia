@@ -38,6 +38,17 @@ latency claim and does not recommend a production model.
 Production model directory still contains only the existing plate/Sequence OCR artifacts; no
 `plate_character_detector.onnx` was added or selected.
 
+## Current data snapshot
+
+The live read-only export was run from the backend volumes into a temporary offline pack
+(not committed to the repository): **1,140 verified crop variants**, **834 passages**, and
+**263 normalized plate labels**. It contains 305 native and 835 rectified variants. The
+passage-safe split produced 797 train, 171 validation, and 172 test rows.
+
+Character annotation status is still **0 verified boxes**; an `annotation_review.csv` queue
+with 1,140 rows was prepared, but no equal-width or automatically inferred boxes were
+accepted as labels.
+
 ## Blocking items
 
 1. Build a manually reviewed character-box dataset from operator-verified crops. Full-plate
