@@ -5,7 +5,8 @@
 This increment improves three bounded runtime behaviors without replacing a production
 model:
 
-- plate batches carry a bounded crop-quality score and use it when selecting evidence;
+- plate batches and the standard multi-frame vote path carry a bounded crop-quality score and
+  use it when selecting evidence;
 - tracker matching assigns the highest-IoU pairs globally, instead of depending on detector
   output order;
 - `tools/replay_acceptance.py` scores a labeled ground-truth/event replay.
@@ -16,7 +17,7 @@ the sidecar response does not expose the source crop.
 
 ## Acceptance criteria
 
-- A higher-quality frame wins when plate support is tied.
+- A higher-quality frame wins when plate support is tied or a vote is confirmed.
 - Two overlapping tracks retain their IDs when detections arrive in an ambiguous order.
 - Replay output includes capture, exact, duplicate, and false-positive rates.
 - No field-accuracy claim is made without a labeled replay or field dataset.

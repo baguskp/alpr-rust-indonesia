@@ -13,6 +13,20 @@ use crate::lpr::tracker::Tracker;
 use crate::lpr::services::{db, gate, snapshot};
 use crate::models::{DetectionUpdate, PlateEvent, PlateRead, VideoFrame};
 
+#[derive(Clone)]
+struct VoteState {
+    count: u32,
+    first_seen: std::time::Instant,
+    best_plate: String,
+    best_confidence: f32,
+    best_quality: f32,
+    best_event: PlateEvent,
+}
+
+fn is_better_vote(quality: f32, confidence: f32, best_quality: f32, best_confidence: f32) -> bool {
+    quality > best_quality || (quality == best_quality && confidence > best_confidence)
+}
+
 pub fn start_lpr_system(
     mut frame_rx: mpsc::Receiver<(
         i64,
@@ -89,8 +103,9 @@ pub fn start_lpr_system(
         let unconfirmed_cache: Cache<i64, (String, std::time::Instant, String)> = Cache::builder()
             .time_to_idle(Duration::from_secs(3600))
             .build();
-        // (jumlah vote, pertama terlihat, plat terbaik, confidence terbaik)
-        let votes: Cache<(i64, String), (u32, std::time::Instant, String, f32)> = Cache::builder()
+        // Vote state menyimpan evidence dari frame dengan kualitas terbaik.
+        let votes: Cache<(i64, String), VoteState> = Cache::builder()
+            .max_capacity(1024)
             .time_to_idle(Duration::from_secs(3600))
             .build();
         let debounce_cache: Cache<(i64, String), std::time::Instant> = Cache::builder()
@@ -645,58 +660,96 @@ pub fn start_lpr_system(
                             }
                         }
 
+                        let quality = candidate.quality;
+                        let observation = PlateEvent {
+                            camera_id,
+                            passage_id: String::new(),
+                            track_id: tracked_box.track_id,
+                            plate: plate.clone(),
+                            raw_text: candidate.raw.clone(),
+                            raw_scores: candidate.raw_scores.clone(),
+                            confidence,
+                            rectified_crop: candidate.rectified_crop.clone(),
+                            bbox: (
+                                candidate.bbox.x1,
+                                candidate.bbox.y1,
+                                candidate.bbox.x2,
+                                candidate.bbox.y2,
+                            ),
+                            frame: frame.clone(),
+                            captured_at: frame.captured_at,
+                            processed_at: chrono::Utc::now(),
+                            queue_latency_ms,
+                            processing_latency_ms,
+                            engine: engine_name.to_string(),
+                            ocr_model: Some(ocr_model_id.clone()),
+                            detection_status: if char_uncertain {
+                                "UNCERTAIN".to_string()
+                            } else {
+                                "CONFIRMED".to_string()
+                            },
+                        };
+
                         // Voting fuzzy: OCR sering berubah 1-2 huruf antar frame untuk
                         // plat yang sama (B/G, C/D, 7/4). Gabungkan kandidat mirip
                         // (jarak edit <= 2) dalam jendela vote supaya tidak tiap varian
                         // menjadi "plat baru".
-                        let mut group: Option<(
-                            (i64, String),
-                            u32,
-                            std::time::Instant,
-                            String,
-                            f32,
-                        )> = None;
-                        for (k, (count, first, best_plate, best_conf)) in votes.iter() {
+                        let mut group: Option<((i64, String), VoteState)> = None;
+                        for (k, state) in votes.iter() {
                             if k.0 != camera_id
-                                || now_instant.duration_since(first).as_secs() >= vote_window
+                                || now_instant.duration_since(state.first_seen).as_secs() >= vote_window
                             {
                                 continue;
                             }
                             if plate_distance(&k.1, &plate) <= 2
-                                || plate_distance(&best_plate, &plate) <= 2
+                                || plate_distance(&state.best_plate, &plate) <= 2
                             {
-                                group = Some((
-                                    (*k).clone(),
-                                    count,
-                                    first,
-                                    best_plate.clone(),
-                                    best_conf,
-                                ));
+                                group = Some(((*k).clone(), state.clone()));
                                 break;
                             }
                         }
 
-                        let (key, prev_count, first_seen, prev_best_plate, prev_best_conf) =
-                            match group {
-                                Some((k, count, first, best_plate, best_conf)) => {
-                                    (k, count, first, best_plate, best_conf)
-                                }
-                                None => (
-                                    (camera_id, plate.clone()),
-                                    0,
-                                    now_instant,
-                                    plate.clone(),
-                                    confidence,
-                                ),
+                        let (key, previous) = group.unwrap_or_else(|| {
+                            (
+                                (camera_id, plate.clone()),
+                                VoteState {
+                                    count: 0,
+                                    first_seen: now_instant,
+                                    best_plate: plate.clone(),
+                                    best_confidence: confidence,
+                                    best_quality: quality,
+                                    best_event: observation.clone(),
+                                },
+                            )
+                        });
+                        let seen = previous.count + 1;
+                        let (best_plate, best_confidence, best_quality, best_event) =
+                            if is_better_vote(
+                                quality,
+                                confidence,
+                                previous.best_quality,
+                                previous.best_confidence,
+                            ) {
+                                (plate.clone(), confidence, quality, observation.clone())
+                            } else {
+                                (
+                                    previous.best_plate.clone(),
+                                    previous.best_confidence,
+                                    previous.best_quality,
+                                    previous.best_event.clone(),
+                                )
                             };
-                        let seen = prev_count + 1;
-                        // Plat pemenang = yang confidence-nya tertinggi di kelompok ini.
-                        let (best_plate, best_conf) = if confidence > prev_best_conf {
-                            (plate.clone(), confidence)
-                        } else {
-                            (prev_best_plate, prev_best_conf)
-                        };
-                        votes.insert(key, (seen, first_seen, best_plate.clone(), best_conf));
+                        votes.insert(
+                            key,
+                            VoteState {
+                                count: seen,
+                                first_seen: previous.first_seen,
+                                best_plate: best_plate.clone(),
+                                best_confidence,
+                                best_quality,
+                                best_event: best_event.clone(),
+                            },
+                        );
                         if seen < min_votes {
                             crate::metrics::on_vote_pending(camera_id);
                             tracing::debug!(
@@ -745,35 +798,14 @@ pub fn start_lpr_system(
                                 if char_uncertain {
                                     crate::metrics::on_uncertain(camera_id);
                                 }
-                                let event = PlateEvent {
-                                    camera_id,
-                                    passage_id,
-                                    track_id: tracked_box.track_id,
-                                    plate,
-                                    raw_text: candidate.raw,
-                                    raw_scores: candidate.raw_scores,
-                                    confidence,
-                                    rectified_crop: candidate.rectified_crop.clone(),
-                                    bbox: (
-                                        candidate.bbox.x1,
-                                        candidate.bbox.y1,
-                                        candidate.bbox.x2,
-                                        candidate.bbox.y2,
-                                    ),
-                                    frame: frame.clone(),
-                                    captured_at: frame.captured_at,
-                                    processed_at: chrono::Utc::now(),
-                                    queue_latency_ms,
-                                    processing_latency_ms,
-                                    engine: engine_name.to_string(),
-                                    ocr_model: Some(ocr_model_id.clone()),
-                                    detection_status: if char_uncertain {
-                                        "UNCERTAIN"
-                                    } else {
-                                        "UNCONFIRMED"
-                                    }
-                                    .to_string(),
-                                };
+                                let mut event = observation.clone();
+                                event.passage_id = passage_id;
+                                event.detection_status = if char_uncertain {
+                                    "UNCERTAIN"
+                                } else {
+                                    "UNCONFIRMED"
+                                }
+                                .to_string();
                                 if event_tx.blocking_send(event).is_err() {
                                     break;
                                 }
@@ -785,7 +817,7 @@ pub fn start_lpr_system(
                         // kendaraan yang sama dalam pass_window dianggap duplikat.
                         if let Some((last_plate, at, passage_id)) = pass_cache.get(&camera_id) {
                             if now_instant.duration_since(at).as_secs() < pass_window
-                                && plate_distance(&last_plate, &plate) <= 2
+                                && plate_distance(&last_plate, &best_plate) <= 2
                             {
                                 // Jendela geser: selama varian kendaraan yang sama masih
                                 // terlihat, ulur waktunya; event baru hanya setelah
@@ -799,51 +831,23 @@ pub fn start_lpr_system(
                             .get(&camera_id)
                             .filter(|(previous, at, _)| {
                                 now_instant.duration_since(*at).as_secs() < pass_window
-                                    && plate_distance(previous, &plate) <= 2
+                                    && plate_distance(previous, &best_plate) <= 2
                             })
                             .map(|(_, _, passage_id)| passage_id)
                             .unwrap_or_else(|| new_passage_id(camera_id));
-                        pass_cache.insert(camera_id, (plate.clone(), now_instant, passage_id.clone()));
-                        debounce_cache.insert((camera_id, plate.clone()), now_instant);
+                        pass_cache.insert(
+                            camera_id,
+                            (best_plate.clone(), now_instant, passage_id.clone()),
+                        );
+                        debounce_cache.insert((camera_id, best_plate.clone()), now_instant);
                         crate::metrics::on_vote_confirmed(camera_id);
 
-                        let (x1, y1, x2, y2) = (
-                            candidate.bbox.x1,
-                            candidate.bbox.y1,
-                            candidate.bbox.x2,
-                            candidate.bbox.y2,
-                        );
-
-                        // plate, raw, skor, confidence, bbox & crop harus dari kandidat
-                        // yang sama (frame saat ini). Sebelumnya `best_plate` dari frame
-                        // lain bisa berbeda -> baris tidak sinkron (plate != raw).
-                        if char_uncertain {
+                        // Evidence, OCR text, and bbox come from the same best-quality frame.
+                        let mut event = best_event;
+                        event.passage_id = passage_id;
+                        if event.detection_status == "UNCERTAIN" {
                             crate::metrics::on_uncertain(camera_id);
                         }
-                        let event = PlateEvent {
-                            camera_id,
-                            passage_id,
-                            track_id: tracked_box.track_id,
-                            plate,
-                            raw_text: candidate.raw,
-                            raw_scores: candidate.raw_scores,
-                            confidence,
-                            rectified_crop: candidate.rectified_crop.clone(),
-                            bbox: (x1, y1, x2, y2),
-                            frame: frame.clone(),
-                            captured_at: frame.captured_at,
-                            processed_at: chrono::Utc::now(),
-                            queue_latency_ms,
-                            processing_latency_ms,
-                            engine: engine_name.to_string(),
-                            ocr_model: Some(ocr_model_id.clone()),
-                            detection_status: if char_uncertain {
-                                "UNCERTAIN"
-                            } else {
-                                "CONFIRMED"
-                            }
-                            .to_string(),
-                        };
 
                         if event_tx.blocking_send(event).is_err() {
                             // The channel is closed, break the inner loop (outer loop will exit next iteration)
@@ -1135,7 +1139,15 @@ fn flush_due_batches(
 
 #[cfg(test)]
 mod dedupe_tests {
+    use super::is_better_vote;
     use crate::lpr::plate::plate_distance;
+
+    #[test]
+    fn best_vote_prefers_quality_before_confidence() {
+        assert!(is_better_vote(0.95, 0.70, 0.40, 0.99));
+        assert!(!is_better_vote(0.80, 0.95, 0.90, 0.70));
+        assert!(is_better_vote(0.80, 0.95, 0.80, 0.70));
+    }
 
     #[test]
     fn distances_match_real_ocr_variants() {
