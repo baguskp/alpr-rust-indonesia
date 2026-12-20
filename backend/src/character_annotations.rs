@@ -131,7 +131,7 @@ pub fn validate_boxes(
 ) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
     let normalized_label = label.trim().to_ascii_uppercase().replace(' ', "");
-    if boxes.len() != normalized_label.chars().count() {
+    if require_reviewed && boxes.len() != normalized_label.chars().count() {
         errors.push(format!(
             "expected {} boxes for label {}, got {}",
             normalized_label.chars().count(), normalized_label, boxes.len()
@@ -169,7 +169,7 @@ pub fn validate_boxes(
             errors.push(format!("{prefix}: box has not been reviewed"));
         }
     }
-    if errors.is_empty() && geometry_text(boxes) != normalized_label {
+    if require_reviewed && errors.is_empty() && geometry_text(boxes) != normalized_label {
         errors.push(format!(
             "geometry order {} does not match label {}",
             geometry_text(boxes), normalized_label

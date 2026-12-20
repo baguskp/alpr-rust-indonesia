@@ -172,6 +172,26 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::ocr_train_model_select))
         .routes(routes!(handlers::ocr_train_pack))
         .routes(routes!(handlers::ocr_train_uninstall))
+        .route(
+            "/api/character-annotations/queue",
+            get(handlers::get_character_annotation_queue),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}",
+            get(handlers::get_character_annotation).put(handlers::save_character_annotation),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}/reopen",
+            post(handlers::reopen_character_annotation),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}/verify",
+            post(handlers::verify_character_annotation),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}/reject",
+            post(handlers::reject_character_annotation),
+        )
         .layer(DefaultBodyLimit::max(26 * 1024 * 1024))
         .route_layer(middleware::from_fn(auth::admin_middleware))
         .route_layer(middleware::from_fn_with_state(
