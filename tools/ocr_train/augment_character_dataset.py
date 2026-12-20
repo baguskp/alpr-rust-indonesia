@@ -131,8 +131,13 @@ def augment_sample(
         return image.copy(), list(boxes)
     if image.ndim != 3 or image.shape[2] != 3:
         raise ValueError("image must be an HxWx3 RGB array")
-    operations = ["brightness", "contrast", "defocus", "motion", "jpeg", "shadow", "glare", "rotate", "occlusion"]
-    selected = rng.sample(operations, k=1 + rng.randrange(2))
+    selected = [rng.choice(("brightness", "contrast"))]
+    if rng.random() < 0.75:
+        selected.append(rng.choice(("defocus", "motion")))
+    if rng.random() < 0.75:
+        selected.append("jpeg")
+    if rng.random() < 0.75:
+        selected.append(rng.choice(("rotate", "occlusion")))
     current = Image.fromarray(image.astype(np.uint8), mode="RGB")
     current_boxes = list(boxes)
     for operation in selected:

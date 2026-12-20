@@ -1,0 +1,37 @@
+{
+  "model_version": "yolox-nano-character-36-v0",
+  "sha256": "REPLACE_WITH_64_HEX_SHA256_FROM_MODEL_FILE",
+  "framework": "YOLOX-Nano",
+  "repository_commit": "REPLACE_WITH_PINNED_YOLOX_COMMIT",
+  "weights_source": "external-training-artifact; record the exact download or training source",
+  "license_sources": [
+    "YOLOX source: Apache-2.0",
+    "Verify the separately supplied weights and dataset licenses before use"
+  ],
+  "class_map": [
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+    "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"
+  ],
+  "input": {
+    "shape": [1, 3, 640, 640],
+    "dtype": "float32",
+    "color": "RGB"
+  },
+  "preprocessing": {
+    "resize": "letterbox",
+    "pad_value": 114,
+    "scale": "/255",
+    "channel_order": "RGB"
+  },
+  "output": {
+    "shape": [1, "N", 6],
+    "columns": ["x1", "y1", "x2", "y2", "confidence", "class_id"]
+  },
+  "nms": {
+    "type": "class-aware IoU",
+    "iou": 0.5
+  },
+  "dataset_manifest": "split/test.jsonl",
+  "annotation_policy": "manual character boxes only; equal-width proposals are not final labels"
+}

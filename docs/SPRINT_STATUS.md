@@ -8,6 +8,17 @@
 | Sprint 2 | **Sebagian selesai; full spec masih berjalan** | Quality selection, tracking consistency, dan replay harness selesai; adaptive rectification, weighted consensus, dan load acceptance belum tuntas. |
 | Sprint 3 | **Belum dimulai** | Menunggu review Sprint 2 dan spesifikasi konkret. |
 
+## Stage B — offline YOLO character OCR
+
+Stage B tooling is **in progress**: verified manifest export, reviewed annotation validation,
+conservative geometry decoding, passage-safe splitting, bounded augmentation, ONNX contract
+validation, and comparative benchmark tooling are implemented and covered by Python tests.
+The experiment remains offline-only; no character model is installed or selected by VISTA.
+
+The reviewed character-box dataset and experimental ONNX model are still unavailable, so no
+accuracy or latency claim is made. Stage C shadow integration is not approved. Equal-width
+boxes remain provisional only, and operator verification remains authoritative.
+
 ## Sprint 2 completion boundary
 
 Commit sebelumnya menyelesaikan slice Sprint 2 yang sudah dikerjakan, bukan seluruh spesifikasi
@@ -25,7 +36,7 @@ dan input berlabel untuk [`tools/replay_acceptance.py`](../tools/replay_acceptan
 ## Verification snapshot
 
 - Rust backend tests: **69 passed**
-- Python tool tests: **5 passed**
+- Python tool tests: **34 passed** for the current offline tooling suite
 - Model production: tidak diganti otomatis
 - Working tree: bersih saat status ini ditulis
 

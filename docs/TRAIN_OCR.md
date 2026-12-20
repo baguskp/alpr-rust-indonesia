@@ -15,6 +15,45 @@ melatih model sendiri.
   baru dipasang.
 - Kamus koreksi (Settings → Pembelajaran dari Koreksi) tetap jalan dan melengkapi model baru.
 
+## Eksperimen offline YOLO character OCR (Stage B)
+
+Eksperimen ini terpisah dari OCR Sequence produksi. Model character detector YOLOX-Nano
+(36 kelas `0-9,A-Z`, dengan YOLOX-Tiny sebagai fallback) hanya boleh dilatih dan diuji
+offline; model atau bobot tidak dibundel, dipilih, atau dijalankan oleh backend Rust.
+Sumber kode kandidat harus memiliki referensi Apache-2.0, sedangkan lisensi bobot dan data
+wajib diperiksa terpisah.
+
+Aturan dataset:
+
+- `character_dataset.py` hanya mengekspor crop dengan verifikasi operator dan label plat
+  lengkap; crop native/rectified tetap memiliki provenance dan `passage_id` yang sama.
+- Kotak karakter harus digambar dan diverifikasi manual pada setiap crop. Verifikasi plat
+  penuh tidak memverifikasi kotak karakter; proposal equal-width tidak boleh menjadi label
+  training final.
+- Split train/validation/test dikelompokkan berdasarkan `passage_id`, sehingga varian crop
+  satu kejadian tidak bocor antar split.
+- Augmentasi hanya menambah variasi CCTV yang wajar dan tidak menggantikan sampel lapangan.
+
+Contoh alur offline (jalankan dari root repository):
+
+```bash
+python tools/ocr_train/character_dataset.py --help
+python tools/ocr_train/split_character_dataset.py --manifest verified/manifest.jsonl --out verified/split
+python tools/ocr_train/check_character_model.py /path/plate_character_detector.onnx \\
+  --manifest /path/CHARACTER_MODEL_MANIFEST.json
+python tools/ocr_train/benchmark_character_ocr.py \\
+  --manifest verified/split/test.jsonl \\
+  --sequence-model backend/models/rec_plat.onnx \\
+  --character-model /path/plate_character_detector.onnx \\
+  --out character-benchmark.json
+```
+
+`CHARACTER_MODEL_MANIFEST.example.json` menunjukkan provenance model, preprocessing,
+output `[1,N,6]`, NMS, class map, dataset manifest, commit, dan lisensi yang harus diisi.
+Tidak ada model yang production-ready tanpa reviewed annotations, contract validation,
+comparative labeled benchmark, and explicit approval. Stage B tidak mengubah API, history,
+correction memory, gate, webhook, atau model produksi.
+
 ## 1. Buat dataset sintetis
 
 ```bash
