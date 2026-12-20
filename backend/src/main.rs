@@ -2,6 +2,7 @@ mod actions;
 mod auth;
 mod camera_auth;
 mod cameras;
+mod character_annotations;
 mod config;
 mod crypto;
 mod display_groups;
