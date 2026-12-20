@@ -22,6 +22,7 @@ manusia → dataset latih.
 - **Sprint 2:** implementasi selesai; acceptance lapangan menunggu RTSP replay dan ground truth berlabel.
 - **Sprint 3:** belum dimulai.
 
+Arsip instruksi dan keputusan: [`docs/PROJECT_BRIEF.md`](docs/PROJECT_BRIEF.md).
 Detail status dan batas acceptance: [`docs/SPRINT_STATUS.md`](docs/SPRINT_STATUS.md).
 
 ## ✨ Yang membedakan fork ini
