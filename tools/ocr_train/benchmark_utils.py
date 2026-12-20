@@ -57,3 +57,42 @@ def score(predictions: Iterable[tuple[str, str, float]]) -> dict[str, float]:
         "mean_latency_ms": statistics.mean(item[2] for item in values) if values else 0.0,
         "p95_latency_ms": p95,
     }
+
+
+def percentile(values: Iterable[float], p: float) -> float:
+    ordered = sorted(float(value) for value in values)
+    if not ordered:
+        return 0.0
+    rank = max(0, min(len(ordered) - 1, math.ceil(len(ordered) * p) - 1))
+    return ordered[rank]
+
+
+def score_detailed(rows: Iterable[dict[str, object]]) -> dict[str, object]:
+    values = list(rows)
+    samples = len(values)
+    accepted = [row for row in values if row.get("status") == "accepted"]
+    uncertain = sum(row.get("status") == "uncertain" for row in values)
+    empty = sum(row.get("status") == "empty" for row in values)
+    failures = sum(row.get("status") == "failed" for row in values)
+    wrong_confident = sum(
+        row.get("status") == "accepted" and row.get("prediction", "") != row.get("truth", "")
+        for row in values
+    )
+    truth_chars = sum(len(str(row.get("truth", ""))) for row in values)
+    distance = sum(edit_distance(str(row.get("prediction", "")), str(row.get("truth", ""))) for row in values)
+    latencies = [float(row.get("latency_ms", 0.0)) for row in values if row.get("status") != "failed"]
+    result: dict[str, object] = {
+        "samples": samples,
+        "exact_accuracy": sum(row.get("prediction", "") == row.get("truth", "") for row in values) / samples if samples else 0.0,
+        "cer": distance / truth_chars if truth_chars else 0.0,
+        "character_accuracy": max(0.0, 1.0 - (distance / truth_chars if truth_chars else 0.0)),
+        "coverage": len(accepted) / samples if samples else 0.0,
+        "uncertain_rate": uncertain / samples if samples else 0.0,
+        "empty_rate": empty / samples if samples else 0.0,
+        "false_confident_rate": wrong_confident / samples if samples else 0.0,
+        "failures": failures,
+        "p50_latency_ms": percentile(latencies, 0.50),
+        "p95_latency_ms": percentile(latencies, 0.95),
+        "mean_latency_ms": statistics.mean(latencies) if latencies else 0.0,
+    }
+    return result
