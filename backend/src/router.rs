@@ -177,6 +177,10 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::get_character_annotation_queue),
         )
         .route(
+            "/api/character-annotations/export",
+            get(handlers::export_character_annotations),
+        )
+        .route(
             "/api/character-annotations/{plate_read_id}",
             get(handlers::get_character_annotation).put(handlers::save_character_annotation),
         )

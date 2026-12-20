@@ -3,8 +3,11 @@ use std::path::{Path, PathBuf};
 use axum::{
     Extension, Json,
     extract::{Path as AxumPath, Query, State},
+    http::{HeaderValue, header},
+    response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sqlx::{FromRow, SqlitePool};
 
 use crate::{
@@ -16,6 +19,7 @@ use crate::{
     models::User,
     state::AppState,
     validation::validate_snapshot_filename,
+    zip_util::ZipStore,
 };
 
 #[derive(Debug, Deserialize)]
@@ -394,6 +398,74 @@ async fn reopen_annotation(
     save_draft(pool, snapshot_dir, plate_read_id, expected_version, boxes, reviewer_id).await
 }
 
+async fn build_export_zip(pool: &SqlitePool, snapshot_dir: &Path) -> Result<Vec<u8>, AppError> {
+    let candidates = sqlx::query_as::<_, (i64, String)>(
+        "SELECT plate_read_id, image_variant FROM character_annotation_sets WHERE status = 'VERIFIED' ORDER BY plate_read_id, image_variant",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+    let mut zip = ZipStore::new();
+    zip.add(
+        "class_map.txt",
+        format!("{}\n", crate::character_annotations::CHARACTER_CLASSES.join("\n")).as_bytes(),
+    );
+    let mut manifest = String::new();
+    let mut exported = 0usize;
+    for (plate_read_id, image_variant) in candidates {
+        let Some(annotation) = latest_annotation(pool, plate_read_id, &image_variant).await? else {
+            continue;
+        };
+        if annotation.status != "VERIFIED" {
+            continue;
+        }
+        let source = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+        if source.image_variant != image_variant || source.source_sha256 != annotation.source_sha256 {
+            return Err(AppError::unprocessable("Evidence crop berubah sejak anotasi diverifikasi"));
+        }
+        let version = stored_version(annotation)?;
+        validate_boxes(&version.boxes, &source.label, true)
+            .map_err(|errors| AppError::unprocessable(errors.join("; ")))?;
+        let bytes = tokio::fs::read(snapshot_dir.join(&source.source_filename))
+            .await
+            .map_err(|_| AppError::not_found("File crop canonical tidak ditemukan saat export"))?;
+        let basename = format!("{}_{}", plate_read_id, source.source_filename);
+        let label_name = format!("labels/{basename}.txt");
+        let image_name = format!("images/{basename}");
+        let labels = version
+            .boxes
+            .iter()
+            .map(|item| format!("{} {:.8} {:.8} {:.8} {:.8}\n", item.class_id, item.cx, item.cy, item.width, item.height))
+            .collect::<String>();
+        zip.add(&image_name, &bytes);
+        zip.add(&label_name, labels.as_bytes());
+        manifest.push_str(
+            &serde_json::to_string(&json!({
+                "plate_read_id": plate_read_id,
+                "label": source.label,
+                "image_variant": source.image_variant,
+                "source_filename": source.source_filename,
+                "source_sha256": source.source_sha256,
+                "version": version.version,
+                "reviewer_id": version.reviewer_id,
+                "image": image_name,
+                "annotation": label_name,
+            }))
+            .map_err(|error| AppError::internal(error.to_string()))?,
+        );
+        manifest.push('\n');
+        exported += 1;
+    }
+    zip.add("manifest.jsonl", manifest.as_bytes());
+    zip.add(
+        "review_report.json",
+        serde_json::to_string_pretty(&json!({ "exported": exported, "verified_only": true }))
+            .map_err(|error| AppError::internal(error.to_string()))?
+            .as_bytes(),
+    );
+    Ok(zip.finish())
+}
+
 async fn reject_annotation(
     pool: &SqlitePool,
     snapshot_dir: &Path,
@@ -425,6 +497,22 @@ async fn reject_annotation(
     version.reviewer_id = Some(reviewer_id);
     version.rejection_reason = Some(reason);
     Ok(version)
+}
+
+pub async fn export_character_annotations(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+) -> Result<Response, AppError> {
+    require_admin(&user)?;
+    let bytes = build_export_zip(&state.db, Path::new(&state.snapshot_dir)).await?;
+    let filename = format!("character-annotations-{}.zip", chrono::Utc::now().format("%Y%m%d-%H%M%S"));
+    let mut response = bytes.into_response();
+    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/zip"));
+    response.headers_mut().insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")).map_err(|error| AppError::internal(error.to_string()))?,
+    );
+    Ok(response)
 }
 
 pub async fn get_character_annotation_queue(
@@ -583,6 +671,40 @@ mod tests {
         verify_annotation(&pool, &dir, 1, 1, 9).await.unwrap();
         let error = save_draft(&pool, &dir, 1, 1, boxes, 9).await.unwrap_err();
         assert_eq!(error.status, reqwest::StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn export_contains_only_latest_verified_annotations() {
+        let pool = test_db().await;
+        let dir = temp_snapshot_dir();
+        std::fs::write(dir.join("verified.webp"), valid_image()).unwrap();
+        seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
+        let mut boxes = equal_width_proposal("B1234CD");
+        for item in &mut boxes { item.reviewed = true; item.source = "manual".to_string(); }
+        save_draft(&pool, &dir, 1, 0, boxes, 9).await.unwrap();
+        verify_annotation(&pool, &dir, 1, 1, 9).await.unwrap();
+        let zip = build_export_zip(&pool, &dir).await.unwrap();
+        let bytes = String::from_utf8_lossy(&zip);
+        assert!(bytes.contains("images/1_verified.webp"));
+        assert!(bytes.contains("labels/1_verified.webp.txt"));
+        assert!(bytes.contains("11 0.07142857"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn export_rejects_changed_source_hash() {
+        let pool = test_db().await;
+        let dir = temp_snapshot_dir();
+        std::fs::write(dir.join("verified.webp"), valid_image()).unwrap();
+        seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
+        let mut boxes = equal_width_proposal("B1234CD");
+        for item in &mut boxes { item.reviewed = true; item.source = "manual".to_string(); }
+        save_draft(&pool, &dir, 1, 0, boxes, 9).await.unwrap();
+        verify_annotation(&pool, &dir, 1, 1, 9).await.unwrap();
+        std::fs::write(dir.join("verified.webp"), b"changed").unwrap();
+        let error = build_export_zip(&pool, &dir).await.unwrap_err();
+        assert_eq!(error.status, reqwest::StatusCode::UNPROCESSABLE_ENTITY);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
