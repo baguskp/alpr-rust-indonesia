@@ -30,9 +30,9 @@ latency claim and does not recommend a production model.
 | Stage B Python tests | **35 passed** |
 | Python compileall | passed |
 | `git diff --check` | passed |
-| Rust regression (`cargo test --bin alpr_backend --no-default-features`) | **69 passed** |
+| Rust regression (`cargo test --bin alpr_backend --no-default-features`) | **84 passed** |
 | Character model contract against real model | not run; no experimental model exists |
-| Character annotation web workspace | implemented; awaiting admin-reviewed boxes |
+| Character annotation web workspace | implemented; frontend build passed; awaiting admin-reviewed boxes |
 | Comparative labeled benchmark | not run; no reviewed dataset/model exists |
 | Installed character model | none |
 | Production API/Rust/model changes from Stage B | none |
