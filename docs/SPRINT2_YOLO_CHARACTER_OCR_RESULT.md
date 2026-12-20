@@ -26,7 +26,7 @@ latency claim and does not recommend a production model.
 
 | Check | Result |
 |---|---|
-| Stage B Python tests | **34 passed** |
+| Stage B Python tests | **35 passed** |
 | Python compileall | passed |
 | `git diff --check` | passed |
 | Rust regression (`cargo test --bin alpr_backend --no-default-features`) | **69 passed** |

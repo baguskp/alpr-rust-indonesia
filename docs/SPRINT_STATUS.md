@@ -36,7 +36,7 @@ dan input berlabel untuk [`tools/replay_acceptance.py`](../tools/replay_acceptan
 ## Verification snapshot
 
 - Rust backend tests: **69 passed**
-- Python tool tests: **34 passed** for the current offline tooling suite
+- Python tool tests: **35 passed** for the current offline tooling suite
 - Model production: tidak diganti otomatis
 - Working tree: bersih saat status ini ditulis
 

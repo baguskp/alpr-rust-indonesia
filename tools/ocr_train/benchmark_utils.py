@@ -90,6 +90,7 @@ def score_detailed(rows: Iterable[dict[str, object]]) -> dict[str, object]:
         "uncertain_rate": uncertain / samples if samples else 0.0,
         "empty_rate": empty / samples if samples else 0.0,
         "false_confident_rate": wrong_confident / samples if samples else 0.0,
+        "false_confident_reads": wrong_confident,
         "failures": failures,
         "p50_latency_ms": percentile(latencies, 0.50),
         "p95_latency_ms": percentile(latencies, 0.95),

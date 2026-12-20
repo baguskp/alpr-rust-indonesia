@@ -24,6 +24,7 @@ class CharacterBenchmarkTests(unittest.TestCase):
         self.assertAlmostEqual(result["coverage"], 0.5)
         self.assertAlmostEqual(result["uncertain_rate"], 0.25)
         self.assertAlmostEqual(result["false_confident_rate"], 0.25)
+        self.assertEqual(result["false_confident_reads"], 1)
         self.assertEqual(result["failures"], 1)
         self.assertEqual(result["p50_latency_ms"], 20.0)
 
@@ -46,6 +47,7 @@ class CharacterBenchmarkTests(unittest.TestCase):
 
             self.assertEqual(calls, [("sequence", str(image)), ("character", str(image))])
             self.assertEqual(result["methods"]["sequence"]["samples"], 1)
+            self.assertIn("process_cpu_time_ms", result["rows"]["sequence"][0])
             self.assertEqual(result["methods"]["character"]["false_confident_rate"], 1.0)
             self.assertEqual(result["methods"]["character"]["slices"]["condition=night"]["samples"], 1)
 

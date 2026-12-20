@@ -122,6 +122,14 @@ def _select_registration_rows(rows: Sequence[Sequence[CharacterPrediction]]) -> 
     return selected
 
 
+def _has_duplicate_overlap(predictions: Sequence[CharacterPrediction], iou_threshold: float = 0.5) -> bool:
+    for index, left in enumerate(predictions):
+        for right in predictions[index + 1 :]:
+            if left.character == right.character and _iou(left, right) > iou_threshold:
+                return True
+    return False
+
+
 def _has_large_gap(row: Sequence[CharacterPrediction]) -> bool:
     if len(row) < 3:
         return False
@@ -146,6 +154,10 @@ def decode_registration(
     del image_width, image_height
     reasons: list[str] = []
     valid = [item for item in predictions if _valid(item)]
+    if len(valid) != len(predictions):
+        reasons.append("invalid_geometry")
+    if _has_duplicate_overlap(valid):
+        reasons.append("duplicate_overlap")
     if not valid:
         return DecodeResult("", [], True, ("no_characters",))
 

@@ -74,6 +74,17 @@ class CharacterGeometryTests(unittest.TestCase):
         self.assertTrue(result.uncertain)
         self.assertIn("low_confidence", result.reasons)
 
+    def test_duplicate_overlap_and_invalid_geometry_are_uncertain(self):
+        result = decode_registration(
+            [char("B", 0, 20), char("B", 1, 21, confidence=0.8), char("1", 15, 20), char("A", 30, 20, width=0)],
+            image_width=80,
+            image_height=50,
+            confidence_threshold=0.5,
+        )
+        self.assertTrue(result.uncertain)
+        self.assertIn("duplicate_overlap", result.reasons)
+        self.assertIn("invalid_geometry", result.reasons)
+
     def test_empty_input_is_uncertain(self):
         result = decode_registration([], image_width=100, image_height=50, confidence_threshold=0.5)
         self.assertEqual(result.text, "")

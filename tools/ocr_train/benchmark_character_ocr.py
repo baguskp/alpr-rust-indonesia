@@ -44,6 +44,7 @@ def benchmark_rows(
         truth = str(source["label"])
         for name, predictor in (("sequence", sequence_predictor), ("character", character_predictor)):
             started = time.perf_counter()
+            started_cpu = time.process_time()
             try:
                 result = dict(predictor(image))
                 prediction = str(result.get("prediction", ""))
@@ -66,6 +67,7 @@ def benchmark_rows(
                     "latency_ms": (time.perf_counter() - started) * 1000.0,
                     "error": str(error),
                 }
+            record["process_cpu_time_ms"] = (time.process_time() - started_cpu) * 1000.0
             for key in ("condition", "camera_id", "image_variant"):
                 if key in source:
                     record[key] = source[key]
