@@ -28,19 +28,19 @@
 - [x] Add a failing Rust test for per-camera engine/model counters.
 - [x] Implement bounded dimensions and expose them in per-camera and aggregate diagnostics.
 - [x] Include dimensions in baseline CSV rows.
-- [ ] Run the full Rust test suite in the Docker builder.
+- [x] Run the full Rust test suite in the Docker builder (65 passed).
 
 ### Task 2: Runtime and migration acceptance
 
 **Files:** existing migrations and docs only unless verification finds a defect.
 
-- [ ] Run Python migration/provenance tests.
-- [ ] Build the production backend image.
-- [ ] Restart the local backend and verify health/dashboard HTTP responses.
-- [ ] Record the unavailable native/field checks explicitly.
+- [x] Run Python migration/provenance tests.
+- [x] Build the production backend image.
+- [x] Restart the local backend and verify health/dashboard HTTP responses.
+- [x] Record the unavailable native/field checks explicitly.
 
 ### Task 3: Final review checkpoint
 
-- [ ] Confirm clean git status and separate commits by phase.
-- [ ] Review the final diff for accidental model/config/UI changes.
-- [ ] Stop before unscoped Sprint 2 work unless a concrete Sprint 2 specification exists.
+- [x] Confirm clean git status and separate commits by phase.
+- [x] Review the final diff for accidental model/config/UI changes.
+- [x] Stop before unscoped Sprint 2 work unless a concrete Sprint 2 specification exists.
