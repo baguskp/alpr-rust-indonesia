@@ -121,6 +121,7 @@ bahwa seluruh teks awal telah disalin persis.
 
 ## Referensi
 
+- `docs/PRE_SPRINT_COMMAND_ARCHIVE.md`
 - `docs/SPRINT_STATUS.md`
 - `docs/FIELD_TEST.md`
 - `docs/SPRINT1_PHASE0_BASELINE.md`
