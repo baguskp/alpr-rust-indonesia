@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use axum::{
     Extension, Json,
@@ -586,6 +586,7 @@ mod tests {
     use super::*;
     use crate::character_annotations::equal_width_proposal;
     use sqlx::sqlite::SqlitePoolOptions;
+    use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     async fn test_db() -> SqlitePool {
