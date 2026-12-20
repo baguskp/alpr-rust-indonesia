@@ -63,6 +63,10 @@ function geometryText(boxes: CharacterBox[]): string {
     .join('');
 }
 
+export function canVerify(boxes: CharacterBox[], label: string): boolean {
+  return validateLocalBoxes(boxes, label, true).length === 0;
+}
+
 export function validateLocalBoxes(boxes: CharacterBox[], label: string, requireReviewed: boolean): string[] {
   const errors: string[] = [];
   const normalizedLabel = label.trim().toUpperCase().replaceAll(' ', '');

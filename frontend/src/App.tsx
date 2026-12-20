@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun } from 'lucide-react';
+import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -35,6 +35,7 @@ import { RtspSetupModal } from './components/RtspSetupModal';
 import { useBranding } from '@/lib/branding';
 import CustomActions from './components/CustomActions';
 import Diagnostics from './components/Diagnostics';
+import CharacterAnnotationWorkspace from './components/CharacterAnnotationWorkspace';
 
 export default function App() {
   const { isAdmin, logout, token } = useAuthStore();
@@ -278,7 +279,7 @@ export default function App() {
           {/* h-auto! wajib: varian group-data-horizontal/tabs:h-8 di tabs.tsx lebih
               spesifik dari h-auto, sehingga tanpa ! tinggi list terkunci 32px dan
               trigger (39px) terpotong oleh overflow-x-auto di wrapper ini. */}
-          <TabsList className={`w-full grid ${isAdmin ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-3'} h-auto! p-1 gap-0.5 sm:gap-1`}>
+          <TabsList className={`w-full grid ${isAdmin ? 'grid-cols-3 sm:grid-cols-7' : 'grid-cols-3'} h-auto! p-1 gap-0.5 sm:gap-1`}>
             <TabsTrigger value="live" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
               <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="truncate">Live View</span>
@@ -301,6 +302,12 @@ export default function App() {
               <TabsTrigger value="diagnostics" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
                 <Gauge className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span className="truncate">Diagnostics</span>
+              </TabsTrigger>
+            )}
+            {isAdmin && (
+              <TabsTrigger value="character-ocr" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
+                <ScanLine className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">Character OCR</span>
               </TabsTrigger>
             )}
             {isAdmin && (
@@ -373,6 +380,11 @@ export default function App() {
         {isAdmin && (
           <TabsContent value="diagnostics">
             <Diagnostics />
+          </TabsContent>
+        )}
+        {isAdmin && (
+          <TabsContent value="character-ocr">
+            <CharacterAnnotationWorkspace />
           </TabsContent>
         )}
         {isAdmin && (

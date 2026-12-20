@@ -4,6 +4,7 @@ import {
   clampPixelPoint,
   normalizedToPixels,
   pixelsToNormalized,
+  canVerify,
   validateLocalBoxes,
 } from './character-annotation-utils.ts';
 import type { CharacterBox } from './character-annotations.ts';
@@ -33,6 +34,11 @@ test('proposal boxes remain unreviewed', () => {
   const proposal: CharacterBox = { ...box, reviewed: false, source: 'proposal' };
   assert.equal(proposal.reviewed, false);
   assert.equal(proposal.source, 'proposal');
+});
+
+test('verify is disabled while any box is unreviewed', () => {
+  assert.equal(canVerify([{ ...box, reviewed: false }], 'B'), false);
+  assert.equal(canVerify([box], 'B'), true);
 });
 
 test('local final validation blocks missing review and label mismatch', () => {
