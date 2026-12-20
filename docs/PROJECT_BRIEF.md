@@ -67,8 +67,10 @@ Field acceptance masih tertunda karena RTSP replay dan ground truth berlabel bel
 
 ### Sprint 3
 
-Belum dimulai. Desain/specification boleh disiapkan, tetapi perubahan production dan klaim
-acceptance menunggu scope konkret, review Sprint 2, serta acceptance criteria yang disetujui.
+Belum dimulai. Desain/specification boleh disiapkan saat aktivitas lapangan sepi, tetapi
+perubahan production dan klaim acceptance menunggu scope konkret, review Sprint 2, serta
+acceptance criteria yang disetujui. Sprint 3 tidak diblokir untuk tahap desain; yang ditunda
+adalah implementasi production yang belum memiliki spesifikasi dan data penerimaan.
 
 ## Validasi lapangan
 
@@ -110,6 +112,12 @@ boleh dipakai untuk smoke test dan pengumpulan data, tetapi tidak untuk klaim ak
 - `1f75683` — improve frame selection and tracking
 - `f0d7b29` — retain best vote evidence
 - `9916bb5` — record sprint completion status
+
+## Archive note
+
+Prompt awal tidak tersedia verbatim pada konteks arsip saat ini. `PROJECT_BRIEF.md` karena itu
+menyimpan rekonstruksi keputusan, batasan, dan status yang dapat diverifikasi, bukan klaim
+bahwa seluruh teks awal telah disalin persis.
 
 ## Referensi
 
