@@ -558,6 +558,7 @@ pub fn start_lpr_system(
                                 candidate.bbox.x2,
                                 candidate.bbox.y2,
                             );
+                            let quality = candidate.quality;
                             let passage_id = pass_cache
                                 .get(&camera_id)
                                 .filter(|(previous, at, _)| {
@@ -590,7 +591,13 @@ pub fn start_lpr_system(
                                     "CONFIRMED".to_string()
                                 },
                             };
-                            let entry = BatchEntry::new(plate, confidence, bbox, event);
+                            let entry = BatchEntry::with_quality(
+                                plate,
+                                confidence,
+                                bbox,
+                                quality,
+                                event,
+                            );
                             let observed_at = std::time::Instant::now();
                             let batch_key = (camera_id, tracked_box.track_id);
                             let joined = plate_batches

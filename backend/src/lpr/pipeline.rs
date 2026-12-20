@@ -15,9 +15,69 @@ pub struct PlateCandidate {
     /// Probabilitas per karakter pada `raw` (untuk menandai karakter ragu).
     pub raw_scores: Vec<f32>,
     pub confidence: f32,
+    /// Quality of the source crop, bounded to 0..1.
+    pub quality: f32,
     /// Rectified crop used for OCR, encoded as WebP for persistence reuse.
     pub rectified_crop: Option<Vec<u8>>,
     pub bbox: BoundingBox,
+}
+
+fn crop_quality(image: &DynamicImage, detection_score: f32) -> f32 {
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return 0.0;
+    }
+
+    let mut mean = 0.0f32;
+    let mut count = 0.0f32;
+    let mut contrast = 0.0f32;
+    let mut gradients = 0.0f32;
+    for y in 0..height {
+        for x in 0..width {
+            let pixel = image.get_pixel(x, y);
+            let gray =
+                (0.299 * pixel[0] as f32 + 0.587 * pixel[1] as f32 + 0.114 * pixel[2] as f32)
+                    / 255.0;
+            mean += gray;
+            count += 1.0;
+            if x > 0 {
+                let previous = image.get_pixel(x - 1, y);
+                let previous_gray = (0.299 * previous[0] as f32
+                    + 0.587 * previous[1] as f32
+                    + 0.114 * previous[2] as f32)
+                    / 255.0;
+                gradients += (gray - previous_gray).abs();
+            }
+            if y > 0 {
+                let previous = image.get_pixel(x, y - 1);
+                let previous_gray = (0.299 * previous[0] as f32
+                    + 0.587 * previous[1] as f32
+                    + 0.114 * previous[2] as f32)
+                    / 255.0;
+                gradients += (gray - previous_gray).abs();
+            }
+        }
+    }
+    mean /= count;
+    for pixel in image.pixels() {
+        let gray =
+            (0.299 * pixel.2[0] as f32 + 0.587 * pixel.2[1] as f32 + 0.114 * pixel.2[2] as f32)
+                / 255.0;
+        contrast += (gray - mean).powi(2);
+    }
+    contrast = (contrast / count).sqrt();
+    let exposure = 1.0 - (mean - 0.5).abs() * 2.0;
+    let sharpness = (gradients / (count * 2.0) * 4.0).clamp(0.0, 1.0);
+    let contrast = (contrast * 3.0).clamp(0.0, 1.0);
+    let resolution = ((width * height) as f32 / (80.0 * 30.0))
+        .sqrt()
+        .clamp(0.0, 1.0);
+    (0.30 * sharpness
+        + 0.20 * contrast
+        + 0.15 * exposure.clamp(0.0, 1.0)
+        + 0.20 * resolution
+        + 0.15 * detection_score.clamp(0.0, 1.0))
+    .clamp(0.0, 1.0)
 }
 
 pub struct LprPipeline {
@@ -26,6 +86,29 @@ pub struct LprPipeline {
     /// Grid tiling (N×N) di dalam ROI. 1 = deteksi biasa (default).
     tile_grid: u32,
     tile_overlap: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crop_quality;
+    use image::{DynamicImage, Rgb, RgbImage};
+
+    #[test]
+    fn crop_quality_rewards_texture_and_stays_bounded() {
+        let flat = DynamicImage::ImageRgb8(RgbImage::from_pixel(80, 30, Rgb([128, 128, 128])));
+        let textured = DynamicImage::ImageRgb8(RgbImage::from_fn(80, 30, |x, y| {
+            if (x + y) % 2 == 0 {
+                Rgb([0, 0, 0])
+            } else {
+                Rgb([255, 255, 255])
+            }
+        }));
+
+        let flat_score = crop_quality(&flat, 0.9);
+        let textured_score = crop_quality(&textured, 0.9);
+        assert!(textured_score > flat_score);
+        assert!((0.0..=1.0).contains(&textured_score));
+    }
 }
 
 impl LprPipeline {
@@ -167,6 +250,7 @@ impl LprPipeline {
                 raw: text,
                 raw_scores: scores,
                 confidence,
+                quality: crop_quality(ocr_crop, bbox.score),
                 rectified_crop: webp::Encoder::from_image(evidence_crop)
                     .ok()
                     .map(|encoder| encoder.encode(90.0).to_vec()),

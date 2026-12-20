@@ -25,21 +25,30 @@ pub struct Tracker {
 impl Tracker {
     pub fn update(&mut self, detections: &[BoundingBox]) -> Vec<TrackedBox> {
         let mut used_tracks = vec![false; self.tracks.len()];
+        let mut matched_detections = vec![None; detections.len()];
+        let mut pairs = self.tracks.iter().enumerate().flat_map(|(track_index, track)| {
+            detections.iter().enumerate().filter_map(move |(detection_index, detection)| {
+                let iou = intersection_over_union(&track.bbox, detection);
+                (iou >= IOU_THRESHOLD).then_some((iou, track_index, detection_index))
+            })
+        }).collect::<Vec<_>>();
+        pairs.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        for (_, track_index, detection_index) in pairs {
+            if used_tracks[track_index] || matched_detections[detection_index].is_some() {
+                continue;
+            }
+            used_tracks[track_index] = true;
+            matched_detections[detection_index] = Some(track_index);
+        }
+
         let mut output = Vec::with_capacity(detections.len());
-
-        for detection in detections {
-            let best = self
-                .tracks
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| !used_tracks[*index])
-                .map(|(index, track)| (index, intersection_over_union(&track.bbox, detection)))
-                .filter(|(_, iou)| *iou >= IOU_THRESHOLD)
-                .max_by(|a, b| a.1.total_cmp(&b.1));
-
-            if let Some((index, _)) = best {
-                used_tracks[index] = true;
-                let track = &mut self.tracks[index];
+        for (detection_index, detection) in detections.iter().enumerate() {
+            if let Some(track_index) = matched_detections[detection_index] {
+                let track = &mut self.tracks[track_index];
                 track.bbox = detection.clone();
                 track.missed = 0;
                 output.push(TrackedBox { track_id: track.id, bbox: track.bbox.clone() });
@@ -96,6 +105,25 @@ mod tests {
         let first = tracker.update(&[bbox(10.0, 10.0, 30.0, 20.0)]);
         let second = tracker.update(&[bbox(70.0, 10.0, 90.0, 20.0)]);
         assert_ne!(first[0].track_id, second[0].track_id);
+    }
+
+    #[test]
+    fn keeps_track_identity_when_detection_order_is_ambiguous() {
+        let mut tracker = Tracker::default();
+        let first = tracker.update(&[
+            bbox(0.0, 0.0, 10.0, 10.0),
+            bbox(8.0, 0.0, 18.0, 10.0),
+        ]);
+        let left_id = first[0].track_id;
+        let right_id = first[1].track_id;
+
+        let next = tracker.update(&[
+            bbox(3.0, 0.0, 13.0, 10.0),
+            bbox(0.0, 0.0, 10.0, 10.0),
+        ]);
+
+        assert_eq!(next[1].track_id, left_id);
+        assert_eq!(next[0].track_id, right_id);
     }
 
     #[test]

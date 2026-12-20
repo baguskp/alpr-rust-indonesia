@@ -1,14 +1,15 @@
 # Field Test & Benchmark (P2 §13)
 
-Panduan menjalankan uji lapangan dan menghitung angka penerimaan. Tidak ada perubahan kode
-yang diperlukan; semua data diambil dari API, database, dan metrik Diagnostics.
+Panduan menjalankan uji lapangan dan menghitung angka penerimaan. Semua angka harus berasal
+dari data berlabel, event API/database, dan metrik Diagnostics; tanpa fixture berlabel, tidak
+ada klaim akurasi lapangan.
 
 ## 1. Definisi metrik
 
 | Metrik | Cara menghitung | Sumber |
 |---|---|---|
 | **Vehicle capture rate** | `kendaraan dengan ≥1 event / total kendaraan ground truth` | `plate_reads` (status apa pun) vs catatan manual |
-| **Exact plate match** | `event plate == plat ground truth / event yang platnya layak dibaca` | `plate_reads.plate` + `is_correct` |
+| **Exact plate match** | `kendaraan terbaca exact / kendaraan layak baca yang tertangkap` | `plate_reads.plate` + `is_correct` |
 | **Duplicate rate** | `baris berlebih untuk kendaraan yang sama / total baris` | hitung per (camera, plat, window 5 menit) |
 | **False positive rate** | `event yang tidak cocok dengan kendaraan mana pun / total event` | verifikasi manual (tombol Koreksi) |
 | **Frame drop** | `frames_dropped / frames_in` per kamera | Diagnostics / `/api/stats` |
@@ -84,9 +85,22 @@ docker run --rm --network "$(docker inspect -f '{{range $k,$v := .NetworkSetting
 
 # dataset: frame yang sudah diverifikasi (VERIFIED/CORRECTED) -> CSV
 curl -s "$BASE/api/history/dataset" -H "Authorization: Bearer $JWT" > dataset.csv
+
+# skor replay berlabel; ground_truth.csv: camera_id,timestamp,plate,readable
+# events.csv: camera_id,timestamp,plate
+python tools/replay_acceptance.py ground_truth.csv events.csv \
+  --tolerance-seconds 3 --out acceptance.json
 ```
 
-## 6. Pelaporan
+## 6. Replay acceptance
+
+`tools/replay_acceptance.py` mencocokkan event dan ground truth berdasarkan kamera serta
+waktu, lalu menghitung capture rate, exact rate, duplicate rate, dan false-positive rate.
+Event di luar toleransi waktu dihitung sebagai false positive. Hasil ini hanya sah untuk
+replay berlabel yang disiapkan operator; hasil dengan nol baris ground truth yang layak
+baca harus dianggap tidak valid untuk acceptance.
+
+## 7. Pelaporan
 
 Untuk setiap sesi, simpan:
 

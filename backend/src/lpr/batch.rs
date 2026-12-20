@@ -20,15 +20,27 @@ impl BBox {
 pub struct BatchEntry<T> {
     pub plate: String,
     pub confidence: f32,
+    pub quality: f32,
     pub bbox: BBox,
     pub payload: T,
 }
 
 impl<T> BatchEntry<T> {
     pub fn new(plate: impl Into<String>, confidence: f32, bbox: BBox, payload: T) -> Self {
+        Self::with_quality(plate, confidence, bbox, confidence, payload)
+    }
+
+    pub fn with_quality(
+        plate: impl Into<String>,
+        confidence: f32,
+        bbox: BBox,
+        quality: f32,
+        payload: T,
+    ) -> Self {
         Self {
             plate: plate.into(),
             confidence,
+            quality: quality.clamp(0.0, 1.0),
             bbox,
             payload,
         }
@@ -159,6 +171,12 @@ fn best_candidate_index<T>(entries: &[BatchEntry<T>]) -> usize {
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| {
                     entries[a]
+                        .quality
+                        .partial_cmp(&entries[b].quality)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| {
+                    entries[a]
                         .confidence
                         .partial_cmp(&entries[b].confidence)
                         .unwrap_or(std::cmp::Ordering::Equal)
@@ -171,7 +189,7 @@ fn support_score<T>(entries: &[BatchEntry<T>], index: usize) -> f32 {
     entries
         .iter()
         .filter(|other| plate_distance(&entries[index].plate, &other.plate) <= 2)
-        .map(|other| other.confidence.max(0.0))
+        .map(|other| other.confidence.max(0.0) * (0.5 + other.quality.clamp(0.0, 1.0) * 0.5))
         .sum()
 }
 
@@ -235,6 +253,34 @@ mod tests {
 
         assert_eq!(result.observation_count, 3);
         assert!(result.uncertain);
+    }
+
+    #[test]
+    fn selects_the_sharper_frame_when_plate_support_ties() {
+        let at = Instant::now();
+        let mut batch = PlateBatch::new(
+            BatchEntry::with_quality(
+                "B1234CD",
+                0.80,
+                BBox::new(10.0, 10.0, 50.0, 25.0),
+                0.20,
+                1,
+            ),
+            at,
+            Duration::from_secs(20),
+        );
+        assert!(batch.try_add(
+            BatchEntry::with_quality(
+                "B1234CD",
+                0.70,
+                BBox::new(11.0, 10.0, 51.0, 25.0),
+                0.95,
+                2,
+            ),
+            at + Duration::from_secs(1),
+        ));
+
+        assert_eq!(batch.finish().selected.payload, 2);
     }
 
     #[test]
