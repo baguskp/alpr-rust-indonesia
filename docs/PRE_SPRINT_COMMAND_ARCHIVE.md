@@ -61,13 +61,17 @@ tidak menggantikan evidence asli.
 - Siapkan replay/acceptance harness untuk data berlabel.
 - Jangan mengklaim peningkatan akurasi sebelum ada RTSP replay dan ground truth.
 
-Implementasi Sprint 2 yang sudah dilakukan:
+Slice implementasi Sprint 2 yang sudah dilakukan:
 
 - crop-quality scoring bounded;
 - best-frame selection pada batch dan multi-frame vote;
 - global IoU matching untuk tracker;
 - `tools/replay_acceptance.py`;
 - dokumentasi `docs/FIELD_TEST.md` dan `docs/SPRINT2_TRACKING_REPLAY.md`.
+
+Ini belum mencakup seluruh Sprint 2 pada spesifikasi utama. Weighted track-based consensus,
+cross-track fuzzy deduplication hardening, adaptive rectification worker/queue, dan
+multi-camera load acceptance masih tersisa.
 
 ### Sprint 3 — menunggu spesifikasi
 

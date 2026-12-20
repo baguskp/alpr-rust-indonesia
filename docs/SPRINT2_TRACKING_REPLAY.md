@@ -1,7 +1,8 @@
 # Sprint 2: Frame Selection, Tracking, and Replay Harness
 
-> **Status:** implementation complete; field acceptance pending a labeled RTSP replay and
-> ground truth. No numeric field-accuracy claim is made.
+> **Status:** selected implementation slice complete; full Sprint 2 specification still has
+> gaps. Field acceptance also awaits a labeled RTSP replay and ground truth. No numeric
+> field-accuracy claim is made.
 
 ## Scope
 

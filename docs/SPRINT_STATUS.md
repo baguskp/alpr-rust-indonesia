@@ -5,15 +5,19 @@
 | Sprint | Status | Catatan |
 |---|---|---|
 | Sprint 1 | **Selesai dan terverifikasi** | Instrumentasi, provenance koreksi, benchmark OCR, dataset eligibility, dan dokumentasi selesai. |
-| Sprint 2 | **Implementasi selesai; acceptance lapangan tertunda** | Quality-based frame selection, tracking consistency, dan replay acceptance harness selesai. |
+| Sprint 2 | **Sebagian selesai; full spec masih berjalan** | Quality selection, tracking consistency, dan replay harness selesai; adaptive rectification, weighted consensus, dan load acceptance belum tuntas. |
 | Sprint 3 | **Belum dimulai** | Menunggu review Sprint 2 dan spesifikasi konkret. |
 
 ## Sprint 2 completion boundary
 
-Sprint 2 dianggap selesai secara engineering karena kode, test, dan dokumentasi sudah selesai.
-Sprint 2 belum diberi status **field-accepted** karena belum tersedia RTSP replay dan ground
-truth berlabel. Dengan demikian, repository tidak membuat klaim numerik tentang akurasi,
-capture rate, atau reliability lapangan.
+Commit sebelumnya menyelesaikan slice Sprint 2 yang sudah dikerjakan, bukan seluruh spesifikasi
+Sprint 2 pada `docs/VISTA_ALPR_RELIABILITY_OCR_SPRINT.md`. Pekerjaan yang masih tersisa
+meliputi weighted track-based consensus, cross-track fuzzy deduplication hardening, adaptive
+rectification worker/queue, dan multi-camera load acceptance.
+
+Sprint 2 juga belum diberi status **field-accepted** karena belum tersedia RTSP replay dan
+ground truth berlabel. Dengan demikian, repository tidak membuat klaim numerik tentang
+akurasi, capture rate, atau reliability lapangan.
 
 Acceptance lapangan akan dilakukan kemudian dengan prosedur di [`FIELD_TEST.md`](FIELD_TEST.md)
 dan input berlabel untuk [`tools/replay_acceptance.py`](../tools/replay_acceptance.py).
@@ -27,6 +31,7 @@ dan input berlabel untuk [`tools/replay_acceptance.py`](../tools/replay_acceptan
 
 ## Next action
 
-Saat aktivitas kamera kembali cukup ramai, kumpulkan sesi berlabel, jalankan acceptance
-replay, dan catat hasil aktual terhadap target di `FIELD_TEST.md`. Setelah itu lakukan review
-Sprint 2 sebelum menyusun spesifikasi Sprint 3.
+Selesaikan gap full Sprint 2 secara berurutan sesuai spesifikasi utama dan lakukan regression
+test. Saat aktivitas kamera kembali cukup ramai, kumpulkan sesi berlabel, jalankan acceptance
+replay, dan catat hasil aktual terhadap target di `FIELD_TEST.md`. Sprint 3 menunggu review
+full Sprint 2.

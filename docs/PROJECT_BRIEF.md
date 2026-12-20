@@ -55,7 +55,7 @@ OCR memory, similarity grouping, trainer tooling, dan dokumentasi terkait.
 
 ### Sprint 2
 
-Implementasi selesai secara engineering:
+Slice implementasi berikut sudah selesai:
 
 - bounded crop-quality scoring;
 - quality-based evidence selection pada batch dan standard multi-frame vote;
@@ -63,7 +63,10 @@ Implementasi selesai secara engineering:
 - replay acceptance harness di `tools/replay_acceptance.py`;
 - dokumentasi di `docs/SPRINT2_TRACKING_REPLAY.md` dan `docs/FIELD_TEST.md`.
 
-Field acceptance masih tertunda karena RTSP replay dan ground truth berlabel belum tersedia.
+Menurut spesifikasi sprint utama, Sprint 2 belum tuntas seluruhnya. Weighted track-based
+consensus, hardening cross-track fuzzy deduplication, adaptive rectification worker/queue,
+dan multi-camera load acceptance masih harus diselesaikan. Field acceptance juga tertunda
+karena RTSP replay dan ground truth berlabel belum tersedia.
 
 ### Sprint 3
 
@@ -128,3 +131,4 @@ bahwa seluruh teks awal telah disalin persis.
 - `docs/SPRINT1_CORRECTION_PROVENANCE.md`
 - `docs/SPRINT1_OCR_BENCHMARK_DATASET.md`
 - `docs/SPRINT2_TRACKING_REPLAY.md`
+- `docs/VISTA_ALPR_RELIABILITY_OCR_SPRINT.md`

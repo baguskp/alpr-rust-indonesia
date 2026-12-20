@@ -19,7 +19,7 @@ manusia → dataset latih.
 ## Status Sprint
 
 - **Sprint 1:** selesai dan terverifikasi.
-- **Sprint 2:** implementasi selesai; acceptance lapangan menunggu RTSP replay dan ground truth berlabel.
+- **Sprint 2:** sebagian selesai; full spec masih berjalan dan acceptance lapangan menunggu RTSP replay serta ground truth berlabel.
 - **Sprint 3:** belum dimulai.
 
 Arsip instruksi awal: [`docs/PRE_SPRINT_COMMAND_ARCHIVE.md`](docs/PRE_SPRINT_COMMAND_ARCHIVE.md).
