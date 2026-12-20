@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 
 const LATENCY_SAMPLES: usize = 120;
 const FPS_WINDOW_SECS: u64 = 10;
+const ENGINE_MODEL_CAP: usize = 16;
 
 pub static FRAMES_IN: AtomicU64 = AtomicU64::new(0);
 pub static FRAMES_DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -117,6 +118,19 @@ pub struct CameraMetrics {
     latency_ms: RwLock<VecDeque<u32>>,
     queue_latency_ms: RwLock<VecDeque<u32>>,
     last_error: RwLock<Option<(u64, String)>>,
+    engine_model: RwLock<HashMap<String, Arc<EngineModelMetrics>>>,
+}
+
+#[derive(Default)]
+struct EngineModelMetrics {
+    engine: String,
+    ocr_model: String,
+    candidates: AtomicU64,
+    normalized_ok: AtomicU64,
+    ocr_attempted: AtomicU64,
+    ocr_ok: AtomicU64,
+    ocr_empty: AtomicU64,
+    normalize_rejected: AtomicU64,
 }
 
 fn push_capped<T>(ring: &RwLock<VecDeque<T>>, value: T) {
@@ -168,7 +182,13 @@ pub fn on_processed(camera_id: i64, queue_latency_ms: u64, processing_latency_ms
     bump(&INFERENCES);
 }
 
-pub fn on_candidates(camera_id: i64, accepted: u64, stats: &EngineCounters) {
+pub fn on_candidates(
+    camera_id: i64,
+    accepted: u64,
+    stats: &EngineCounters,
+    engine: &str,
+    ocr_model: &str,
+) {
     let metrics = camera(camera_id);
     // Kandidat plat = kotak yang masuk ke OCR (bukan hasil akhir).
     metrics
@@ -181,6 +201,43 @@ pub fn on_candidates(camera_id: i64, accepted: u64, stats: &EngineCounters) {
     metrics.ocr_ok.fetch_add(stats.ocr_ok, Ordering::Relaxed);
     metrics.ocr_empty.fetch_add(stats.ocr_empty, Ordering::Relaxed);
     metrics
+        .normalize_rejected
+        .fetch_add(stats.normalize_rejected, Ordering::Relaxed);
+
+    let engine = engine.chars().take(32).collect::<String>();
+    let ocr_model = ocr_model.chars().take(120).collect::<String>();
+    let key = format!("{engine}\u{1f}{ocr_model}");
+    let dimension = metrics
+        .engine_model
+        .read()
+        .ok()
+        .and_then(|map| map.get(&key).cloned())
+        .or_else(|| {
+            let mut map = metrics.engine_model.write().ok()?;
+            if map.len() >= ENGINE_MODEL_CAP {
+                return None;
+            }
+            let dimension = Arc::new(EngineModelMetrics {
+                engine,
+                ocr_model,
+                ..Default::default()
+            });
+            map.insert(key, dimension.clone());
+            Some(dimension)
+        });
+    let Some(dimension) = dimension else { return };
+    dimension
+        .candidates
+        .fetch_add(stats.ocr_attempted, Ordering::Relaxed);
+    dimension
+        .normalized_ok
+        .fetch_add(accepted, Ordering::Relaxed);
+    dimension
+        .ocr_attempted
+        .fetch_add(stats.ocr_attempted, Ordering::Relaxed);
+    dimension.ocr_ok.fetch_add(stats.ocr_ok, Ordering::Relaxed);
+    dimension.ocr_empty.fetch_add(stats.ocr_empty, Ordering::Relaxed);
+    dimension
         .normalize_rejected
         .fetch_add(stats.normalize_rejected, Ordering::Relaxed);
 }
@@ -434,6 +491,31 @@ pub fn camera_status(
     "healthy"
 }
 
+fn engine_model_json(metrics: &CameraMetrics) -> Value {
+    let mut values: Vec<Value> = metrics
+        .engine_model
+        .read()
+        .map(|map| {
+            map.values()
+                .map(|entry| {
+                    json!({
+                        "engine": entry.engine,
+                        "ocr_model": entry.ocr_model,
+                        "candidates": entry.candidates.load(Ordering::Relaxed),
+                        "normalized_ok": entry.normalized_ok.load(Ordering::Relaxed),
+                        "ocr_attempted": entry.ocr_attempted.load(Ordering::Relaxed),
+                        "ocr_ok": entry.ocr_ok.load(Ordering::Relaxed),
+                        "ocr_empty": entry.ocr_empty.load(Ordering::Relaxed),
+                        "normalize_rejected": entry.normalize_rejected.load(Ordering::Relaxed),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    values.sort_by(|left, right| left["engine"].to_string().cmp(&right["engine"].to_string()));
+    Value::Array(values)
+}
+
 pub fn camera_json(id: i64, metrics: &CameraMetrics) -> Value {
     let frames_in = metrics.frames_in.load(Ordering::Relaxed);
     let dropped = metrics.frames_dropped.load(Ordering::Relaxed);
@@ -473,6 +555,7 @@ pub fn camera_json(id: i64, metrics: &CameraMetrics) -> Value {
         "rectify_timeout": metrics.rectify_timeout.load(Ordering::Relaxed),
         "uncertain_reads": metrics.uncertain_reads.load(Ordering::Relaxed),
         "queue_depth": metrics.queue_depth.load(Ordering::Relaxed),
+        "engine_model_metrics": engine_model_json(metrics),
         "normalize_rejected": metrics.normalize_rejected.load(Ordering::Relaxed),
         "vote_pending": metrics.vote_pending.load(Ordering::Relaxed),
         "vote_confirmed": metrics.vote_confirmed.load(Ordering::Relaxed),
@@ -505,17 +588,35 @@ fn round2(value: f64) -> f64 {
 
 /// Funnel agregat (frame-level dan plate-level dipisah).
 pub fn funnel_json() -> Value {
-    let cameras: Vec<Arc<CameraMetrics>> = registry()
+    let cameras: Vec<(i64, Arc<CameraMetrics>)> = registry()
         .read()
-        .map(|map| map.values().cloned().collect())
+        .map(|map| map.iter().map(|(id, metrics)| (*id, metrics.clone())).collect())
         .unwrap_or_default();
 
-    let sum = |f: fn(&CameraMetrics) -> u64| cameras.iter().map(|m| f(m)).sum::<u64>();
+    let sum = |f: fn(&CameraMetrics) -> u64| {
+        cameras.iter().map(|(_, metrics)| f(metrics)).sum::<u64>()
+    };
     let queue_depth = cameras
         .iter()
-        .map(|metrics| metrics.queue_depth.load(Ordering::Relaxed))
+        .map(|(_, metrics)| metrics.queue_depth.load(Ordering::Relaxed))
         .max()
         .unwrap_or(0);
+    let engine_model_metrics = cameras
+        .iter()
+        .flat_map(|(camera_id, metrics)| match engine_model_json(metrics) {
+            Value::Array(values) => values
+                .into_iter()
+                .filter_map(|value| match value {
+                    Value::Object(mut object) => {
+                        object.insert("camera_id".to_string(), json!(camera_id));
+                        Some(Value::Object(object))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect::<Vec<_>>();
 
     json!({
         // frame level
@@ -536,6 +637,7 @@ pub fn funnel_json() -> Value {
         "rectify_timeout": sum(|m| m.rectify_timeout.load(Ordering::Relaxed)),
         "uncertain_reads": sum(|m| m.uncertain_reads.load(Ordering::Relaxed)),
         "queue_depth": queue_depth,
+        "engine_model_metrics": engine_model_metrics,
         "normalization_rejected": sum(|m| m.normalize_rejected.load(Ordering::Relaxed)),
         "voting_pending": sum(|m| m.vote_pending.load(Ordering::Relaxed)),
         "voting_confirmed": sum(|m| m.vote_confirmed.load(Ordering::Relaxed)),
@@ -646,6 +748,28 @@ mod tests {
         assert_eq!(json["rectify_timeout"], 1);
         assert_eq!(json["uncertain_reads"], 4);
         assert_eq!(json["queue_depth"], 5);
+    }
+
+    #[test]
+    fn records_counters_by_engine_and_model() {
+        let id = 9105;
+        forget(id);
+        let mut counters = EngineCounters::default();
+        counters.ocr_attempted = 4;
+        counters.ocr_ok = 3;
+        counters.ocr_empty = 1;
+        on_candidates(id, 2, &counters, "rust", "ocr-model-a");
+
+        let json = camera_json(id, &camera(id));
+        let dimensions = json["engine_model_metrics"]
+            .as_array()
+            .expect("engine/model metrics array");
+        assert_eq!(dimensions.len(), 1);
+        assert_eq!(dimensions[0]["engine"], "rust");
+        assert_eq!(dimensions[0]["ocr_model"], "ocr-model-a");
+        assert_eq!(dimensions[0]["ocr_attempted"], 4);
+        assert_eq!(dimensions[0]["ocr_empty"], 1);
+        forget(id);
     }
 
     #[test]

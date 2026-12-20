@@ -388,7 +388,13 @@ pub fn start_lpr_system(
 
             match results {
                 Ok((results, counters)) => {
-                    crate::metrics::on_candidates(camera_id, results.len() as u64, &counters);
+                    crate::metrics::on_candidates(
+                        camera_id,
+                        results.len() as u64,
+                        &counters,
+                        engine_name,
+                        &ocr_model_id,
+                    );
                     for (raw, conf) in &counters.rejected_samples {
                         crate::metrics::record_rejection(camera_id, raw, *conf, "format");
                     }

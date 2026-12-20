@@ -21,7 +21,15 @@ class BaselineReportTests(unittest.TestCase):
                 "ocr_successful": 15,
             },
             "per_camera": {
-                "1": {"frames_in": 60, "ocr_attempted": 12, "engine": "rust"},
+                "1": {
+                    "frames_in": 60,
+                    "ocr_attempted": 12,
+                    "engine_model_metrics": [{
+                        "engine": "rust",
+                        "ocr_model": "model-a",
+                        "ocr_attempted": 12,
+                    }],
+                },
                 "2": {"frames_in": 40, "ocr_attempted": 8, "engine": "fastalpr"},
             },
             "accuracy_models": [{"model": "model-a", "corrected": 3}],
@@ -35,6 +43,9 @@ class BaselineReportTests(unittest.TestCase):
         self.assertEqual(rows[1]["ocr_attempted"], 12)
         self.assertEqual(rows[-1]["scope"], "accuracy_model")
         self.assertEqual(rows[-1]["corrected"], 3)
+        dimension_rows = [row for row in rows if row["scope"] == "engine_model"]
+        self.assertEqual(dimension_rows[0]["engine"], "rust")
+        self.assertEqual(dimension_rows[0]["ocr_attempted"], 12)
         self.assertTrue(all("plate" not in key for row in rows for key in row))
 
     def test_missing_metrics_are_zero_and_json_can_be_loaded(self):

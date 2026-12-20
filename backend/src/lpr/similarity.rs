@@ -36,7 +36,7 @@ pub fn group_by_similarity<T: Clone>(items: &[(T, ImageHash)]) -> Vec<Vec<T>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{distance, hash_image, is_similar};
+    use super::{distance, group_by_similarity, hash_image, is_similar};
     use image::{DynamicImage, Rgb, RgbImage};
 
     #[test]
@@ -48,8 +48,14 @@ mod tests {
     #[test]
     fn unrelated_images_are_not_similar() {
         let dark = DynamicImage::ImageRgb8(RgbImage::from_pixel(80, 24, Rgb([0, 0, 0])));
-        let light = DynamicImage::ImageRgb8(RgbImage::from_pixel(80, 24, Rgb([255, 255, 255])));
-        assert!(!is_similar(&hash_image(&dark), &hash_image(&light)));
+        let unrelated = DynamicImage::ImageRgb8(RgbImage::from_fn(80, 24, |x, y| {
+            if (x + y) % 2 == 0 {
+                Rgb([255, 255, 255])
+            } else {
+                Rgb([0, 0, 0])
+            }
+        }));
+        assert!(!is_similar(&hash_image(&dark), &hash_image(&unrelated)));
     }
 
     #[test]

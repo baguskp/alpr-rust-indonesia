@@ -86,11 +86,13 @@ def report_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
     rows = [_row("total", payload.get("funnel", {}))]
     cameras = payload.get("per_camera", {})
     if isinstance(cameras, dict):
-        rows.extend(
-            _row("camera", value, str(camera_id))
-            for camera_id, value in sorted(cameras.items(), key=lambda item: str(item[0]))
-            if isinstance(value, dict)
-        )
+        for camera_id, value in sorted(cameras.items(), key=lambda item: str(item[0])):
+            if not isinstance(value, dict):
+                continue
+            rows.append(_row("camera", value, str(camera_id)))
+            for dimension in value.get("engine_model_metrics", []):
+                if isinstance(dimension, dict):
+                    rows.append(_row("engine_model", dimension, str(camera_id)))
     for value in payload.get("accuracy_daily", []):
         if isinstance(value, dict):
             rows.append({"scope": "accuracy_daily", **value})

@@ -18,7 +18,7 @@ Counters are per camera and aggregated in `funnel`. Original evidence and stored
 python tools/baseline_report.py diagnostics.json --out baseline.csv
 ```
 
-The CSV has one `total` row and one row per camera. Engine/model values are dimensions (`engine`, `ocr_model`) rather than metric-name labels, preventing unbounded metric cardinality. Keep the CSV with the replay name, date, camera configuration, and model versions.
+The CSV has one `total` row, one row per camera, and bounded `engine_model` rows. Engine/model values are dimensions (`engine`, `ocr_model`) rather than metric-name labels, preventing unbounded metric cardinality. Keep the CSV with the replay name, date, camera configuration, and model versions.
 
 ## Comparison
 
