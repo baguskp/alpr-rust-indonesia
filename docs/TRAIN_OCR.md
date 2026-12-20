@@ -51,8 +51,26 @@ python tools/ocr_train/benchmark_character_ocr.py \\
 `CHARACTER_MODEL_MANIFEST.example.json` menunjukkan provenance model, preprocessing,
 output `[1,N,6]`, NMS, class map, dataset manifest, commit, dan lisensi yang harus diisi.
 Tidak ada model yang production-ready tanpa reviewed annotations, contract validation,
-comparative labeled benchmark, and explicit approval. Stage B tidak mengubah API, history,
-correction memory, gate, webhook, atau model produksi.
+comparative labeled benchmark, and explicit approval. Stage B tidak mengubah OCR production, History, correction memory, gate, webhook, atau model
+produksi.
+
+### Anotasi karakter di web
+
+Admin sekarang dapat membuka tab **Character OCR** langsung di dashboard VISTA. Tidak perlu
+membuka aplikasi anotasi kedua. Queue hanya berisi History yang sudah `VERIFIED` atau
+`CORRECTED`, memakai crop rectified sebagai canonical crop dan native sebagai fallback.
+
+Di workspace tersebut admin dapat:
+
+- meninjau proposal equal-width yang selalu berstatus provisional;
+- menggeser, resize, menambah, menghapus, dan mengganti kelas box;
+- menandai box sebagai sudah direview;
+- menyimpan draft, menolak anotasi, atau mengunci versi dengan `Verifikasi & Lanjut`;
+- mengunduh ZIP berisi hanya anotasi verified untuk proses offline.
+
+Versi verified tidak dapat diedit. Membuka ulang membuat versi baru sehingga provenance tetap
+terjaga. Tombol export tidak melatih, memasang, atau memilih model; training dan benchmark tetap
+dilakukan offline setelah dataset manual memenuhi gate.
 
 ## 1. Buat dataset sintetis
 

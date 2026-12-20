@@ -21,6 +21,7 @@ latency claim and does not recommend a production model.
 - Same-crop Sequence OCR vs character OCR benchmark with CER, exact accuracy, coverage,
   uncertainty, false-confident reads, failures, slices, latency, and resource fields.
 - Training/export gate documentation and an example model manifest.
+- Integrated admin-only Character OCR web workspace with draft/versioned review and export.
 
 ## Verification evidence
 
@@ -31,6 +32,7 @@ latency claim and does not recommend a production model.
 | `git diff --check` | passed |
 | Rust regression (`cargo test --bin alpr_backend --no-default-features`) | **69 passed** |
 | Character model contract against real model | not run; no experimental model exists |
+| Character annotation web workspace | implemented; awaiting admin-reviewed boxes |
 | Comparative labeled benchmark | not run; no reviewed dataset/model exists |
 | Installed character model | none |
 | Production API/Rust/model changes from Stage B | none |

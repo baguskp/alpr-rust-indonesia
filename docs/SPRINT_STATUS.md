@@ -10,13 +10,15 @@
 
 ## Stage B — offline YOLO character OCR
 
-Stage B tooling is **complete; the experiment is data-blocked**: verified manifest export, reviewed annotation validation,
-conservative geometry decoding, passage-safe splitting, bounded augmentation, ONNX contract
-validation, and comparative benchmark tooling are implemented and covered by Python tests.
+Stage B tooling and the integrated admin annotation workspace are **complete; the experiment
+is data-blocked**: verified manifest export, reviewed annotation validation, conservative
+geometry decoding, passage-safe splitting, bounded augmentation, ONNX contract validation,
+comparative benchmark tooling, and the single-app Character OCR workspace are implemented.
 The experiment remains offline-only; no character model is installed or selected by VISTA.
 
 The reviewed character-box dataset and experimental ONNX model are still unavailable, so no
-accuracy or latency claim is made. Stage C shadow integration is not approved. Equal-width
+accuracy or latency claim is made. The web annotation queue is ready for admin review. Stage C
+shadow integration is not approved. Equal-width
 boxes remain provisional only, and operator verification remains authoritative.
 
 ## Sprint 2 completion boundary

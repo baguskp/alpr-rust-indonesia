@@ -38,9 +38,9 @@
 
 ### Frontend
 
-- `frontend/src/lib/character-annotations.ts` — typed Axios API functions and response/payload types.
-- `frontend/src/components/character-annotation-utils.ts` — normalized/pixel coordinate conversion, proposal rendering helpers, and local box validation.
-- `frontend/src/components/character-annotation-utils.test.ts` — pure coordinate and validation tests using the existing `node:test` pattern.
+- `frontend/lib/character-annotations.ts` — typed Axios API functions and response/payload types.
+- `frontend/lib/character-annotation-utils.ts` — normalized/pixel coordinate conversion, proposal rendering helpers, and local box validation.
+- `frontend/lib/character-annotation-utils.test.ts` — pure coordinate and validation tests using the existing `node:test` pattern.
 - `frontend/src/components/CharacterAnnotationWorkspace.tsx` — admin queue, editor overlay, class picker, draft/verify/reject controls, and export button.
 - `frontend/src/App.tsx` — add the admin-only Character OCR tab and content.
 
@@ -364,9 +364,9 @@ git commit -m "feat: export verified character annotations"
 ### Task 4: Add frontend coordinate utilities and API client
 
 **Files:**
-- Create: `frontend/src/lib/character-annotations.ts`
-- Create: `frontend/src/components/character-annotation-utils.ts`
-- Create: `frontend/src/components/character-annotation-utils.test.ts`
+- Create: `frontend/lib/character-annotations.ts`
+- Create: `frontend/lib/character-annotation-utils.ts`
+- Create: `frontend/lib/character-annotation-utils.test.ts`
 
 **Interfaces:**
 
@@ -428,7 +428,7 @@ Run:
 
 ```bash
 cd frontend
-node --experimental-strip-types --test src/components/character-annotation-utils.test.ts
+node --experimental-strip-types --test lib/character-annotation-utils.test.ts
 ```
 
 Expected: module-not-found failure.
@@ -449,16 +449,16 @@ For the export function, return the response blob and preserve server error text
 
 ```bash
 cd frontend
-node --experimental-strip-types --test src/components/character-annotation-utils.test.ts
+node --experimental-strip-types --test lib/character-annotation-utils.test.ts
 pnpm exec tsc -b
 ```
 
 - [ ] **Step 6: Commit.**
 
 ```bash
-git add frontend/src/lib/character-annotations.ts \
-  frontend/src/components/character-annotation-utils.ts \
-  frontend/src/components/character-annotation-utils.test.ts
+git add frontend/lib/character-annotations.ts \
+  frontend/lib/character-annotation-utils.ts \
+  frontend/lib/character-annotation-utils.test.ts
 git commit -m "feat: add character annotation frontend primitives"
 ```
 
@@ -490,7 +490,7 @@ test('reopen does not mutate the displayed verified version locally', () => { /*
 
 ```bash
 cd frontend
-node --experimental-strip-types --test src/components/character-annotation-utils.test.ts
+node --experimental-strip-types --test lib/character-annotation-utils.test.ts
 ```
 
 Expected: failures for the new editor-gating helpers.
@@ -531,7 +531,7 @@ not change non-admin tab counts or behavior.
 
 ```bash
 cd frontend
-node --experimental-strip-types --test src/components/character-annotation-utils.test.ts
+node --experimental-strip-types --test lib/character-annotation-utils.test.ts
 pnpm exec tsc -b
 pnpm run build
 ```
@@ -588,7 +588,7 @@ blocked model/dataset benchmark gate.
 ```bash
 docker run --rm tilapia-backend-builder cargo test --bin alpr_backend --no-default-features
 cd frontend
-node --experimental-strip-types --test src/components/character-annotation-utils.test.ts
+node --experimental-strip-types --test lib/character-annotation-utils.test.ts
 pnpm exec tsc -b
 pnpm run build
 cd ..
