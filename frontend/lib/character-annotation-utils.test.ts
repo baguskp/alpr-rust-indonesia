@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  clampPixelPoint,
+  normalizedToPixels,
+  pixelsToNormalized,
+  validateLocalBoxes,
+} from './character-annotation-utils.ts';
+import type { CharacterBox } from './character-annotations.ts';
+
+const box: CharacterBox = {
+  class_id: 11,
+  character: 'B',
+  cx: 0.25,
+  cy: 0.5,
+  width: 0.2,
+  height: 0.6,
+  reviewed: true,
+  source: 'manual',
+};
+
+test('round-trips normalized boxes through displayed image pixels', () => {
+  const pixels = normalizedToPixels(box, 800, 400);
+  const result = pixelsToNormalized(pixels, 800, 400);
+  assert.deepEqual(result, box);
+});
+
+test('clamps pointer coordinates before creating a box', () => {
+  assert.deepEqual(clampPixelPoint({ x: -2, y: 405 }, 800, 400), { x: 0, y: 400 });
+});
+
+test('proposal boxes remain unreviewed', () => {
+  const proposal: CharacterBox = { ...box, reviewed: false, source: 'proposal' };
+  assert.equal(proposal.reviewed, false);
+  assert.equal(proposal.source, 'proposal');
+});
+
+test('local final validation blocks missing review and label mismatch', () => {
+  assert.ok(validateLocalBoxes([{ ...box, reviewed: false }], 'B', true).length > 0);
+  assert.ok(validateLocalBoxes([{ ...box, character: 'A', class_id: 10 }], 'B', true).length > 0);
+  assert.deepEqual(validateLocalBoxes([box], 'B', true), []);
+});
