@@ -1,5 +1,8 @@
 # Sprint 2: Frame Selection, Tracking, and Replay Harness
 
+> **Status:** implementation complete; field acceptance pending a labeled RTSP replay and
+> ground truth. No numeric field-accuracy claim is made.
+
 ## Scope
 
 This increment improves three bounded runtime behaviors without replacing a production

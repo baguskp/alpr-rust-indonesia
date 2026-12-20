@@ -16,6 +16,14 @@ manusia → dataset latih.
 
 ---
 
+## Status Sprint
+
+- **Sprint 1:** selesai dan terverifikasi.
+- **Sprint 2:** implementasi selesai; acceptance lapangan menunggu RTSP replay dan ground truth berlabel.
+- **Sprint 3:** belum dimulai.
+
+Detail status dan batas acceptance: [`docs/SPRINT_STATUS.md`](docs/SPRINT_STATUS.md).
+
 ## ✨ Yang membedakan fork ini
 
 ### Kecocokan plat Indonesia
