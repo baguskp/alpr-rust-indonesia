@@ -74,7 +74,7 @@ pub async fn enhance_history_image(
         .await
         .ok_or_else(|| AppError::bad_request("Gagal membuat gambar ESRGAN"))?,
         "rectify" => {
-            let result = crate::lpr::services::snapshot::rectify_crop_on_demand(
+            let result = crate::lpr::services::snapshot::rectify_crop_bytes_on_demand(
                 Some(safe),
                 &state.snapshot_dir,
                 payload.points.as_ref(),
@@ -84,8 +84,27 @@ pub async fn enhance_history_image(
                 RectifyFailure::Geometry(message) => AppError::unprocessable(message),
                 RectifyFailure::Service(message) => AppError::internal(message),
             })?;
-            let filename = result.filename.clone();
-            rectify_metadata = Some(result);
+            let warped = image::load_from_memory(&result.bytes)
+                .map_err(|_| AppError::bad_request("Hasil rectify bukan gambar yang valid"))?;
+            let normalized = crate::lpr::utils::normalize_ocr_image(&warped);
+            let encoded = webp::Encoder::from_image(&normalized)
+                .map_err(|_| AppError::bad_request("Gagal encode gambar rectify"))?
+                .encode(88.0)
+                .to_vec();
+            let stem = std::path::Path::new(safe)
+                .file_stem()
+                .and_then(|v| v.to_str())
+                .ok_or_else(|| AppError::bad_request("Nama crop tidak valid"))?;
+            let filename = format!("{stem}_rectify_preview.webp");
+            tokio::fs::write(PathBuf::from(&state.snapshot_dir).join(&filename), &*encoded)
+                .await
+                .map_err(|e| AppError::internal(e.to_string()))?;
+            rectify_metadata = Some(RectifyResult {
+                filename: filename.clone(),
+                method: result.method,
+                score: result.score,
+                points: result.points,
+            });
             filename
         },
         "gray" => {
@@ -95,8 +114,7 @@ pub async fn enhance_history_image(
                     .map_err(|_| AppError::not_found("File crop tidak ditemukan"))?;
                 let image = image::load_from_memory(&input)
                     .map_err(|_| AppError::bad_request("Crop bukan gambar yang valid"))?;
-                let gray = image::DynamicImage::ImageLuma8(image.to_luma8()).to_rgb8();
-                let gray = image::DynamicImage::ImageRgb8(gray);
+                let gray = crate::lpr::utils::normalize_ocr_image(&image);
                 let encoded = webp::Encoder::from_image(&gray)
                     .map_err(|_| AppError::bad_request("Gagal encode gambar gray"))?
                     .encode(88.0)
