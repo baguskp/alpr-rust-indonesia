@@ -1,11 +1,10 @@
 use image::{
-    imageops::{resize, unsharpen, FilterType},
-    DynamicImage, GenericImageView, ImageBuffer, Luma,
+    imageops::{resize, FilterType},
+    DynamicImage, GenericImageView,
 };
 use ort::ep::{self, ExecutionProviderDispatch};
 
 use crate::lpr::detection::BoundingBox;
-use crate::lpr::plate;
 
 /// Crop plat -> grayscale ternormalisasi, siap masuk OCR.
 ///
@@ -52,28 +51,11 @@ pub fn prepare_ocr_crop(img: &DynamicImage, bbox: &BoundingBox) -> Option<Dynami
     Some(normalize_ocr_image(&DynamicImage::ImageRgb8(upscaled)))
 }
 
-/// Grayscale + auto-contrast (LUT) + unsharp, dipakai crop OCR dan rectify anotasi
-/// supaya crop anotasi konsisten dengan evidence rectified default.
+/// Grayscale polos (tanpa LUT kontras/unsharp), dipakai crop OCR dan rectify
+/// anotasi. Benchmark 349 crop native: raw gray lebih akurat dari LUT+unsharp.
 pub fn normalize_ocr_image(image: &DynamicImage) -> DynamicImage {
     let luma = image.to_luma8();
-    let mut hist = [0u32; 256];
-    for pixel in luma.pixels() {
-        hist[pixel[0] as usize] += 1;
-    }
-
-    let lut = plate::luma_lut(&hist);
-    let mapped: Vec<u8> = luma.pixels().map(|p| lut[p[0] as usize]).collect();
-    let Some(normalized) =
-        ImageBuffer::<Luma<u8>, Vec<u8>>::from_raw(luma.width(), luma.height(), mapped)
-    else {
-        return DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(luma).to_rgb8());
-    };
-
-    let sharpen_sigma = crate::config::f32_var("PLATE_SHARPEN_SIGMA", 2.0);
-    let sharpen_threshold = crate::config::i64_var("PLATE_SHARPEN_THRESHOLD", 20) as i32;
-    let sharpened = unsharpen(&normalized, sharpen_sigma, sharpen_threshold);
-
-    DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(sharpened).to_rgb8())
+    DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(luma).to_rgb8())
 }
 
 pub fn get_onnx_providers() -> Vec<ExecutionProviderDispatch> {
@@ -127,36 +109,32 @@ mod tests {
         }
     }
 
-    /// Setelah normalisasi, background plat harus selalu terang dan teks gelap,
-    /// apa pun skema warnanya (hitam/kuning, hitam/putih, putih/hitam).
-    fn assert_dark_text_on_light_bg(bg: [u8; 3], fg: [u8; 3]) {
+    /// Grayscale polos: semua kanal sama, kontras teks vs background tetap ada,
+    /// polaritas asli tidak diubah.
+    fn assert_grayscale_contrast(bg: [u8; 3], fg: [u8; 3]) {
         let out = prepare_ocr_crop(&plate_image(bg, fg), &bbox()).expect("crop harus jadi");
+        let rgb = out.to_rgb8();
+        assert!(rgb.pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
         let luma = out.to_luma8();
-        let corner = luma.get_pixel(3, 3)[0];
         let darkest = luma.pixels().map(|p| p[0]).min().unwrap();
-        assert!(
-            corner > 180,
-            "background plat harus terang setelah normalisasi, dapat {corner} (bg={bg:?})"
-        );
-        assert!(
-            darkest < 80,
-            "teks plat harus gelap setelah normalisasi, dapat {darkest} (fg={fg:?})"
-        );
+        let brightest = luma.pixels().map(|p| p[0]).max().unwrap();
+        assert!(darkest < 80, "teks/background gelap hilang (bg={bg:?}, fg={fg:?})");
+        assert!(brightest > 180, "teks/background terang hilang (bg={bg:?}, fg={fg:?})");
     }
 
     #[test]
-    fn normalizes_black_plate_white_text() {
-        assert_dark_text_on_light_bg([18, 18, 18], [240, 240, 240]);
+    fn keeps_black_plate_white_text_grayscale() {
+        assert_grayscale_contrast([18, 18, 18], [240, 240, 240]);
     }
 
     #[test]
-    fn normalizes_yellow_plate_black_text() {
-        assert_dark_text_on_light_bg([250, 200, 0], [10, 10, 10]);
+    fn keeps_yellow_plate_black_text_grayscale() {
+        assert_grayscale_contrast([250, 200, 0], [10, 10, 10]);
     }
 
     #[test]
-    fn normalizes_white_plate_black_text() {
-        assert_dark_text_on_light_bg([240, 240, 240], [15, 15, 15]);
+    fn keeps_white_plate_black_text_grayscale() {
+        assert_grayscale_contrast([240, 240, 240], [15, 15, 15]);
     }
 
     #[test]

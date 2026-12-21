@@ -368,67 +368,6 @@ pub fn mask_uncertain_chars(
     Some((masked, marked))
 }
 
-/// LUT 256 entri untuk crop plat: invert plat gelap (teks putih di bg hitam)
-/// lalu percentile stretch 2%-98% supaya kontras kuning/putih/hitam seragam.
-pub fn luma_lut(hist: &[u32; 256]) -> [u8; 256] {
-    let total: u64 = hist.iter().map(|&c| c as u64).sum();
-    let mut lut = [0u8; 256];
-
-    if total == 0 {
-        for (v, out) in lut.iter_mut().enumerate() {
-            *out = v as u8;
-        }
-        return lut;
-    }
-
-    let lo_pct = crate::config::u64_var("PLATE_STRETCH_LO_PCT", 2).min(49);
-    let hi_pct = crate::config::u64_var("PLATE_STRETCH_HI_PCT", 98)
-        .max(lo_pct + 1)
-        .min(100);
-    let t_lo = total * lo_pct / 100;
-    let t_med = total / 2;
-    let t_hi = total * hi_pct / 100;
-
-    let (mut lo, mut median, mut hi) = (0u8, 0u8, 255u8);
-    let (mut got_lo, mut got_med, mut got_hi) = (false, false, false);
-    let mut acc = 0u64;
-    for v in 0..256usize {
-        acc += hist[v] as u64;
-        if !got_lo && acc >= t_lo {
-            lo = v as u8;
-            got_lo = true;
-        }
-        if !got_med && acc >= t_med {
-            median = v as u8;
-            got_med = true;
-        }
-        if !got_hi && acc >= t_hi {
-            hi = v as u8;
-            got_hi = true;
-        }
-    }
-    if hi <= lo {
-        hi = lo.saturating_add(1);
-    }
-
-    // Median ~ warna background (mayoritas piksel crop). Gelap = plat pribadi.
-    let invert_median = crate::config::u32_var("PLATE_INVERT_MEDIAN", 128).min(255) as u8;
-    let invert = median < invert_median;
-
-    for v in 0..256usize {
-        let x = if invert { 255 - v as u8 } else { v as u8 };
-        lut[v] = if x <= lo {
-            0
-        } else if x >= hi {
-            255
-        } else {
-            ((x - lo) as u32 * 255 / (hi - lo) as u32) as u8
-        };
-    }
-
-    lut
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,31 +501,6 @@ mod tests {
         assert!(norm("TRUCKS").is_none());
     }
 
-    #[test]
-    fn lut_inverts_dark_plates() {
-        // putih di atas hitam -> teks harus jadi gelap, background terang
-        let mut hist = [0u32; 256];
-        hist[25] = 900;
-        hist[230] = 100;
-        let lut = luma_lut(&hist);
-        assert!(lut[230] < 128, "teks putih harus jadi gelap");
-        assert!(lut[25] > 128, "bg hitam harus jadi terang");
-
-        // hitam di atas kuning / putih -> tidak di-invert
-        let mut hist = [0u32; 256];
-        hist[200] = 900;
-        hist[30] = 100;
-        let lut = luma_lut(&hist);
-        assert!(lut[200] > 128, "bg terang harus tetap terang");
-        assert!(lut[30] < 128, "teks gelap harus tetap gelap");
-    }
-
-    #[test]
-    fn lut_handles_empty_histogram() {
-        let lut = luma_lut(&[0u32; 256]);
-        assert_eq!(lut[0], 0);
-        assert_eq!(lut[255], 255);
-    }
 }
 
 /// Terapkan kamus koreksi hasil belajar (bacaan OCR salah -> plat benar).
