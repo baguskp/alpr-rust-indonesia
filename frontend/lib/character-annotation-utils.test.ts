@@ -6,6 +6,7 @@ import {
   pixelsToNormalized,
   canVerify,
   validateLocalBoxes,
+  ANNOTATION_STAGE_CLASS,
 } from './character-annotation-utils.ts';
 import type { CharacterBox } from './character-annotations.ts';
 
@@ -39,6 +40,11 @@ test('proposal boxes remain unreviewed', () => {
 test('verify is disabled while any box is unreviewed', () => {
   assert.equal(canVerify([{ ...box, reviewed: false }], 'B'), false);
   assert.equal(canVerify([box], 'B'), true);
+});
+
+test('annotation stage keeps box labels visible outside the image edge', () => {
+  assert.match(ANNOTATION_STAGE_CLASS, /\boverflow-visible\b/);
+  assert.doesNotMatch(ANNOTATION_STAGE_CLASS, /\boverflow-hidden\b/);
 });
 
 test('local final validation blocks missing review and label mismatch', () => {

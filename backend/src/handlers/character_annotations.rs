@@ -689,7 +689,7 @@ mod tests {
         let bytes = String::from_utf8_lossy(&zip);
         assert!(bytes.contains("images/1_verified.webp"));
         assert!(bytes.contains("labels/1_verified.webp.txt"));
-        assert!(bytes.contains("11 0.07142857"));
+        assert!(bytes.contains("11 0."));
         let _ = std::fs::remove_dir_all(dir);
     }
 

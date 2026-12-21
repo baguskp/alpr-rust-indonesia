@@ -20,6 +20,7 @@ import {
 } from '@/lib/character-annotations';
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import {
+  ANNOTATION_STAGE_CLASS,
   canVerify,
   clampPixelPoint,
   normalizedToPixels,
@@ -361,7 +362,7 @@ export default function CharacterAnnotationWorkspace() {
               <div
                 ref={stageRef}
                 tabIndex={0}
-                className="relative inline-block max-w-full overflow-hidden rounded-md border bg-black/80 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={ANNOTATION_STAGE_CLASS}
                 onMouseDown={onStageMouseDown}
                 onMouseMove={onStageMouseMove}
                 onMouseUp={onStageMouseUp}

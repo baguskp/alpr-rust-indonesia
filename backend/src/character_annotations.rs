@@ -58,7 +58,8 @@ pub fn equal_width_proposal(label: &str) -> Vec<CharacterBox> {
     if count == 0 {
         return Vec::new();
     }
-    let width = 1.0 / count as f32;
+    let horizontal_margin = 0.04;
+    let width = (1.0 - horizontal_margin * 2.0) / count as f32;
     normalized
         .chars()
         .enumerate()
@@ -69,7 +70,7 @@ pub fn equal_width_proposal(label: &str) -> Vec<CharacterBox> {
             Some(CharacterBox {
                 class_id,
                 character: character.to_string(),
-                cx: (index as f32 + 0.5) * width,
+                cx: horizontal_margin + (index as f32 + 0.5) * width,
                 cy: 0.5,
                 width,
                 height: 0.8,
@@ -212,6 +213,13 @@ mod tests {
         assert!(boxes.iter().all(|item| !item.reviewed && item.source == "proposal"));
         assert!(boxes.iter().all(|item| item.cx >= 0.0 && item.cx <= 1.0 && item.width > 0.0));
         assert_eq!(geometry_text(&boxes), "B1234CD");
+    }
+
+    #[test]
+    fn proposal_boxes_leave_margin_for_character_strokes() {
+        let boxes = equal_width_proposal("B1234CD");
+        assert!(boxes.first().unwrap().cx - boxes.first().unwrap().width / 2.0 > 0.0);
+        assert!(boxes.last().unwrap().cx + boxes.last().unwrap().width / 2.0 < 1.0);
     }
 
     #[test]
