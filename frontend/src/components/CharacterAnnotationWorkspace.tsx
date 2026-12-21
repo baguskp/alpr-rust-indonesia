@@ -26,6 +26,7 @@ import {
   movePixelBox,
   normalizedToPixels,
   pixelsToNormalized,
+  proposeBoxesFromImage,
   type PixelBox,
   type PixelPoint,
 } from '@/lib/character-annotation-utils';
@@ -62,6 +63,8 @@ export default function CharacterAnnotationWorkspace() {
   const [boxes, setBoxes] = useState<CharacterBox[]>([]);
   const [selectedBox, setSelectedBox] = useState<number | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
+  const [zoom, setZoom] = useState(1);
   const [stageSize, setStageSize] = useState({ width: 1, height: 1 });
   const [interaction, setInteraction] = useState<Interaction>(null);
   const [loading, setLoading] = useState(true);
@@ -69,6 +72,7 @@ export default function CharacterAnnotationWorkspace() {
   const [busy, setBusy] = useState<'save' | 'verify' | 'reject' | 'reopen' | 'export' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -97,6 +101,9 @@ export default function CharacterAnnotationWorkspace() {
     if (selectedId === null) {
       setDetail(null);
       setBoxes([]);
+      setImageSize({ width: 0, height: 0 });
+      setStageSize({ width: 1, height: 1 });
+      setZoom(1);
       setImageUrl(null);
       return;
     }
@@ -115,6 +122,9 @@ export default function CharacterAnnotationWorkspace() {
         );
         if (cancelled) return;
         const nextUrl = URL.createObjectURL(response.data);
+        setImageSize({ width: 0, height: 0 });
+        setStageSize({ width: 1, height: 1 });
+        setZoom(1);
         setImageUrl((previous) => {
           if (previous) URL.revokeObjectURL(previous);
           return nextUrl;
@@ -203,6 +213,24 @@ export default function CharacterAnnotationWorkspace() {
       }
     }
     setInteraction(null);
+  };
+
+  useEffect(() => {
+    if (imageSize.width > 0 && imageSize.height > 0) {
+      setStageSize({ width: imageSize.width * zoom, height: imageSize.height * zoom });
+    }
+  }, [imageSize, zoom]);
+
+  const autoArrange = () => {
+    if (!detail || !imageRef.current) return;
+    const proposed = proposeBoxesFromImage(imageRef.current, detail.label);
+    if (proposed.length !== boxes.length) {
+      setError('Auto-susun tidak menemukan celah karakter yang cukup. Silakan atur manual.');
+      return;
+    }
+    setBoxes(proposed);
+    setSelectedBox(null);
+    setError(null);
   };
 
   const saveDraft = async () => {
@@ -369,6 +397,24 @@ export default function CharacterAnnotationWorkspace() {
           {!detailLoading && !detail && <p className="py-16 text-center text-sm text-muted-foreground">Pilih item dari queue.</p>}
           {!detailLoading && detail && (
             <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={autoArrange}
+                  disabled={detail.status === 'VERIFIED' || !imageSize.width}
+                >
+                  Auto-susun proposal
+                </Button>
+                <span className="text-xs text-muted-foreground">Tetap periksa hasil sebelum review.</span>
+                <div className="ml-auto flex items-center gap-1">
+                  <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.max(0.75, Number((value - 0.25).toFixed(2))))} disabled={zoom <= 0.75}>−</Button>
+                  <span className="min-w-12 text-center text-xs text-muted-foreground">{Math.round(zoom * 100)}%</span>
+                  <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.min(3, Number((value + 0.25).toFixed(2))))} disabled={zoom >= 3}>+</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setZoom(1)} disabled={zoom === 1}>100%</Button>
+                </div>
+              </div>
+              <div className="max-h-[65vh] max-w-full overflow-auto rounded-md border bg-black/80 p-2">
               <div
                 ref={stageRef}
                 tabIndex={0}
@@ -379,13 +425,17 @@ export default function CharacterAnnotationWorkspace() {
               >
                 {imageUrl ? (
                   <img
+                    ref={imageRef}
                     src={imageUrl}
                     alt={`Crop ${detail.label}`}
-                    className="block max-h-[60vh] max-w-full select-none object-contain"
+                    className={`block select-none object-contain ${imageSize.width ? '' : 'max-h-[60vh] max-w-full'}`}
+                    style={imageSize.width ? { width: imageSize.width * zoom, height: imageSize.height * zoom, maxWidth: 'none', maxHeight: 'none' } : undefined}
                     draggable={false}
                     onLoad={(event) => {
                       const element = event.currentTarget;
-                      setStageSize({ width: element.clientWidth, height: element.clientHeight });
+                      const nextSize = { width: element.clientWidth, height: element.clientHeight };
+                      setImageSize(nextSize);
+                      setStageSize(nextSize);
                     }}
                   />
                 ) : <div className="flex h-64 w-[min(70vw,48rem)] items-center justify-center text-sm text-muted-foreground">Crop tidak tersedia</div>}
@@ -426,6 +476,7 @@ export default function CharacterAnnotationWorkspace() {
                   })}
                   {interactionPixels && <div className="absolute border-2 border-dashed border-sky-300" style={interactionPixels} />}
                 </div>
+              </div>
               </div>
 
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_18rem]">

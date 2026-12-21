@@ -1,7 +1,7 @@
 import type { CharacterBox } from './character-annotations.ts';
 
 export const CHARACTER_CLASSES = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
-export const ANNOTATION_STAGE_CLASS = 'relative inline-block max-w-full overflow-visible rounded-md border bg-black/80 outline-none focus-visible:ring-2 focus-visible:ring-ring';
+export const ANNOTATION_STAGE_CLASS = 'relative inline-block overflow-visible rounded-md border bg-black/80 outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 export type PixelPoint = { x: number; y: number };
 
@@ -31,6 +31,76 @@ export function movePixelBox(box: PixelBox, start: PixelPoint, current: PixelPoi
     x: Math.max(0, Math.min(maxX, box.x + current.x - start.x)),
     y: Math.max(0, Math.min(maxY, box.y + current.y - start.y)),
   };
+}
+
+export function findProjectionCuts(projection: number[], count: number): number[] {
+  if (count <= 1 || projection.length < count) return [];
+  const segment = projection.length / count;
+  const searchRadius = Math.max(2, Math.floor(segment * 0.35));
+  const cuts: number[] = [];
+  let previous = 0;
+  for (let index = 1; index < count; index += 1) {
+    const expected = Math.round(index * segment);
+    const start = Math.max(previous + 1, expected - searchRadius);
+    const end = Math.min(projection.length - 1, expected + searchRadius);
+    let best = start;
+    for (let candidate = start + 1; candidate <= end; candidate += 1) {
+      if (projection[candidate] < projection[best]) best = candidate;
+    }
+    if (best <= previous) return [];
+    cuts.push(best);
+    previous = best;
+  }
+  return cuts;
+}
+
+export function proposeBoxesFromImage(image: HTMLImageElement, label: string): CharacterBox[] {
+  const characters = label.trim().toUpperCase().replaceAll(' ', '').split('');
+  if (!characters.length || !image.naturalWidth || !image.naturalHeight) return [];
+  const classIds = characters.map((character) => CHARACTER_CLASSES.indexOf(character));
+  if (classIds.some((classId) => classId < 0)) return [];
+
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext('2d');
+  if (!context) return [];
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  const startY = Math.floor(canvas.height * 0.12);
+  const endY = Math.ceil(canvas.height * 0.88);
+  const projection = Array.from({ length: canvas.width }, (_, x) => {
+    if (x === 0) return 0;
+    let total = 0;
+    let samples = 0;
+    for (let y = startY; y < endY; y += 1) {
+      const currentOffset = (y * canvas.width + x) * 4;
+      const previousOffset = currentOffset - 4;
+      const current = (pixels[currentOffset] + pixels[currentOffset + 1] + pixels[currentOffset + 2]) / 3;
+      const previous = (pixels[previousOffset] + pixels[previousOffset + 1] + pixels[previousOffset + 2]) / 3;
+      total += Math.abs(current - previous);
+      samples += 1;
+    }
+    return samples ? total / samples : 0;
+  });
+  const cuts = findProjectionCuts(projection, characters.length);
+  if (cuts.length !== characters.length - 1) return [];
+  const bounds = [0, ...cuts, canvas.width];
+  return characters.map((character, index) => {
+    const left = bounds[index];
+    const right = bounds[index + 1];
+    const width = right - left;
+    return {
+      class_id: classIds[index],
+      character,
+      cx: (left + width / 2) / canvas.width,
+      cy: 0.5,
+      width: width / canvas.width,
+      height: 0.8,
+      reviewed: false,
+      source: 'proposal',
+    };
+  });
 }
 
 export function normalizedToPixels(box: CharacterBox, width: number, height: number): PixelBox {

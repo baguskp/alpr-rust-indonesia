@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clampPixelPoint,
+  findProjectionCuts,
   movePixelBox,
   normalizedToPixels,
   pixelsToNormalized,
@@ -43,6 +44,11 @@ test('moves a box while keeping it inside the image stage', () => {
     ),
     { x: 0, y: 0, width: 80, height: 40 },
   );
+});
+
+test('finds low-contrast valleys for character split proposals', () => {
+  const projection = Array.from({ length: 100 }, (_, index) => (index === 25 || index === 50 || index === 75 ? 0 : 10));
+  assert.deepEqual(findProjectionCuts(projection, 4), [25, 50, 75]);
 });
 
 test('proposal boxes remain unreviewed', () => {
