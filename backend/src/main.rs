@@ -89,6 +89,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(env_filter)
         .init();
 
+    if std::env::args().nth(1).as_deref() == Some("--benchmark") {
+        let args = std::env::args().skip(2).collect::<Vec<_>>();
+        lpr::benchmark::run_from_args(&args)?;
+        return Ok(());
+    }
+
     let db = db::init_db().await?;
     match config::load_overrides(&db).await {
         Ok(count) if count > 0 => tracing::info!("⚙️  {} pengaturan lanjutan dimuat dari DB", count),

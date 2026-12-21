@@ -1,5 +1,6 @@
 mod detection;
 mod batch;
+pub mod benchmark;
 pub mod fastalpr;
 pub mod model_profile;
 mod pipeline;

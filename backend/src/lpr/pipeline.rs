@@ -104,6 +104,10 @@ mod tests {
             "models/ppocrv6_dict.txt",
         )
         .expect("bundled baseline model contracts should load");
+        let (raw, scores) = pipeline
+            .recognize_crop_raw(&DynamicImage::new_rgb8(320, 48))
+            .expect("raw OCR inference should be available to the offline benchmark");
+        assert_eq!(raw.chars().count(), scores.len());
         pipeline
             .warm_up()
             .expect("bundled baseline models should run warm-up");
@@ -241,6 +245,13 @@ impl LprPipeline {
         Ok(crops)
     }
 
+    pub fn recognize_crop_raw(
+        &mut self,
+        crop: &DynamicImage,
+    ) -> Result<(String, Vec<f32>), Box<dyn Error>> {
+        self.recognizer.recognize(crop)
+    }
+
     /// OCR satu crop dan kembalikan kandidat dengan bbox yang sudah diberikan.
     pub fn recognize_crop(
         &mut self,
@@ -259,7 +270,7 @@ impl LprPipeline {
         counters: &mut crate::metrics::EngineCounters,
     ) -> Option<PlateCandidate> {
         counters.ocr_attempted += 1;
-        let Ok((text, scores)) = self.recognizer.recognize(ocr_crop) else {
+        let Ok((text, scores)) = self.recognize_crop_raw(ocr_crop) else {
             return None;
         };
         if text.trim().is_empty() {
