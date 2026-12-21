@@ -110,6 +110,18 @@ def _rows(db_path: Path, limit: int | None) -> Iterable[sqlite3.Row]:
         connection.close()
 
 
+def _load_tune_overrides(db_path: Path) -> dict[str, str]:
+    uri = f"file:{db_path.resolve().as_posix()}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    try:
+        rows = connection.execute(
+            "SELECT key, value FROM settings WHERE key LIKE 'tune.%' ORDER BY key"
+        )
+        return {key.removeprefix("tune."): value for key, value in rows}
+    finally:
+        connection.close()
+
+
 def _load_samples(db_path: Path, snapshot_dir: Path, limit: int | None) -> list[tuple[BenchmarkSample, Path, Path | None]]:
     output: list[tuple[BenchmarkSample, Path, Path | None]] = []
     seen_passages: set[str] = set()
@@ -192,6 +204,7 @@ def export_benchmark_dataset(
         raise ValueError("database and snapshot directory must exist")
     _ensure_safe_empty_output(output_dir, db_path, snapshot_dir)
     rows = _load_samples(db_path, snapshot_dir, limit)
+    tune_overrides = _load_tune_overrides(db_path)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     for sample, frame, crop in rows:
@@ -221,6 +234,10 @@ def export_benchmark_dataset(
             indent=2,
         )
         + "\n",
+        encoding="utf-8",
+    )
+    (output_dir / "run_config.json").write_text(
+        json.dumps({"tune_overrides": tune_overrides}, indent=2) + "\n",
         encoding="utf-8",
     )
     return len(records)

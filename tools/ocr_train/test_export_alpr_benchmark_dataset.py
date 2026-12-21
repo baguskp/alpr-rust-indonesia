@@ -42,7 +42,17 @@ class ExportAlprBenchmarkDatasetTests(unittest.TestCase):
             """
         )
         self.db.execute("CREATE TABLE cameras (id INTEGER PRIMARY KEY, roi TEXT)")
+        self.db.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self.db.execute("INSERT INTO cameras VALUES (9, '10,20,90,80')")
+        self.db.executemany(
+            "INSERT INTO settings VALUES (?, ?)",
+            [
+                ("tune.PLATE_CROP_PADDING", "5"),
+                ("tune.PLATE_OCR_MODEL", "models/PP-OCRv6_small_rec_onnx.onnx"),
+                ("ordinary_setting", "ignored"),
+            ],
+        )
+        self.db.commit()
         self._write_image("frame.webp", (100, 60), (10, 20, 30))
         self._write_image("crop.webp", (50, 20), (240, 240, 240))
 
@@ -132,6 +142,15 @@ class ExportAlprBenchmarkDatasetTests(unittest.TestCase):
         self.assertTrue((output / "train.jsonl").is_file())
         self.assertTrue((output / "val.jsonl").is_file())
         self.assertTrue((output / "test.jsonl").is_file())
+        run_config = json.loads((output / "run_config.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            run_config["tune_overrides"]["PLATE_CROP_PADDING"], "5"
+        )
+        self.assertEqual(
+            run_config["tune_overrides"]["PLATE_OCR_MODEL"],
+            "models/PP-OCRv6_small_rec_onnx.onnx",
+        )
+        self.assertNotIn("ordinary_setting", run_config["tune_overrides"])
         split_rows = {
             name: [
                 json.loads(line)
