@@ -27,8 +27,10 @@ import {
   normalizedToPixels,
   pixelsToNormalized,
   proposeBoxesFromImage,
+  resizePixelBox,
   type PixelBox,
   type PixelPoint,
+  type ResizeCorner,
 } from '@/lib/character-annotation-utils';
 import { getErrorMessage } from '@/src/main';
 
@@ -37,7 +39,7 @@ const MIN_BOX_PIXELS = 5;
 type Interaction =
   | { mode: 'draw'; start: PixelPoint; current: PixelPoint }
   | { mode: 'move'; index: number; start: PixelPoint; origin: PixelBox }
-  | { mode: 'resize'; index: number; origin: { x: number; y: number; width: number; height: number } }
+  | { mode: 'resize'; index: number; start: PixelPoint; origin: PixelBox; corner: ResizeCorner }
   | null;
 
 function statusLabel(status: CharacterAnnotationQueueItem['status']): string {
@@ -145,7 +147,7 @@ export default function CharacterAnnotationWorkspace() {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
   }, [imageUrl]);
 
-  const pointFromEvent = (event: ReactMouseEvent<HTMLDivElement>): PixelPoint => {
+  const pointFromEvent = (event: { clientX: number; clientY: number }): PixelPoint => {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
     return clampPixelPoint({ x: event.clientX - rect.left, y: event.clientY - rect.top }, rect.width, rect.height);
@@ -186,14 +188,33 @@ export default function CharacterAnnotationWorkspace() {
       );
       return;
     }
-    const width = Math.max(MIN_BOX_PIXELS, point.x - interaction.origin.x);
-    const height = Math.max(MIN_BOX_PIXELS, point.y - interaction.origin.y);
-    updateBoxFromPixels(interaction.index, {
-      x: interaction.origin.x,
-      y: interaction.origin.y,
-      width,
-      height,
-    });
+    updateBoxFromPixels(
+      interaction.index,
+      resizePixelBox(
+        interaction.origin,
+        interaction.start,
+        point,
+        interaction.corner,
+        stageSize.width,
+        stageSize.height,
+        MIN_BOX_PIXELS,
+      ),
+    );
+  };
+
+  const onStageKeyDown = (event: { key: string; shiftKey: boolean; preventDefault: () => void }) => {
+    if (selectedBox === null || !detail || detail.status === 'VERIFIED') return;
+    const step = event.shiftKey ? 5 : 1;
+    const delta = {
+      ArrowLeft: { x: -step, y: 0 },
+      ArrowRight: { x: step, y: 0 },
+      ArrowUp: { x: 0, y: -step },
+      ArrowDown: { x: 0, y: step },
+    }[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const pixels = normalizedToPixels(boxes[selectedBox], stageSize.width, stageSize.height);
+    updateBoxFromPixels(selectedBox, movePixelBox(pixels, { x: 0, y: 0 }, delta, stageSize.width, stageSize.height));
   };
 
   const onStageMouseUp = () => {
@@ -406,6 +427,14 @@ export default function CharacterAnnotationWorkspace() {
                 >
                   Auto-susun proposal
                 </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => { setBoxes(detail.proposal_boxes); setSelectedBox(null); setError(null); }}
+                  disabled={detail.status === 'VERIFIED'}
+                >
+                  Reset proposal
+                </Button>
                 <span className="text-xs text-muted-foreground">Tetap periksa hasil sebelum review.</span>
                 <div className="ml-auto flex items-center gap-1">
                   <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.max(0.75, Number((value - 0.25).toFixed(2))))} disabled={zoom <= 0.75}>−</Button>
@@ -422,6 +451,7 @@ export default function CharacterAnnotationWorkspace() {
                 onMouseDown={onStageMouseDown}
                 onMouseMove={onStageMouseMove}
                 onMouseUp={onStageMouseUp}
+                onKeyDown={onStageKeyDown}
               >
                 {imageUrl ? (
                   <img
@@ -450,6 +480,7 @@ export default function CharacterAnnotationWorkspace() {
                         style={{ left: pixels.x, top: pixels.y, width: pixels.width, height: pixels.height }}
                         onMouseDown={(event) => {
                           event.stopPropagation();
+                          stageRef.current?.focus();
                           setSelectedBox(index);
                           if (detail.status !== 'VERIFIED') {
                             setInteraction({
@@ -462,15 +493,24 @@ export default function CharacterAnnotationWorkspace() {
                         }}
                       >
                         <span className="absolute -top-5 left-0 rounded bg-black/80 px-1 text-xs font-bold text-white">{box.character}</span>
-                        {active && detail.status !== 'VERIFIED' && (
-                          <span
-                            className="absolute -bottom-1 -right-1 h-3 w-3 cursor-se-resize rounded-sm bg-white shadow"
-                            onMouseDown={(event) => {
-                              event.stopPropagation();
-                              setInteraction({ mode: 'resize', index, origin: pixels });
-                            }}
-                          />
-                        )}
+                        {active && detail.status !== 'VERIFIED' && (['nw', 'ne', 'sw', 'se'] as const).map((corner) => {
+                          const position = {
+                            nw: '-left-1 -top-1 cursor-nwse-resize',
+                            ne: '-right-1 -top-1 cursor-nesw-resize',
+                            sw: '-bottom-1 -left-1 cursor-nesw-resize',
+                            se: '-bottom-1 -right-1 cursor-nwse-resize',
+                          }[corner];
+                          return (
+                            <span
+                              key={corner}
+                              className={`absolute h-3 w-3 rounded-sm bg-white shadow ${position}`}
+                              onMouseDown={(event) => {
+                                event.stopPropagation();
+                                setInteraction({ mode: 'resize', index, start: pointFromEvent(event), origin: pixels, corner });
+                              }}
+                            />
+                          );
+                        })}
                       </div>
                     );
                   })}

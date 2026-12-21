@@ -5,6 +5,7 @@ import {
   findProjectionCuts,
   movePixelBox,
   normalizedToPixels,
+  resizePixelBox,
   pixelsToNormalized,
   canVerify,
   validateLocalBoxes,
@@ -49,6 +50,21 @@ test('moves a box while keeping it inside the image stage', () => {
 test('finds low-contrast valleys for character split proposals', () => {
   const projection = Array.from({ length: 100 }, (_, index) => (index === 25 || index === 50 || index === 75 ? 0 : 10));
   assert.deepEqual(findProjectionCuts(projection, 4), [25, 50, 75]);
+});
+
+test('resizes a box from any corner without leaving the stage', () => {
+  assert.deepEqual(
+    resizePixelBox(
+      { x: 40, y: 30, width: 80, height: 40 },
+      { x: 40, y: 30 },
+      { x: -60, y: -40 },
+      'nw',
+      200,
+      100,
+      5,
+    ),
+    { x: 0, y: 0, width: 120, height: 70 },
+  );
 });
 
 test('proposal boxes remain unreviewed', () => {

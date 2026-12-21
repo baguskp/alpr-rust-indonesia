@@ -33,6 +33,36 @@ export function movePixelBox(box: PixelBox, start: PixelPoint, current: PixelPoi
   };
 }
 
+export type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
+
+export function resizePixelBox(
+  box: PixelBox,
+  start: PixelPoint,
+  current: PixelPoint,
+  corner: ResizeCorner,
+  stageWidth: number,
+  stageHeight: number,
+  minPixels: number,
+): PixelBox {
+  const dx = current.x - start.x;
+  const dy = current.y - start.y;
+  let left = box.x;
+  let right = box.x + box.width;
+  let top = box.y;
+  let bottom = box.y + box.height;
+  if (corner.includes('w')) left += dx;
+  if (corner.includes('e')) right += dx;
+  if (corner.includes('n')) top += dy;
+  if (corner.includes('s')) bottom += dy;
+  const minimumWidth = Math.min(minPixels, stageWidth);
+  const minimumHeight = Math.min(minPixels, stageHeight);
+  if (corner.includes('w')) left = Math.max(0, Math.min(left, right - minimumWidth));
+  if (corner.includes('e')) right = Math.min(stageWidth, Math.max(right, left + minimumWidth));
+  if (corner.includes('n')) top = Math.max(0, Math.min(top, bottom - minimumHeight));
+  if (corner.includes('s')) bottom = Math.min(stageHeight, Math.max(bottom, top + minimumHeight));
+  return { ...box, x: left, y: top, width: right - left, height: bottom - top };
+}
+
 export function findProjectionCuts(projection: number[], count: number): number[] {
   if (count <= 1 || projection.length < count) return [];
   const segment = projection.length / count;
