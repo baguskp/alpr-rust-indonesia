@@ -1,8 +1,24 @@
-import type { CharacterBox } from './character-annotations.ts';
+import type { CharacterAnnotationDetail, CharacterAnnotationQueueItem, CharacterBox } from './character-annotations.ts';
 
 export const CHARACTER_CLASSES = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 export const MAX_ANNOTATION_ZOOM = 8;
 export const ANNOTATION_STAGE_CLASS = 'relative inline-block overflow-visible rounded-md border bg-black/80 outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+export function updateAnnotationQueueItem(
+  items: CharacterAnnotationQueueItem[],
+  detail: CharacterAnnotationDetail,
+): CharacterAnnotationQueueItem[] {
+  return items.map((item) => item.plate_read_id === detail.plate_read_id
+    ? {
+        ...item,
+        label: detail.label,
+        image_variant: detail.image_variant,
+        source_filename: detail.source_filename,
+        status: detail.status,
+        version: detail.version,
+      }
+    : item);
+}
 
 export type PixelPoint = { x: number; y: number };
 

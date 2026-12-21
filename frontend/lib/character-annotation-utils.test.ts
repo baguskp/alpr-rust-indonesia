@@ -11,6 +11,7 @@ import {
   validateLocalBoxes,
   ANNOTATION_STAGE_CLASS,
   MAX_ANNOTATION_ZOOM,
+  updateAnnotationQueueItem,
 } from './character-annotation-utils.ts';
 import type { CharacterBox } from './character-annotations.ts';
 
@@ -86,6 +87,27 @@ test('annotation stage keeps box labels visible outside the image edge', () => {
 
 test('annotation zoom supports close inspection beyond three times', () => {
   assert.equal(MAX_ANNOTATION_ZOOM, 8);
+});
+
+test('keeps the active annotation in the queue after a local status update', () => {
+  const items = [
+    { plate_read_id: 7, label: 'B1234CD', image_variant: 'rectified' as const, source_filename: 'old.webp', status: null, version: null },
+    { plate_read_id: 8, label: 'D5678EF', image_variant: 'native' as const, source_filename: 'other.webp', status: null, version: null },
+  ];
+  const updated = updateAnnotationQueueItem(items, {
+    plate_read_id: 7,
+    label: 'B1234CD',
+    image_variant: 'rectified',
+    source_filename: 'new.webp',
+    source_sha256: 'hash',
+    native_source_filename: 'native.webp',
+    version: 2,
+    status: 'DRAFT',
+    boxes: [],
+    proposal_boxes: [],
+  });
+  assert.deepEqual(updated[0], { ...items[0], source_filename: 'new.webp', status: 'DRAFT', version: 2 });
+  assert.deepEqual(updated[1], items[1]);
 });
 
 test('local final validation blocks missing review and label mismatch', () => {

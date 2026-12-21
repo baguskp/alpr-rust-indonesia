@@ -32,6 +32,7 @@ import {
   pixelsToNormalized,
   proposeBoxesFromImage,
   resizePixelBox,
+  updateAnnotationQueueItem,
   type PixelBox,
   type PixelPoint,
   type ResizeCorner,
@@ -259,6 +260,10 @@ export default function CharacterAnnotationWorkspace() {
     }
   }, [imageSize, zoom]);
 
+  const keepQueueSelection = (next: CharacterAnnotationDetail) => {
+    setQueue((previous) => updateAnnotationQueueItem(previous, next));
+  };
+
   const autoArrange = () => {
     if (!detail || !imageRef.current) return;
     const proposed = proposeBoxesFromImage(imageRef.current, detail.label);
@@ -273,7 +278,7 @@ export default function CharacterAnnotationWorkspace() {
 
   const openRectify = async () => {
     if (!detail?.native_source_filename) {
-      setError('Crop native tidak tersedia untuk rectify ulang.');
+      setError('Crop native tidak tersedia untuk mengatur perspektif.');
       return;
     }
     setBusy('rectify');
@@ -321,10 +326,10 @@ export default function CharacterAnnotationWorkspace() {
         if (previous) URL.revokeObjectURL(previous);
         return null;
       });
-      await loadQueue();
+      keepQueueSelection(next);
       setError(null);
     } catch (err) {
-      setError(getErrorMessage(err) || 'Gagal melakukan rectify ulang');
+      setError(getErrorMessage(err) || 'Gagal mengatur perspektif');
     } finally {
       setBusy(null);
     }
@@ -340,7 +345,7 @@ export default function CharacterAnnotationWorkspace() {
       });
       setDetail(next);
       setBoxes(next.boxes);
-      await loadQueue();
+      keepQueueSelection(next);
       setError(null);
     } catch (err) {
       setError(getErrorMessage(err) || 'Gagal menyimpan draft');
@@ -374,8 +379,8 @@ export default function CharacterAnnotationWorkspace() {
       const next = await reopenCharacterAnnotation(detail.plate_read_id, detail.version);
       setDetail(next);
       setBoxes(next.boxes);
+      keepQueueSelection(next);
       setError(null);
-      await loadQueue();
     } catch (err) {
       setError(getErrorMessage(err) || 'Gagal membuka versi baru');
     } finally {
@@ -389,9 +394,11 @@ export default function CharacterAnnotationWorkspace() {
     if (!reason) return;
     setBusy('reject');
     try {
-      await rejectCharacterAnnotation(detail.plate_read_id, detail.version, reason);
+      const next = await rejectCharacterAnnotation(detail.plate_read_id, detail.version, reason);
+      setDetail(next);
+      setBoxes(next.boxes);
+      keepQueueSelection(next);
       setError(null);
-      await loadQueue();
     } catch (err) {
       setError(getErrorMessage(err) || 'Gagal menolak anotasi');
     } finally {
@@ -509,7 +516,7 @@ export default function CharacterAnnotationWorkspace() {
                   onClick={() => void openRectify()}
                   disabled={!detail.native_source_filename || busy !== null}
                 >
-                  Rectify ulang
+                  Atur perspektif
                 </Button>
                 <Button
                   size="sm"

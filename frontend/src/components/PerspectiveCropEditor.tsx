@@ -35,7 +35,7 @@ export default function PerspectiveCropEditor({
   return (
     <div className="space-y-2 rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-2">
       <p className="text-[11px] text-muted-foreground">
-        Geser 4 titik ke sudut plat: kiri atas, kanan atas, kanan bawah, kiri bawah.
+        Atur 4 titik ke sudut plat: kiri atas, kanan atas, kanan bawah, kiri bawah.
       </p>
       <div
         className="relative mx-auto w-fit max-w-full touch-none select-none overflow-hidden rounded bg-slate-950"
@@ -68,7 +68,7 @@ export default function PerspectiveCropEditor({
           Batal
         </Button>
         <Button type="button" size="sm" className="h-8 text-xs" onClick={() => onApply(points)} disabled={busy}>
-          {busy ? 'Memproses…' : 'Flatkan perspektif'}
+          {busy ? 'Memproses…' : 'Terapkan hasil'}
         </Button>
       </div>
     </div>
