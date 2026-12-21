@@ -109,6 +109,8 @@ pub fn start_lpr_system(
     snapshot_dir: String,
     config_rx: watch::Receiver<crate::models::PipelineConfig>,
     mut shutdown_rx: broadcast::Receiver<()>,
+    mut local_engine: LprPipeline,
+    local_model_id: String,
 ) -> tokio::task::JoinHandle<()> {
     let (event_tx, mut event_rx) = mpsc::channel::<PlateEvent>(100);
 
@@ -131,39 +133,11 @@ pub fn start_lpr_system(
             fastalpr_url
         );
 
-        // Semua model bisa diganti tanpa build ulang lewat env.
-        let detector_path = std::env::var("PLATE_DETECTOR_MODEL")
-            .unwrap_or_else(|_| "models/number-plate-yolo26n.onnx".to_string());
-        // config::get = override DB (tune.*, mis. hasil "Pasang model" di UI) -> env -> default
-        let ocr_model = crate::config::get("PLATE_OCR_MODEL")
-            .unwrap_or_else(|| "models/rec_plat.onnx".to_string());
-        let ocr_dict = crate::config::get("PLATE_OCR_DICT")
-            .unwrap_or_else(|| "models/charset_nospace.txt".to_string());
-        tracing::info!(
-            "[LPR] detektor: {} | OCR: {} | dict: {}",
-            detector_path,
-            ocr_model,
-            ocr_dict
-        );
-
         let tile_grid: u32 = crate::config::u32_var("PLATE_TILE_GRID", 1).clamp(1, 4);
         let tile_overlap: f32 = crate::config::f32_var("PLATE_TILE_OVERLAP", 0.15).clamp(0.0, 0.4);
 
-        // Identitas model OCR (nama file + ukuran KB) untuk mengukur akurasi per model.
-        let local_model_id = {
-            let name = std::path::Path::new(&ocr_model)
-                .file_name()
-                .map(|f| f.to_string_lossy().to_string())
-                .unwrap_or_else(|| ocr_model.clone());
-            let kb = std::fs::metadata(&ocr_model)
-                .map(|m| m.len() / 1024)
-                .unwrap_or(0);
-            format!("rust:{name} ({kb}KB)")
-        };
-
+        // Identitas model OCR (nama file + ukuran KB) disiapkan saat startup.
         let fast_client = FastAlprClient::new(fastalpr_url);
-        let mut local_engine = LprPipeline::new(&detector_path, &ocr_model, &ocr_dict)
-            .expect("Failed to initialize ONNX pipeline");
         let mut preview_slots: std::collections::HashMap<i64, Vec<PreviewSlot>> =
             std::collections::HashMap::new();
 

@@ -2,9 +2,8 @@ use image::{imageops::FilterType, DynamicImage, GenericImageView};
 use ndarray::{Array4, Ix3};
 use ort::{
     inputs,
-    session::{builder::GraphOptimizationLevel, Session},
-    sys::OrtLoggingLevel,
-    value::Tensor,
+    session::Session,
+    value::{Tensor, TensorElementType, ValueType},
 };
 use std::{
     error::Error,
@@ -12,21 +11,71 @@ use std::{
     io::{BufRead, BufReader},
 };
 
-use crate::lpr::utils::get_onnx_providers;
-
 pub struct PaddleOcr {
     session: Session,
     vocab: Vec<String>,
+    provider: &'static str,
+}
+
+fn validate_model_shapes(
+    input_type: &TensorElementType,
+    input_shape: &[i64],
+    output_type: &TensorElementType,
+    output_shape: &[i64],
+    vocab_size: usize,
+) -> Result<(), String> {
+    let batch_ok = |dimension: i64| dimension == -1 || dimension == 1;
+    let width_ok = |dimension: i64| dimension == -1 || dimension == 320;
+    if input_type != &TensorElementType::Float32
+        || input_shape.len() != 4
+        || !batch_ok(input_shape[0])
+        || input_shape[1] != 3
+        || input_shape[2] != 48
+        || !width_ok(input_shape[3])
+    {
+        return Err(format!(
+            "OCR input must be float32 [N,3,48,W] (W dynamic or 320), got {input_type:?} {input_shape:?}"
+        ));
+    }
+    if output_type != &TensorElementType::Float32
+        || output_shape.len() != 3
+        || !batch_ok(output_shape[0])
+        || !(output_shape[1] == -1 || output_shape[1] > 0)
+        || output_shape[2] != vocab_size as i64
+    {
+        return Err(format!(
+            "OCR output must be float32 [N,T,{}] CTC, got {output_type:?} {output_shape:?}",
+            vocab_size
+        ));
+    }
+    Ok(())
+}
+
+fn validate_session_contract(session: &Session, vocab_size: usize) -> Result<(), Box<dyn Error>> {
+    if session.inputs().len() != 1 || session.outputs().len() != 1 {
+        return Err(std::io::Error::other("OCR must have one input and one output").into());
+    }
+    let (input_type, input_shape) = match session.inputs()[0].dtype() {
+        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
+        _ => return Err(std::io::Error::other("OCR input must be a tensor").into()),
+    };
+    let (output_type, output_shape) = match session.outputs()[0].dtype() {
+        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
+        _ => return Err(std::io::Error::other("OCR output must be a tensor").into()),
+    };
+    validate_model_shapes(
+        input_type,
+        input_shape,
+        output_type,
+        output_shape,
+        vocab_size,
+    )
+    .map_err(std::io::Error::other)?;
+    Ok(())
 }
 
 impl PaddleOcr {
     pub fn new(model_path: &str, vocab_path: &str) -> Result<Self, Box<dyn Error>> {
-        let session = Session::builder()?
-            .with_optimization_level(GraphOptimizationLevel::All)?
-            .with_execution_providers(get_onnx_providers())?
-            .with_log_verbosity(OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING as i32)?
-            .commit_from_file(model_path)?;
-
         let file = File::open(vocab_path)?;
         let reader = BufReader::new(file);
         let mut vocab = vec!["blank".to_string()]; // Index 0 is reserved for CTC Blank
@@ -36,7 +85,17 @@ impl PaddleOcr {
         }
         vocab.push(" ".to_string());
 
-        Ok(Self { session, vocab })
+        let (session, provider) = crate::lpr::utils::load_onnx_session(model_path)?;
+        validate_session_contract(&session, vocab.len())?;
+        Ok(Self {
+            session,
+            vocab,
+            provider,
+        })
+    }
+
+    pub fn provider(&self) -> &'static str {
+        self.provider
     }
 
     /// Mengembalikan (teks, skor per karakter) — skor selaras 1:1 dengan teks.
@@ -111,5 +170,43 @@ impl PaddleOcr {
         }
 
         Ok((decoded_text, confidences))
+    }
+}
+
+#[cfg(test)]
+mod model_contract_tests {
+    use super::validate_model_shapes;
+    use ort::value::TensorElementType;
+
+    #[test]
+    fn accepts_ppocrv6_ctc_contract_with_blank_and_space_classes() {
+        assert!(validate_model_shapes(
+            &TensorElementType::Float32,
+            &[-1, 3, 48, -1],
+            &TensorElementType::Float32,
+            &[-1, 40, 18_710],
+            18_710,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn rejects_wrong_height_or_vocabulary_width() {
+        assert!(validate_model_shapes(
+            &TensorElementType::Float32,
+            &[-1, 3, 32, -1],
+            &TensorElementType::Float32,
+            &[-1, 40, 18_710],
+            18_710,
+        )
+        .is_err());
+        assert!(validate_model_shapes(
+            &TensorElementType::Float32,
+            &[-1, 3, 48, -1],
+            &TensorElementType::Float32,
+            &[-1, 40, 18_709],
+            18_710,
+        )
+        .is_err());
     }
 }

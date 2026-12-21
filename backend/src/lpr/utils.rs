@@ -2,7 +2,12 @@ use image::{
     imageops::{resize, FilterType},
     DynamicImage, GenericImageView,
 };
-use ort::ep::{self, ExecutionProviderDispatch};
+use ort::{
+    ep::{self, ExecutionProviderDispatch},
+    session::{builder::GraphOptimizationLevel, Session},
+    sys::OrtLoggingLevel,
+};
+use std::io::{Error as IoError, ErrorKind};
 
 use crate::lpr::detection::BoundingBox;
 
@@ -58,26 +63,78 @@ pub fn normalize_ocr_image(image: &DynamicImage) -> DynamicImage {
     DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(luma).to_rgb8())
 }
 
-pub fn get_onnx_providers() -> Vec<ExecutionProviderDispatch> {
+fn provider_order(openvino: bool, cuda: bool) -> Vec<&'static str> {
     let mut providers = Vec::new();
-
-    let enable_openvino = std::env::var("ENABLE_OPENVINO")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-
-    if enable_openvino {
-        providers.push(ep::OpenVINO::default().build());
+    if openvino {
+        providers.push("OpenVINO");
     }
-
-    let enable_cuda = std::env::var("ENABLE_CUDA")
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false);
-
-    if enable_cuda {
-        providers.push(ep::CUDA::default().build());
+    if cuda {
+        providers.push("CUDA");
     }
+    providers.push("CPU");
+    providers
+}
 
-    return providers;
+fn enabled(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true"))
+        .unwrap_or(false)
+}
+
+fn get_onnx_providers() -> Vec<(&'static str, ExecutionProviderDispatch)> {
+    provider_order(enabled("ENABLE_OPENVINO"), enabled("ENABLE_CUDA"))
+        .into_iter()
+        .filter_map(|name| match name {
+            "OpenVINO" => Some((name, ep::OpenVINO::default().build())),
+            "CUDA" => Some((name, ep::CUDA::default().build())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn new_session(
+    model_path: &str,
+    provider: Option<ExecutionProviderDispatch>,
+) -> ort::Result<Session> {
+    let builder = Session::builder()?.with_optimization_level(GraphOptimizationLevel::All)?;
+    let builder = match provider {
+        Some(provider) => builder.with_execution_providers([provider.error_on_failure()])?,
+        None => builder,
+    };
+    builder
+        .with_log_verbosity(OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING as i32)?
+        .commit_from_file(model_path)
+}
+
+pub fn load_onnx_session(
+    model_path: &str,
+) -> Result<(Session, &'static str), Box<dyn std::error::Error>> {
+    let mut failures = Vec::new();
+    for (name, provider) in get_onnx_providers() {
+        match new_session(model_path, Some(provider)) {
+            Ok(session) => return Ok((session, name)),
+            Err(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    match new_session(model_path, None) {
+        Ok(session) => {
+            if !failures.is_empty() {
+                tracing::warn!(
+                    "[ONNX] accelerator registration/load failed; using CPU: {}",
+                    failures.join("; ")
+                );
+            }
+            Ok((session, "CPU"))
+        }
+        Err(error) => Err(IoError::new(
+            ErrorKind::Other,
+            format!(
+                "CPU session failed for {model_path}: {error}; accelerator errors: {}",
+                failures.join("; ")
+            ),
+        )
+        .into()),
+    }
 }
 
 #[cfg(test)]
@@ -118,8 +175,14 @@ mod tests {
         let luma = out.to_luma8();
         let darkest = luma.pixels().map(|p| p[0]).min().unwrap();
         let brightest = luma.pixels().map(|p| p[0]).max().unwrap();
-        assert!(darkest < 80, "teks/background gelap hilang (bg={bg:?}, fg={fg:?})");
-        assert!(brightest > 180, "teks/background terang hilang (bg={bg:?}, fg={fg:?})");
+        assert!(
+            darkest < 80,
+            "teks/background gelap hilang (bg={bg:?}, fg={fg:?})"
+        );
+        assert!(
+            brightest > 180,
+            "teks/background terang hilang (bg={bg:?}, fg={fg:?})"
+        );
     }
 
     #[test]
@@ -144,5 +207,12 @@ mod tests {
         assert!(out.pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
         let luma = DynamicImage::ImageRgb8(out).to_luma8();
         assert!(luma.pixels().map(|p| p[0]).min().unwrap() < 80);
+    }
+
+    #[test]
+    fn provider_order_reports_enabled_accelerators_then_cpu() {
+        assert_eq!(provider_order(true, true), vec!["OpenVINO", "CUDA", "CPU"]);
+        assert_eq!(provider_order(false, true), vec!["CUDA", "CPU"]);
+        assert_eq!(provider_order(false, false), vec!["CPU"]);
     }
 }

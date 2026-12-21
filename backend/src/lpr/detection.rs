@@ -3,13 +3,10 @@ use image::{DynamicImage, GenericImageView, Rgb, RgbImage};
 use ndarray::{Array, Axis, Ix3};
 use ort::{
     inputs,
-    session::{builder::GraphOptimizationLevel, Session},
-    sys::OrtLoggingLevel,
-    value::Tensor,
+    session::Session,
+    value::{Tensor, TensorElementType, ValueType},
 };
 use std::error::Error;
-
-use crate::lpr::utils::get_onnx_providers;
 
 #[derive(Debug, Clone)]
 pub struct BoundingBox {
@@ -84,19 +81,82 @@ pub fn nms(mut boxes: Vec<BoundingBox>, threshold: f32) -> Vec<BoundingBox> {
 pub struct YoloDetector {
     session: Session,
     input_size: u32,
+    provider: &'static str,
+}
+
+fn validate_model_shapes(
+    input_type: &TensorElementType,
+    input_shape: &[i64],
+    output_type: &TensorElementType,
+    output_shape: &[i64],
+    input_size: u32,
+) -> Result<(), String> {
+    let compatible = |actual: i64, expected: i64| actual == -1 || actual == expected;
+    if input_type != &TensorElementType::Float32
+        || input_shape.len() != 4
+        || !compatible(input_shape[0], 1)
+        || input_shape[1] != 3
+        || !compatible(input_shape[2], input_size as i64)
+        || !compatible(input_shape[3], input_size as i64)
+    {
+        return Err(format!(
+            "detector input must be float32 [N,3,{input_size},{input_size}], got {input_type:?} {input_shape:?}"
+        ));
+    }
+    if output_type != &TensorElementType::Float32
+        || output_shape.len() != 3
+        || !compatible(output_shape[0], 1)
+        || !(output_shape[1] == -1 || output_shape[1] > 0)
+        || output_shape[2] != 6
+    {
+        return Err(format!(
+            "detector output must be float32 [N,K,6] end-to-end, got {output_type:?} {output_shape:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_session_contract(session: &Session, input_size: u32) -> Result<(), Box<dyn Error>> {
+    if session.inputs().len() != 1 || session.inputs()[0].name() != "images" {
+        return Err(std::io::Error::other("detector must have one input named 'images'").into());
+    }
+    let output = session
+        .outputs()
+        .iter()
+        .find(|output| output.name() == "output0")
+        .ok_or_else(|| std::io::Error::other("detector must expose output 'output0'"))?;
+    let (input_type, input_shape) = match session.inputs()[0].dtype() {
+        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
+        _ => return Err(std::io::Error::other("detector input must be a tensor").into()),
+    };
+    let (output_type, output_shape) = match output.dtype() {
+        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
+        _ => return Err(std::io::Error::other("detector output must be a tensor").into()),
+    };
+    validate_model_shapes(
+        input_type,
+        input_shape,
+        output_type,
+        output_shape,
+        input_size,
+    )
+    .map_err(std::io::Error::other)?;
+    Ok(())
 }
 
 impl YoloDetector {
     pub fn new(model_path: &str, input_size: u32) -> Result<Self, Box<dyn Error>> {
-        let session = Session::builder()?
-            .with_optimization_level(GraphOptimizationLevel::All)?
-            .with_execution_providers(get_onnx_providers())?
-            .with_log_verbosity(OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING as i32)?
-            .commit_from_file(model_path)?;
+        let (session, provider) = crate::lpr::utils::load_onnx_session(model_path)?;
+        validate_session_contract(&session, input_size)?;
         Ok(Self {
             session,
             input_size,
+            provider,
         })
+    }
+
+    pub fn provider(&self) -> &'static str {
+        self.provider
     }
 
     pub fn detect(&mut self, img: &DynamicImage) -> Result<Vec<BoundingBox>, Box<dyn Error>> {
@@ -284,5 +344,47 @@ mod tiling_tests {
         let merged = nms(boxes, 0.45);
         assert_eq!(merged.len(), 2);
         assert!((merged[0].score - 0.8).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod model_contract_tests {
+    use super::validate_model_shapes;
+    use ort::value::TensorElementType;
+
+    #[test]
+    fn accepts_end_to_end_detector_shape_at_640() {
+        assert!(validate_model_shapes(
+            &TensorElementType::Float32,
+            &[1, 3, 640, 640],
+            &TensorElementType::Float32,
+            &[1, 300, 6],
+            640,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn rejects_detector_output_that_is_not_xyxy_score_class() {
+        assert!(validate_model_shapes(
+            &TensorElementType::Float32,
+            &[1, 3, 640, 640],
+            &TensorElementType::Float32,
+            &[1, 84, 8400],
+            640,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn accepts_dynamic_batch_and_spatial_detector_dimensions() {
+        assert!(validate_model_shapes(
+            &TensorElementType::Float32,
+            &[-1, 3, -1, -1],
+            &TensorElementType::Float32,
+            &[-1, -1, 6],
+            640,
+        )
+        .is_ok());
     }
 }

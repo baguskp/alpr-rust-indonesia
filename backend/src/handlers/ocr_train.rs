@@ -385,9 +385,14 @@ fn model_catalog() -> Vec<ModelEntry> {
 }
 
 fn active_model_path() -> String {
-    crate::lpr::model_profile::configured_paths()
-        .map(|(_, paths)| paths.ocr_model)
-        .unwrap_or_else(|_| {
+    crate::lpr::model_profile::active_paths()
+        .map(|paths| paths.ocr_model)
+        .or_else(|| {
+            crate::lpr::model_profile::configured_paths()
+                .ok()
+                .map(|(_, paths)| paths.ocr_model)
+        })
+        .unwrap_or_else(|| {
             crate::lpr::model_profile::resolve_paths(
                 crate::lpr::model_profile::ProfileId::A,
                 Default::default(),

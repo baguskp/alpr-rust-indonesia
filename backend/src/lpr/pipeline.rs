@@ -97,6 +97,19 @@ mod tests {
     use image::{DynamicImage, Rgb, RgbImage};
 
     #[test]
+    fn bundled_baseline_models_pass_contract_validation_and_warm_up() {
+        let mut pipeline = super::LprPipeline::new(
+            "models/number-plate-yolo26n.onnx",
+            "models/PP-OCRv6_small_rec_onnx.onnx",
+            "models/ppocrv6_dict.txt",
+        )
+        .expect("bundled baseline model contracts should load");
+        pipeline
+            .warm_up()
+            .expect("bundled baseline models should run warm-up");
+    }
+
+    #[test]
     fn crop_quality_rewards_texture_and_stays_bounded() {
         let flat = DynamicImage::ImageRgb8(RgbImage::from_pixel(80, 30, Rgb([128, 128, 128])));
         let textured = DynamicImage::ImageRgb8(RgbImage::from_fn(80, 30, |x, y| {
@@ -125,8 +138,7 @@ impl LprPipeline {
         let recognizer = PaddleOcr::new(ocr_model_path, ocr_dict_path)?;
 
         let tile_grid: u32 = crate::config::u32_var("PLATE_TILE_GRID", 1).clamp(1, 4);
-        let tile_overlap: f32 =
-            crate::config::f32_var("PLATE_TILE_OVERLAP", 0.15).clamp(0.0, 0.4);
+        let tile_overlap: f32 = crate::config::f32_var("PLATE_TILE_OVERLAP", 0.15).clamp(0.0, 0.4);
 
         if tile_grid > 1 {
             tracing::info!(
@@ -143,6 +155,18 @@ impl LprPipeline {
             tile_grid,
             tile_overlap,
         })
+    }
+
+    pub fn provider_labels(&self) -> (&'static str, &'static str) {
+        (self.detector.provider(), self.recognizer.provider())
+    }
+
+    pub fn warm_up(&mut self) -> Result<(), Box<dyn Error>> {
+        let frame = vec![0; 640 * 360 * 3];
+        self.detect_plate_crops_from_rgb(&frame, 640, 360, None)?;
+        self.recognizer
+            .recognize(&DynamicImage::new_rgb8(320, 48))?;
+        Ok(())
     }
 
     /// Deteksi pada seluruh `img`, atau per-tile (ROI tiling) bila diaktifkan.
@@ -185,7 +209,8 @@ impl LprPipeline {
         }
 
         let img_buf: ImageBuffer<Rgb<u8>, Vec<u8>> =
-            ImageBuffer::from_raw(width, height, frame.to_vec()).ok_or("failed to construct image buffer from raw frame")?;
+            ImageBuffer::from_raw(width, height, frame.to_vec())
+                .ok_or("failed to construct image buffer from raw frame")?;
         let img = DynamicImage::ImageRgb8(img_buf);
         let (offset_x, offset_y, img) = match roi {
             Some(roi) => {
@@ -288,7 +313,9 @@ impl LprPipeline {
         let mut counters = crate::metrics::EngineCounters::default();
         let mut results = Vec::new();
         for (bbox, crop) in crops {
-            let Some(processed) = preprocess(&crop) else { continue };
+            let Some(processed) = preprocess(&crop) else {
+                continue;
+            };
             if let Some(candidate) = self.recognize_crop(&processed, bbox, &mut counters) {
                 results.push(candidate);
             }
@@ -313,7 +340,9 @@ impl LprPipeline {
         let mut results = Vec::new();
         for (bbox, crop) in crops {
             let evidence_crop = rectify(&crop).unwrap_or_else(|| crop.clone());
-            if let Some(candidate) = self.recognize_crop_with_evidence(&crop, &evidence_crop, bbox, &mut counters) {
+            if let Some(candidate) =
+                self.recognize_crop_with_evidence(&crop, &evidence_crop, bbox, &mut counters)
+            {
                 results.push(candidate);
             }
         }

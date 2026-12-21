@@ -95,6 +95,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(_) => {}
         Err(e) => tracing::warn!("Gagal memuat pengaturan lanjutan: {}", e),
     }
+    let loaded_pipeline = crate::lpr::model_profile::load_pipeline()?;
+    let model_path = &loaded_pipeline.paths.ocr_model;
+    let model_name = crate::lpr::model_profile::model_file_name(model_path);
+    let model_kb = std::fs::metadata(model_path)
+        .map(|metadata| metadata.len() / 1024)
+        .unwrap_or(0);
+    let local_model_id = format!("rust:{model_name} ({model_kb}KB)");
     let snapshot_dir = std::env::var("SNAPSHOT_DIR").unwrap_or_else(|_| "snapshots".to_string());
     std::fs::create_dir_all(&snapshot_dir).unwrap();
 
@@ -190,6 +197,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         snapshot_dir.clone(),
         pipeline_config_rx,
         shutdown_tx.subscribe(),
+        loaded_pipeline.pipeline,
+        local_model_id,
     );
 
     // Housekeeping periodik: retensi history + batas ukuran snapshot, keluar dari
