@@ -385,7 +385,15 @@ fn model_catalog() -> Vec<ModelEntry> {
 }
 
 fn active_model_path() -> String {
-    crate::config::get("PLATE_OCR_MODEL").unwrap_or_else(|| "models/rec_plat.onnx".to_string())
+    crate::lpr::model_profile::configured_paths()
+        .map(|(_, paths)| paths.ocr_model)
+        .unwrap_or_else(|_| {
+            crate::lpr::model_profile::resolve_paths(
+                crate::lpr::model_profile::ProfileId::A,
+                Default::default(),
+            )
+            .ocr_model
+        })
 }
 
 #[utoipa::path(

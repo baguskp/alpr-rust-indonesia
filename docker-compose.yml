@@ -29,11 +29,11 @@ services:
     environment:
       - ENABLE_CUDA=${ENABLE_CUDA:-false}
       - ENABLE_OPENVINO=${ENABLE_OPENVINO:-false}
-      # opsional: ganti detektor plat tanpa build ulang
-      - PLATE_DETECTOR_MODEL=${PLATE_DETECTOR_MODEL:-models/number-plate-yolo26n.onnx}
-      # model OCR: default = model latihan Indonesia yang dibundel di image
-      - PLATE_OCR_MODEL=${PLATE_OCR_MODEL:-models/rec_plat.onnx}
-      - PLATE_OCR_DICT=${PLATE_OCR_DICT:-models/charset_nospace.txt}
+      - ALPR_MODEL_PROFILE=${ALPR_MODEL_PROFILE:-A}
+      # Non-empty model paths are explicit overrides; otherwise the profile selects the pair.
+      - PLATE_DETECTOR_MODEL=${PLATE_DETECTOR_MODEL:-}
+      - PLATE_OCR_MODEL=${PLATE_OCR_MODEL:-}
+      - PLATE_OCR_DICT=${PLATE_OCR_DICT:-}
       # engine LPR: rust (default) atau fastalpr (sidecar Python/ONNX)
       - LPR_ENGINE=${LPR_ENGINE:-rust}
       - FASTALPR_URL=${FASTALPR_URL:-http://alpr-ocr:8000}

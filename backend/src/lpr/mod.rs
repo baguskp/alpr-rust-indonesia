@@ -1,6 +1,7 @@
 mod detection;
 mod batch;
 pub mod fastalpr;
+pub mod model_profile;
 mod pipeline;
 pub mod plate;
 mod recognition;
