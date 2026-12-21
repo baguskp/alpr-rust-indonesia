@@ -355,7 +355,7 @@ export default function PlateCorrectDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
-      <DialogContent className="sm:max-w-xl max-h-[92vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-4xl max-h-[92vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <PencilLine className="h-4 w-4" /> Koreksi plat
@@ -366,18 +366,19 @@ export default function PlateCorrectDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className={plate?.snapshot_image ? 'grid gap-3 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:items-start' : 'space-y-3'}>
+          {plate?.snapshot_image && (
+            <div className="rounded-lg border bg-slate-950 p-2">
+              <p className="mb-1 text-[11px] text-slate-400">Full frame</p>
+              {fullFrameUrl ? (
+                <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-[70vh]" />
+              ) : (
+                <div className="flex min-h-24 items-center justify-center text-xs text-slate-500">Memuat gambar…</div>
+              )}
+            </div>
+          )}
+          <div className="space-y-3">
           <div className="space-y-2">
-            {plate?.snapshot_image && (
-              <div className="rounded-lg border bg-slate-950 p-2">
-                <p className="mb-1 text-[11px] text-slate-400">Full frame</p>
-                {fullFrameUrl ? (
-                  <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-64" />
-                ) : (
-                  <div className="flex min-h-24 items-center justify-center text-xs text-slate-500">Memuat gambar…</div>
-                )}
-              </div>
-            )}
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-lg border bg-slate-950 p-2">
                 <p className="mb-1 text-[11px] text-slate-400">Crop asli Rust</p>
@@ -606,6 +607,7 @@ export default function PlateCorrectDialog({
           </div>
 
           {error && <p className="text-xs text-destructive">{error}</p>}
+          </div>
         </div>
 
         <DialogFooter className="gap-2">
