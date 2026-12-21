@@ -704,6 +704,12 @@ export default function History({
                     p.snapshot_image
                   }
                 />
+                {p.snapshot_image && p.snapshot_image !== ((p as PlateReadWithCamera).plate_crop_original ?? (p as PlateReadWithCamera).plate_crop ?? (p as PlateReadWithCamera).plate_crop_enhanced) && (
+                  <div className="flex shrink-0 flex-col items-center gap-1">
+                    <SnapshotImage snapshotImage={p.snapshot_image} contain compact />
+                    <span className="text-[10px] text-muted-foreground">Full frame</span>
+                  </div>
+                )}
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-start justify-between gap-2">
                     <span className="truncate font-mono text-base font-bold">{p.plate}</span>
@@ -778,14 +784,22 @@ export default function History({
                       <input type="checkbox" checked={selectedIds.has(p.id as number)} onChange={() => toggleSelected(p.id as number)} aria-label={`Pilih ${p.plate}`} />
                     </TableCell>
                     <TableCell>
-                      <SnapshotImage
-                   snapshotImage={
-                     (p as PlateReadWithCamera).plate_crop_original ??
-                     (p as PlateReadWithCamera).plate_crop ??
-                     (p as PlateReadWithCamera).plate_crop_enhanced ??
-                     p.snapshot_image
-                  }
-                />
+                      <div className="flex items-center gap-2">
+                        <SnapshotImage
+                          snapshotImage={
+                            (p as PlateReadWithCamera).plate_crop_original ??
+                            (p as PlateReadWithCamera).plate_crop ??
+                            (p as PlateReadWithCamera).plate_crop_enhanced ??
+                            p.snapshot_image
+                          }
+                        />
+                        {p.snapshot_image && p.snapshot_image !== ((p as PlateReadWithCamera).plate_crop_original ?? (p as PlateReadWithCamera).plate_crop ?? (p as PlateReadWithCamera).plate_crop_enhanced) && (
+                          <div className="flex shrink-0 flex-col items-center gap-1">
+                            <SnapshotImage snapshotImage={p.snapshot_image} contain compact />
+                            <span className="text-[10px] text-muted-foreground">Full frame</span>
+                          </div>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell
                       className="font-mono text-lg font-bold"
