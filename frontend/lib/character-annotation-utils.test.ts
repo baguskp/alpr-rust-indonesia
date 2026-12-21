@@ -11,6 +11,7 @@ import {
   validateLocalBoxes,
   ANNOTATION_STAGE_CLASS,
   MAX_ANNOTATION_ZOOM,
+  annotationBoxesEqual,
   updateAnnotationQueueItem,
 } from './character-annotation-utils.ts';
 import type { CharacterBox } from './character-annotations.ts';
@@ -87,6 +88,12 @@ test('annotation stage keeps box labels visible outside the image edge', () => {
 
 test('annotation zoom supports close inspection beyond three times', () => {
   assert.equal(MAX_ANNOTATION_ZOOM, 8);
+});
+
+test('detects whether the visible boxes match the persisted draft', () => {
+  assert.equal(annotationBoxesEqual([box], [{ ...box }]), true);
+  assert.equal(annotationBoxesEqual([box], [{ ...box, reviewed: false }]), false);
+  assert.equal(annotationBoxesEqual([box], []), false);
 });
 
 test('keeps the active annotation in the queue after a local status update', () => {

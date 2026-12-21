@@ -4,6 +4,21 @@ export const CHARACTER_CLASSES = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split(''
 export const MAX_ANNOTATION_ZOOM = 8;
 export const ANNOTATION_STAGE_CLASS = 'relative inline-block overflow-visible rounded-md border bg-black/80 outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
+export function annotationBoxesEqual(left: CharacterBox[], right: CharacterBox[]): boolean {
+  return left.length === right.length && left.every((box, index) => {
+    const other = right[index];
+    return other !== undefined
+      && box.class_id === other.class_id
+      && box.character === other.character
+      && box.cx === other.cx
+      && box.cy === other.cy
+      && box.width === other.width
+      && box.height === other.height
+      && box.reviewed === other.reviewed
+      && box.source === other.source;
+  });
+}
+
 export function updateAnnotationQueueItem(
   items: CharacterAnnotationQueueItem[],
   detail: CharacterAnnotationDetail,

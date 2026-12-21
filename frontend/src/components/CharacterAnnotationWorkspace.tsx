@@ -25,6 +25,7 @@ import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import {
   ANNOTATION_STAGE_CLASS,
   MAX_ANNOTATION_ZOOM,
+  annotationBoxesEqual,
   canVerify,
   clampPixelPoint,
   movePixelBox,
@@ -362,11 +363,28 @@ export default function CharacterAnnotationWorkspace() {
     }
     setBusy('verify');
     try {
-      await verifyCharacterAnnotation(detail.plate_read_id, detail.version);
+      const needsSave = detail.status !== 'DRAFT' || !annotationBoxesEqual(boxes, detail.boxes);
+      const draft = needsSave
+        ? await saveCharacterAnnotation(detail.plate_read_id, {
+            expected_version: detail.version,
+            boxes,
+          })
+        : detail;
+      if (needsSave) {
+        setDetail(draft);
+        setBoxes(draft.boxes);
+        keepQueueSelection(draft);
+      }
+      await verifyCharacterAnnotation(draft.plate_read_id, draft.version);
       setError(null);
       await loadQueue();
     } catch (err) {
-      setError(getErrorMessage(err) || 'Gagal memverifikasi anotasi');
+      const status = (err as { response?: { status?: number } }).response?.status;
+      if (status === 409) {
+        setError('Draft berubah di tab lain. Muat ulang item ini sebelum melanjutkan.');
+      } else {
+        setError(getErrorMessage(err) || 'Gagal memverifikasi anotasi');
+      }
     } finally {
       setBusy(null);
     }
