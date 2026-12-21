@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -210,6 +210,43 @@ function SnapshotImage({ snapshotImage, contain = false, compact = false }: { sn
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewZoom, setPreviewZoom] = useState(1);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const previewImageRef = useRef<HTMLImageElement>(null);
+  const dragRef = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  const movedRef = useRef(false);
+  const pendingZoomFocus = useRef<{ fx: number; fy: number; vx: number; vy: number } | null>(null);
+
+  useEffect(() => {
+    const container = previewContainerRef.current;
+    if (!container || !previewOpen) return;
+    const pending = pendingZoomFocus.current;
+    if (!pending || !previewImageRef.current) {
+      if (previewZoom === 1) {
+        container.scrollLeft = 0;
+        container.scrollTop = 0;
+      }
+      return;
+    }
+    pendingZoomFocus.current = null;
+    const img = previewImageRef.current;
+    const rect = img.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    let contentW = rect.width;
+    let contentH = rect.height;
+    let left = rect.left;
+    let top = rect.top;
+    if (previewZoom === 1 && img.naturalWidth && img.naturalHeight) {
+      const scale = Math.min(rect.width / img.naturalWidth, rect.height / img.naturalHeight);
+      contentW = img.naturalWidth * scale;
+      contentH = img.naturalHeight * scale;
+      left += (rect.width - contentW) / 2;
+      top += (rect.height - contentH) / 2;
+    }
+    const contentX = left - containerRect.left + container.scrollLeft + pending.fx * contentW;
+    const contentY = top - containerRect.top + container.scrollTop + pending.fy * contentH;
+    container.scrollLeft = contentX - pending.vx;
+    container.scrollTop = contentY - pending.vy;
+  }, [previewZoom, previewOpen]);
 
   useEffect(() => {
     if (!image) {
@@ -301,12 +338,69 @@ function SnapshotImage({ snapshotImage, contain = false, compact = false }: { sn
               100%
             </button>
           </div>
-          <div className="max-h-[calc(100vh-6rem)] min-h-24 overflow-auto rounded-lg bg-black/40">
+          <div ref={previewContainerRef} className="max-h-[calc(100vh-6rem)] min-h-24 overflow-auto rounded-lg bg-black/40">
             <img
+              ref={previewImageRef}
               src={imageUrl}
               alt="Foto kendaraan diperbesar"
-              className={`block mx-auto ${previewZoom === 1 ? 'max-h-[calc(100vh-6rem)] w-full object-contain' : 'max-w-none'}`}
+              className={`block mx-auto touch-none select-none ${previewZoom === 1 ? 'max-h-[calc(100vh-6rem)] w-full object-contain' : 'max-w-none'} ${previewZoom > 1 ? 'cursor-grab active:cursor-grabbing' : previewZoom < 4 ? 'cursor-zoom-in' : 'cursor-default'}`}
               style={previewZoom === 1 ? undefined : { width: `${previewZoom * 100}%` }}
+              draggable={false}
+              onClick={(event) => {
+                if (movedRef.current) {
+                  movedRef.current = false;
+                  return;
+                }
+                const img = event.currentTarget;
+                const container = previewContainerRef.current;
+                if (!container) return;
+                const rect = img.getBoundingClientRect();
+                const scale = Math.min(rect.width / img.naturalWidth, rect.height / img.naturalHeight);
+                const contentW = img.naturalWidth * scale;
+                const contentH = img.naturalHeight * scale;
+                const originLeft = rect.left + (rect.width - contentW) / 2;
+                const originTop = rect.top + (rect.height - contentH) / 2;
+                const fx = (event.clientX - originLeft) / contentW;
+                const fy = (event.clientY - originTop) / contentH;
+                if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
+                const nextZoom = event.shiftKey
+                  ? Math.max(1, previewZoom - 1)
+                  : Math.min(4, previewZoom + 1);
+                if (nextZoom === previewZoom) return;
+                const containerRect = container.getBoundingClientRect();
+                pendingZoomFocus.current = {
+                  fx,
+                  fy,
+                  vx: event.clientX - containerRect.left,
+                  vy: event.clientY - containerRect.top,
+                };
+                setPreviewZoom(nextZoom);
+              }}
+              onPointerDown={(event) => {
+                movedRef.current = false;
+                if (previewZoom <= 1) return;
+                const container = previewContainerRef.current;
+                if (!container) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                dragRef.current = {
+                  x: event.clientX,
+                  y: event.clientY,
+                  left: container.scrollLeft,
+                  top: container.scrollTop,
+                };
+              }}
+              onPointerMove={(event) => {
+                const drag = dragRef.current;
+                const container = previewContainerRef.current;
+                if (!drag || !container) return;
+                const dx = event.clientX - drag.x;
+                const dy = event.clientY - drag.y;
+                if (Math.abs(dx) > 3 || Math.abs(dy) > 3) movedRef.current = true;
+                container.scrollLeft = drag.left - dx;
+                container.scrollTop = drag.top - dy;
+              }}
+              onPointerUp={() => { dragRef.current = null; }}
+              onPointerCancel={() => { dragRef.current = null; }}
             />
           </div>
         </DialogContent>
