@@ -296,17 +296,26 @@ fn sha256(path: &str) -> Result<String, Box<dyn std::error::Error>> {
 
 fn preprocessing() -> Value {
     json!({
-        "detector_input_size": crate::config::u32_var("PLATE_DETECTOR_INPUT", 640),
-        "detector_pad": crate::config::u32_var("PLATE_DETECTOR_PAD", 114),
-        "detector_confidence": crate::config::f32_var("PLATE_DETECTOR_CONF", 0.45),
-        "nms_iou": crate::config::f32_var("PLATE_NMS_IOU", 0.45),
+        "detector_input_size": crate::config::u32_var("PLATE_DETECTOR_INPUT", 640).clamp(320, 1280),
+        "detector_pad": crate::config::u32_var("PLATE_DETECTOR_PAD", 114).min(255),
+        "detector_confidence": crate::config::f32_var("PLATE_DETECTOR_CONF", 0.45).clamp(0.05, 0.95),
+        "nms_iou": crate::config::f32_var("PLATE_NMS_IOU", 0.45).clamp(0.1, 0.9),
         "crop_padding": crate::config::u32_var("PLATE_CROP_PADDING", 3),
-        "crop_upscale": crate::config::u32_var("PLATE_CROP_UPSCALE", 3),
-        "tile_grid": crate::config::u32_var("PLATE_TILE_GRID", 1),
-        "tile_overlap": crate::config::f32_var("PLATE_TILE_OVERLAP", 0.15),
+        "crop_upscale": crate::config::u32_var("PLATE_CROP_UPSCALE", 3).clamp(1, 8),
+        "tile_grid": crate::config::u32_var("PLATE_TILE_GRID", 1).clamp(1, 4),
+        "tile_overlap": crate::config::f32_var("PLATE_TILE_OVERLAP", 0.15).clamp(0.0, 0.4),
         "ocr_input_height": 48,
         "ocr_max_width": 320,
         "ocr_grayscale": true,
+        "plate_format": {
+            "min_length": crate::config::usize_var("PLATE_MIN_LEN", 3).clamp(1, 16),
+            "max_length": crate::config::usize_var("PLATE_MAX_LEN", 9).clamp(1, 16),
+            "prefix_max": crate::config::usize_var("PLATE_PREFIX_MAX", 2).clamp(1, 4),
+            "digits_max": crate::config::usize_var("PLATE_DIGITS_MAX", 4).clamp(1, 6),
+            "suffix_max": crate::config::usize_var("PLATE_SUFFIX_MAX", 3).clamp(1, 4),
+            "max_repairs": crate::config::i64_var("PLATE_MAX_REPAIRS", -1),
+            "require_digits": crate::config::bool_var("PLATE_REQUIRE_DIGITS", true),
+        },
     })
 }
 
@@ -654,6 +663,16 @@ mod tests {
         invalid_roi["roi"] = json!("90,20,10,80");
         let manifest = write_manifest(&temp.0, &[invalid_roi]);
         assert!(load_manifest(&manifest).is_err());
+    }
+
+    #[test]
+    fn reports_effective_crop_and_plate_normalization_settings() {
+        let settings = super::preprocessing();
+        assert_eq!(settings["detector_input_size"], 640);
+        assert_eq!(settings["crop_upscale"], 3);
+        assert_eq!(settings["plate_format"]["min_length"], 3);
+        assert_eq!(settings["plate_format"]["max_length"], 9);
+        assert_eq!(settings["plate_format"]["max_repairs"], -1);
     }
 
     #[test]
