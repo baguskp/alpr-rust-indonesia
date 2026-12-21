@@ -23,6 +23,16 @@ export function clampPixelPoint(point: PixelPoint, width: number, height: number
   };
 }
 
+export function movePixelBox(box: PixelBox, start: PixelPoint, current: PixelPoint, stageWidth: number, stageHeight: number): PixelBox {
+  const maxX = Math.max(0, stageWidth - box.width);
+  const maxY = Math.max(0, stageHeight - box.height);
+  return {
+    ...box,
+    x: Math.max(0, Math.min(maxX, box.x + current.x - start.x)),
+    y: Math.max(0, Math.min(maxY, box.y + current.y - start.y)),
+  };
+}
+
 export function normalizedToPixels(box: CharacterBox, width: number, height: number): PixelBox {
   return {
     x: (box.cx - box.width / 2) * width,

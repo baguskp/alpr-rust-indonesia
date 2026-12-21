@@ -23,8 +23,10 @@ import {
   ANNOTATION_STAGE_CLASS,
   canVerify,
   clampPixelPoint,
+  movePixelBox,
   normalizedToPixels,
   pixelsToNormalized,
+  type PixelBox,
   type PixelPoint,
 } from '@/lib/character-annotation-utils';
 import { getErrorMessage } from '@/src/main';
@@ -33,6 +35,7 @@ const MIN_BOX_PIXELS = 5;
 
 type Interaction =
   | { mode: 'draw'; start: PixelPoint; current: PixelPoint }
+  | { mode: 'move'; index: number; start: PixelPoint; origin: PixelBox }
   | { mode: 'resize'; index: number; origin: { x: number; y: number; width: number; height: number } }
   | null;
 
@@ -164,6 +167,13 @@ export default function CharacterAnnotationWorkspace() {
     const point = pointFromEvent(event);
     if (interaction.mode === 'draw') {
       setInteraction({ ...interaction, current: point });
+      return;
+    }
+    if (interaction.mode === 'move') {
+      updateBoxFromPixels(
+        interaction.index,
+        movePixelBox(interaction.origin, interaction.start, point, stageSize.width, stageSize.height),
+      );
       return;
     }
     const width = Math.max(MIN_BOX_PIXELS, point.x - interaction.origin.x);
@@ -391,6 +401,14 @@ export default function CharacterAnnotationWorkspace() {
                         onMouseDown={(event) => {
                           event.stopPropagation();
                           setSelectedBox(index);
+                          if (detail.status !== 'VERIFIED') {
+                            setInteraction({
+                              mode: 'move',
+                              index,
+                              start: pointFromEvent(event),
+                              origin: pixels,
+                            });
+                          }
                         }}
                       >
                         <span className="absolute -top-5 left-0 rounded bg-black/80 px-1 text-xs font-bold text-white">{box.character}</span>
@@ -439,7 +457,7 @@ export default function CharacterAnnotationWorkspace() {
                       </label>
                     </div>
                   )}
-                  {!selected && <p className="text-xs text-muted-foreground">Klik box untuk mengubah karakter atau menandainya reviewed.</p>}
+                  {!selected && <p className="text-xs text-muted-foreground">Klik box untuk mengubah karakter, drag untuk memindahkan, atau gunakan handle untuk resize.</p>}
                 </div>
               </div>
 

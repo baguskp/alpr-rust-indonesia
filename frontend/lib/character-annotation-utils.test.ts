@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clampPixelPoint,
+  movePixelBox,
   normalizedToPixels,
   pixelsToNormalized,
   canVerify,
@@ -29,6 +30,19 @@ test('round-trips normalized boxes through displayed image pixels', () => {
 
 test('clamps pointer coordinates before creating a box', () => {
   assert.deepEqual(clampPixelPoint({ x: -2, y: 405 }, 800, 400), { x: 0, y: 400 });
+});
+
+test('moves a box while keeping it inside the image stage', () => {
+  assert.deepEqual(
+    movePixelBox(
+      { x: 100, y: 50, width: 80, height: 40 },
+      { x: 120, y: 60 },
+      { x: 20, y: -20 },
+      200,
+      100,
+    ),
+    { x: 0, y: 0, width: 80, height: 40 },
+  );
 });
 
 test('proposal boxes remain unreviewed', () => {
