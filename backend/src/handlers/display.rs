@@ -94,7 +94,7 @@ pub async fn get_display_events(
     let group = authorize_group(&state, &slug, &query.token).await?;
     let limit = i64::from(query.limit.unwrap_or(40).clamp(1, 100));
     let rows: Vec<(i64, Option<i64>, String, f64, String, Option<i64>, Option<String>, Option<String>, Option<String>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT ge.id, ge.plate_read_id, ge.plate, ge.confidence, ge.detection_status, ge.camera_id, c.name, COALESCE(ge.crop_path, pr.plate_crop, pr.plate_crop_original, pr.snapshot_image), pr.snapshot_image, ge.occurred_at FROM group_display_events ge LEFT JOIN cameras c ON c.id = ge.camera_id LEFT JOIN plate_reads pr ON pr.id = ge.plate_read_id WHERE ge.group_id = ? ORDER BY ge.id DESC LIMIT ?",
+        "SELECT ge.id, ge.plate_read_id, ge.plate, ge.confidence, ge.detection_status, ge.camera_id, c.name, COALESCE(pr.plate_crop_original, ge.crop_path, pr.plate_crop), pr.snapshot_image, ge.occurred_at FROM group_display_events ge LEFT JOIN cameras c ON c.id = ge.camera_id LEFT JOIN plate_reads pr ON pr.id = ge.plate_read_id WHERE ge.group_id = ? ORDER BY ge.id DESC LIMIT ?",
     )
     .bind(group.id)
     .bind(limit.saturating_mul(4))

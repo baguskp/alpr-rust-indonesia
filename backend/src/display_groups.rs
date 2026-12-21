@@ -32,6 +32,10 @@ pub fn validate_group_name(name: &str) -> Result<String, AppError> {
     Ok(value.to_string())
 }
 
+pub fn display_crop_path(original: Option<&str>, rectified: Option<&str>) -> Option<String> {
+    original.or(rectified).map(str::to_owned)
+}
+
 pub fn validate_group_slug(slug: &str) -> Result<String, AppError> {
     let value = slug.trim().to_ascii_lowercase();
     if value.is_empty()
@@ -81,7 +85,10 @@ pub async fn record_group_display_events(
         .bind(camera_id)
         .bind(read.confidence)
         .bind(&read.detection_status)
-        .bind(&read.plate_crop)
+        .bind(display_crop_path(
+            read.plate_crop_original.as_deref(),
+            read.plate_crop.as_deref(),
+        ))
         .bind(read.timestamp.to_rfc3339())
         .bind(&read.plate)
         .execute(db)
@@ -118,6 +125,19 @@ mod tests {
         assert!(verify_display_token(&token, &hash));
         assert!(!verify_display_token(&format!("{token}x"), &hash));
         assert!(!verify_display_token(&token, ""));
+    }
+
+    #[test]
+    fn prefers_original_crop_and_falls_back_to_rectified_crop() {
+        assert_eq!(
+            display_crop_path(Some("original.webp"), Some("rectified.webp")),
+            Some("original.webp".to_string())
+        );
+        assert_eq!(
+            display_crop_path(None, Some("rectified.webp")),
+            Some("rectified.webp".to_string())
+        );
+        assert_eq!(display_crop_path(None, None), None);
     }
 
     #[test]

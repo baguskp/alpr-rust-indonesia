@@ -73,13 +73,14 @@ export default function CameraGroupDisplay() {
       socket.onmessage = (message) => {
         const raw = JSON.parse(message.data) as DisplayEvent & {
           plate_crop?: string | null;
+          plate_crop_original?: string | null;
           snapshot_image?: string | null;
         };
         if (!raw.plate || !raw.timestamp) return;
         const event: DisplayEvent = {
           ...raw,
           id: raw.id ?? Date.now(),
-          crop_path: raw.crop_path ?? raw.plate_crop,
+          crop_path: raw.crop_path ?? raw.plate_crop_original ?? raw.plate_crop,
           snapshot_path: raw.snapshot_path ?? raw.snapshot_image,
         };
         setEvents((current) => current.some((item) => item.id === event.id)
@@ -119,17 +120,17 @@ export default function CameraGroupDisplay() {
         </header>
         <section className="flex flex-col gap-3">
           {events.map((event) => {
-            const image = event.crop_path ?? event.snapshot_path;
+            const image = event.crop_path;
             return (
-              <article key={event.id} className="grid gap-5 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg sm:p-5 md:grid-cols-[minmax(220px,280px)_1fr]">
+              <article key={event.id} className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg sm:p-5">
                 {image && (
-                  <div className="self-start">
+                  <div className="w-full">
                     <img
-                      className="h-36 w-full rounded-xl border border-slate-700 bg-black object-contain"
+                      className="h-44 w-full rounded-xl border border-slate-700 bg-black object-contain sm:h-52"
                       src={imageUrl(image.split('/').pop() ?? image)}
-                      alt={`Plat ${event.plate}`}
+                      alt={`Crop awal plat ${event.plate}`}
                     />
-                    <div className="mt-1 text-center text-[10px] uppercase tracking-wider text-slate-500">Foto plat diluruskan</div>
+                    <div className="mt-1 text-center text-[10px] uppercase tracking-wider text-slate-500">Crop awal</div>
                   </div>
                 )}
                 <div className="min-w-0">
