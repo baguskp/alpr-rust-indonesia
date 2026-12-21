@@ -13,6 +13,15 @@ use crate::{
     state::AppState,
 };
 
+/// Evidence memakai timestamp (immutable) → boleh di-cache; preview turunan bisa ditimpa.
+fn snapshot_cache_control(filename: &str) -> &'static str {
+    if filename.ends_with("_gray.webp") || filename.ends_with("_rectify_preview.webp") {
+        "private, no-store"
+    } else {
+        "private, max-age=86400"
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/api/snapshot/{id}",
@@ -49,13 +58,27 @@ pub async fn get_snapshot(
     })?;
 
     let content_type = "image/webp";
+    let cache_control = snapshot_cache_control(safe_filename);
 
     Ok((
         [
             (header::CONTENT_TYPE, content_type),
-            (header::CACHE_CONTROL, "private, no-store"),
+            (header::CACHE_CONTROL, cache_control),
         ],
         image_bytes,
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snapshot_cache_control;
+
+    #[test]
+    fn caches_immutable_evidence_but_not_overwritable_previews() {
+        assert_eq!(snapshot_cache_control("S8982US_1797804354852.webp"), "private, max-age=86400");
+        assert_eq!(snapshot_cache_control("S8982US_1797804354852_crop_rectified.webp"), "private, max-age=86400");
+        assert_eq!(snapshot_cache_control("S8982US_1797804354852_gray.webp"), "private, no-store");
+        assert_eq!(snapshot_cache_control("S8982US_1797804354852_rectify_preview.webp"), "private, no-store");
+    }
 }

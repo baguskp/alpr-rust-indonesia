@@ -106,6 +106,8 @@ export default function SnapshotImage({ snapshotImage, contain = false, compact 
         <img
           src={imageUrl}
           alt="Car snapshot"
+          loading="lazy"
+          decoding="async"
           className={`h-full w-full ${contain ? 'object-contain bg-slate-100' : 'object-cover'} transition-transform duration-200 group-hover:scale-[1.03] group-focus-visible:scale-[1.03]`}
         />
         <span className="pointer-events-none absolute inset-x-1 bottom-1 rounded bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
