@@ -32,7 +32,7 @@ pub async fn save(frame: &VideoFrame, plate: &str, snapshot_dir: &str) -> Option
         let quality = std::env::var("SNAPSHOT_QUALITY")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
-            .unwrap_or(70.0)
+            .unwrap_or(60.0)
             .clamp(20.0, 95.0);
 
         let encoder = Encoder::from_image(&dynamic_img).ok()?;

@@ -887,12 +887,10 @@ pub fn start_lpr_system(
 
                     // Branch A: Persistence Task
                     tasks.spawn(async move {
-                        // UNCONFIRMED tidak menyimpan full-frame (hemat disk); crop tetap.
-                        let snapshot_path = if event_for_db.detection_status == "CONFIRMED" {
-                            snapshot::save(&event_for_db.frame, &event_for_db.plate, &snapshot_dir).await
-                        } else {
-                            None
-                        };
+                        // Full-frame disimpan untuk semua status sebagai bukti transaksi;
+                        // file yang belum terverifikasi tetap ikut auto-trim.
+                        let snapshot_path =
+                            snapshot::save(&event_for_db.frame, &event_for_db.plate, &snapshot_dir).await;
                         let original_crop_path = snapshot::save_crop(
                             &event_for_db.frame,
                             event_for_db.bbox,
