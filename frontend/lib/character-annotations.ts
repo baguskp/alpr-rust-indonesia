@@ -35,6 +35,7 @@ export type CharacterAnnotationDetail = {
   label: string;
   image_variant: 'rectified' | 'native';
   source_filename: string;
+  native_source_filename?: string | null;
   source_sha256: string;
   version: number;
   status: 'DRAFT' | 'VERIFIED' | 'REJECTED' | null;
@@ -56,6 +57,10 @@ export type SaveCharacterAnnotationPayload = {
   boxes: CharacterBox[];
 };
 
+export type RectifyCharacterAnnotationPayload = {
+  points?: [number, number][];
+};
+
 export type VersionPayload = { expected_version: number };
 
 const basePath = '/api/character-annotations';
@@ -69,6 +74,14 @@ export async function getCharacterAnnotationQueue(
 
 export async function getCharacterAnnotation(id: number): Promise<CharacterAnnotationDetail> {
   const response = await AXIOS_INSTANCE.get<CharacterAnnotationDetail>(`${basePath}/${id}`);
+  return response.data;
+}
+
+export async function rectifyCharacterAnnotation(
+  id: number,
+  points?: [number, number][],
+): Promise<CharacterAnnotationDetail> {
+  const response = await AXIOS_INSTANCE.post<CharacterAnnotationDetail>(`${basePath}/${id}/rectify`, { points });
   return response.data;
 }
 

@@ -254,12 +254,20 @@ pub async fn save_rectified_bytes(
     Some(filename)
 }
 
-/// Buat crop turunan dengan perspective correction untuk review operator.
-pub async fn rectify_crop_on_demand(
+#[derive(Debug)]
+pub struct RectifyBytesResult {
+    pub bytes: Vec<u8>,
+    pub method: Option<String>,
+    pub score: Option<f32>,
+    pub points: Option<[[i32; 2]; 4]>,
+}
+
+/// Buat hasil perspective correction di memori agar caller dapat memilih nama file turunan.
+pub async fn rectify_crop_bytes_on_demand(
     crop_path: Option<&str>,
     snapshot_dir: &str,
     points: Option<&[[f32; 2]; 4]>,
-) -> Result<RectifyResult, RectifyFailure> {
+) -> Result<RectifyBytesResult, RectifyFailure> {
     let crop_name = crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
     let source_name = Path::new(crop_name)
         .file_name()
@@ -312,23 +320,38 @@ pub async fn rectify_crop_on_demand(
         .get("x-rectify-points")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| serde_json::from_str::<[[i32; 2]; 4]>(value).ok());
-    let output = response
+    let bytes = response
         .bytes()
         .await
-        .map_err(|error| RectifyFailure::Service(error.to_string()))?;
-    if output.is_empty() || output.len() > 8 * 1024 * 1024 {
+        .map_err(|error| RectifyFailure::Service(error.to_string()))?
+        .to_vec();
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
         return Err(RectifyFailure::Service("respons rectify tidak valid".to_string()));
     }
+    Ok(RectifyBytesResult { bytes, method, score, points })
+}
 
+/// Buat crop turunan dengan perspective correction untuk review operator.
+pub async fn rectify_crop_on_demand(
+    crop_path: Option<&str>,
+    snapshot_dir: &str,
+    points: Option<&[[f32; 2]; 4]>,
+) -> Result<RectifyResult, RectifyFailure> {
+    let crop_name = crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
+    let source_name = Path::new(crop_name)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| RectifyFailure::Service("nama crop tidak valid".to_string()))?;
+    let result = rectify_crop_bytes_on_demand(Some(source_name), snapshot_dir, points).await?;
     let stem = Path::new(source_name)
         .file_stem()
         .and_then(|value| value.to_str())
         .ok_or_else(|| RectifyFailure::Service("nama crop tidak valid".to_string()))?;
     let filename = format!("{stem}_rectified.webp");
-    tokio::fs::write(Path::new(snapshot_dir).join(&filename), &output)
+    tokio::fs::write(Path::new(snapshot_dir).join(&filename), &result.bytes)
         .await
         .map_err(|error| RectifyFailure::Service(error.to_string()))?;
-    Ok(RectifyResult { filename, method, score, points })
+    Ok(RectifyResult { filename, method: result.method, score: result.score, points: result.points })
 }
 
 #[cfg(test)]

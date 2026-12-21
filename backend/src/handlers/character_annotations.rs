@@ -17,6 +17,7 @@ use crate::{
     },
     error::AppError,
     models::User,
+    lpr::services::snapshot::{RectifyFailure, rectify_crop_bytes_on_demand},
     state::AppState,
     validation::validate_snapshot_filename,
     zip_util::ZipStore,
@@ -57,6 +58,7 @@ pub struct CharacterAnnotationDetail {
     pub label: String,
     pub image_variant: String,
     pub source_filename: String,
+    pub native_source_filename: Option<String>,
     pub source_sha256: String,
     pub version: i64,
     pub status: Option<String>,
@@ -68,6 +70,11 @@ pub struct CharacterAnnotationDetail {
 pub struct SaveCharacterAnnotationPayload {
     pub expected_version: i64,
     pub boxes: Vec<CharacterBox>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RectifyCharacterAnnotationPayload {
+    pub points: Option<[[f32; 2]; 4]>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,6 +186,26 @@ async fn canonical_source(
     })
 }
 
+async fn native_source_filename(
+    pool: &SqlitePool,
+    snapshot_dir: &Path,
+    plate_read_id: i64,
+) -> Result<Option<String>, AppError> {
+    let candidate = candidate(pool, plate_read_id).await?;
+    let Some(filename) = candidate.plate_crop_original.as_deref().or(candidate.plate_crop.as_deref()) else {
+        return Ok(None);
+    };
+    let safe_filename = validate_snapshot_filename(filename)
+        .map_err(AppError::bad_request)?
+        .to_string();
+    let bytes = tokio::fs::read(snapshot_dir.join(&safe_filename))
+        .await
+        .map_err(|_| AppError::not_found("Crop native tidak ditemukan"))?;
+    image::load_from_memory(&bytes)
+        .map_err(|_| AppError::unprocessable("Crop native bukan gambar valid"))?;
+    Ok(Some(safe_filename))
+}
+
 async fn latest_annotation(
     pool: &SqlitePool,
     plate_read_id: i64,
@@ -192,6 +219,30 @@ async fn latest_annotation(
     .fetch_optional(pool)
     .await
     .map_err(|error| AppError::internal(error.to_string()))
+}
+
+async fn stored_source(
+    label: &str,
+    annotation: &StoredAnnotation,
+    snapshot_dir: &Path,
+) -> Result<CanonicalSource, AppError> {
+    let safe_filename = validate_snapshot_filename(&annotation.source_filename)
+        .map_err(AppError::bad_request)?
+        .to_string();
+    let bytes = tokio::fs::read(snapshot_dir.join(&safe_filename))
+        .await
+        .map_err(|_| AppError::unprocessable("Crop anotasi tidak ditemukan"))?;
+    image::load_from_memory(&bytes)
+        .map_err(|_| AppError::unprocessable("Crop anotasi bukan gambar valid"))?;
+    if sha256_hex(&bytes) != annotation.source_sha256 {
+        return Err(AppError::unprocessable("Crop anotasi berubah sejak dibuat"));
+    }
+    Ok(CanonicalSource {
+        label: label.to_string(),
+        image_variant: annotation.image_variant.clone(),
+        source_filename: safe_filename,
+        source_sha256: annotation.source_sha256.clone(),
+    })
 }
 
 fn stored_version(row: StoredAnnotation) -> Result<AnnotationVersion, AppError> {
@@ -208,6 +259,18 @@ fn stored_version(row: StoredAnnotation) -> Result<AnnotationVersion, AppError> 
         reviewer_id: row.reviewer_id,
         rejection_reason: row.rejection_reason,
     })
+}
+
+async fn active_source(
+    pool: &SqlitePool,
+    snapshot_dir: &Path,
+    plate_read_id: i64,
+) -> Result<CanonicalSource, AppError> {
+    let canonical = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+    let Some(annotation) = latest_annotation(pool, plate_read_id, &canonical.image_variant).await? else {
+        return Ok(canonical);
+    };
+    stored_source(&canonical.label, &annotation, snapshot_dir).await
 }
 
 async fn load_queue(
@@ -233,7 +296,7 @@ async fn load_queue(
         if params.to.as_deref().is_some_and(|to| row.timestamp.get(..10).unwrap_or("") > to) {
             continue;
         }
-        let source = match canonical_source(pool, snapshot_dir, row.id).await {
+        let source = match active_source(pool, snapshot_dir, row.id).await {
             Ok(source) => source,
             Err(_) => continue,
         };
@@ -270,22 +333,25 @@ async fn load_detail(
     snapshot_dir: &Path,
     plate_read_id: i64,
 ) -> Result<CharacterAnnotationDetail, AppError> {
-    let source = canonical_source(pool, snapshot_dir, plate_read_id).await?;
-    let latest = latest_annotation(pool, plate_read_id, &source.image_variant).await?;
-    let (version, status, boxes) = match latest {
+    let canonical = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+    let latest = latest_annotation(pool, plate_read_id, &canonical.image_variant).await?;
+    let (source, version, status, boxes) = match latest {
         Some(row) => {
+            let source = stored_source(&canonical.label, &row, snapshot_dir).await?;
             let version = row.version;
             let status = Some(row.status.clone());
             let boxes = stored_version(row)?.boxes;
-            (version, status, boxes)
+            (source, version, status, boxes)
         }
-        None => (0, None, Vec::new()),
+        None => (canonical, 0, None, Vec::new()),
     };
+    let native_source_filename = native_source_filename(pool, snapshot_dir, plate_read_id).await?;
     Ok(CharacterAnnotationDetail {
         plate_read_id,
         label: source.label.clone(),
         image_variant: source.image_variant,
         source_filename: source.source_filename,
+        native_source_filename,
         source_sha256: source.source_sha256,
         version,
         status,
@@ -302,7 +368,7 @@ async fn save_draft(
     boxes: Vec<CharacterBox>,
     reviewer_id: i64,
 ) -> Result<AnnotationVersion, AppError> {
-    let source = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+    let source = active_source(pool, snapshot_dir, plate_read_id).await?;
     validate_boxes(&boxes, &source.label, false)
         .map_err(|errors| AppError::unprocessable(errors.join("; ")))?;
     let latest = latest_annotation(pool, plate_read_id, &source.image_variant).await?;
@@ -348,7 +414,7 @@ async fn verify_annotation(
     expected_version: i64,
     reviewer_id: i64,
 ) -> Result<AnnotationVersion, AppError> {
-    let source = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+    let source = active_source(pool, snapshot_dir, plate_read_id).await?;
     let latest = latest_annotation(pool, plate_read_id, &source.image_variant)
         .await?
         .ok_or_else(|| AppError::not_found("Draft annotation belum dibuat"))?;
@@ -383,7 +449,7 @@ async fn reopen_annotation(
     expected_version: i64,
     reviewer_id: i64,
 ) -> Result<AnnotationVersion, AppError> {
-    let source = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+    let source = active_source(pool, snapshot_dir, plate_read_id).await?;
     let latest = latest_annotation(pool, plate_read_id, &source.image_variant)
         .await?
         .ok_or_else(|| AppError::not_found("Annotation belum pernah diverifikasi"))?;
@@ -419,10 +485,11 @@ async fn build_export_zip(pool: &SqlitePool, snapshot_dir: &Path) -> Result<Vec<
         if annotation.status != "VERIFIED" {
             continue;
         }
-        let source = canonical_source(pool, snapshot_dir, plate_read_id).await?;
-        if source.image_variant != image_variant || source.source_sha256 != annotation.source_sha256 {
-            return Err(AppError::unprocessable("Evidence crop berubah sejak anotasi diverifikasi"));
+        let canonical = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+        if canonical.image_variant != image_variant {
+            return Err(AppError::unprocessable("Varian crop berubah sejak anotasi diverifikasi"));
         }
+        let source = stored_source(&canonical.label, &annotation, snapshot_dir).await?;
         let version = stored_version(annotation)?;
         validate_boxes(&version.boxes, &source.label, true)
             .map_err(|errors| AppError::unprocessable(errors.join("; ")))?;
@@ -466,6 +533,65 @@ async fn build_export_zip(pool: &SqlitePool, snapshot_dir: &Path) -> Result<Vec<
     Ok(zip.finish())
 }
 
+async fn rectify_annotation(
+    pool: &SqlitePool,
+    snapshot_dir: &Path,
+    plate_read_id: i64,
+    points: Option<[[f32; 2]; 4]>,
+    reviewer_id: i64,
+) -> Result<AnnotationVersion, AppError> {
+    let canonical = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+    let native = native_source_filename(pool, snapshot_dir, plate_read_id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Crop native tidak tersedia untuk rectify ulang"))?;
+    let result = rectify_crop_bytes_on_demand(Some(&native), &snapshot_dir.to_string_lossy(), points.as_ref())
+        .await
+        .map_err(|failure| match failure {
+            RectifyFailure::Geometry(message) => AppError::unprocessable(message),
+            RectifyFailure::Service(message) => AppError::internal(message),
+        })?;
+    let filename = format!(
+        "character_annotation_{}_{}_rectified.webp",
+        plate_read_id,
+        chrono::Utc::now().timestamp_millis()
+    );
+    tokio::fs::write(snapshot_dir.join(&filename), &result.bytes)
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    let latest = latest_annotation(pool, plate_read_id, &canonical.image_variant).await?;
+    let version = latest.as_ref().map_or(1, |row| row.version + 1);
+    let boxes = equal_width_proposal(&canonical.label);
+    let boxes_json = serde_json::to_string(&boxes).map_err(|error| AppError::internal(error.to_string()))?;
+    let source_sha256 = sha256_hex(&result.bytes);
+    if let Err(error) = sqlx::query(
+        "INSERT INTO character_annotation_sets (plate_read_id, image_variant, source_filename, source_sha256, version, status, boxes_json, reviewer_id) VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)",
+    )
+    .bind(plate_read_id)
+    .bind(&canonical.image_variant)
+    .bind(&filename)
+    .bind(&source_sha256)
+    .bind(version)
+    .bind(boxes_json)
+    .bind(reviewer_id)
+    .execute(pool)
+    .await
+    {
+        let _ = tokio::fs::remove_file(snapshot_dir.join(&filename)).await;
+        return Err(AppError::internal(error.to_string()));
+    }
+    Ok(AnnotationVersion {
+        plate_read_id,
+        image_variant: canonical.image_variant,
+        source_filename: filename,
+        source_sha256,
+        version,
+        status: "DRAFT".to_string(),
+        boxes,
+        reviewer_id: Some(reviewer_id),
+        rejection_reason: None,
+    })
+}
+
 async fn reject_annotation(
     pool: &SqlitePool,
     snapshot_dir: &Path,
@@ -474,7 +600,7 @@ async fn reject_annotation(
     reason: String,
     reviewer_id: i64,
 ) -> Result<AnnotationVersion, AppError> {
-    let source = canonical_source(pool, snapshot_dir, plate_read_id).await?;
+    let source = active_source(pool, snapshot_dir, plate_read_id).await?;
     let latest = latest_annotation(pool, plate_read_id, &source.image_variant)
         .await?
         .ok_or_else(|| AppError::not_found("Draft annotation belum dibuat"))?;
@@ -530,6 +656,18 @@ pub async fn get_character_annotation(
     AxumPath(plate_read_id): AxumPath<i64>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
     require_admin(&user)?;
+    Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
+}
+
+pub async fn rectify_character_annotation(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    AxumPath(plate_read_id): AxumPath<i64>,
+    Json(payload): Json<RectifyCharacterAnnotationPayload>,
+) -> Result<Json<CharacterAnnotationDetail>, AppError> {
+    require_admin(&user)?;
+    let reviewer_id = user.id.ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
+    rectify_annotation(&state.db, Path::new(&state.snapshot_dir), plate_read_id, payload.points, reviewer_id).await?;
     Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
 }
 
@@ -630,6 +768,29 @@ mod tests {
         seed_verified(&pool, 3, "?1234CD", Some("verified.webp"), Some("VERIFIED")).await;
         let queue = load_queue(&pool, &dir, &CharacterAnnotationQueueParams { status: None, camera_id: None, from: None, to: None, page: None, per_page: None }).await.unwrap();
         assert!(queue.items.is_empty(), "invalid image bytes must not enter queue");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn detail_prefers_latest_derived_annotation_crop() {
+        let pool = test_db().await;
+        let dir = temp_snapshot_dir();
+        let image = valid_image();
+        std::fs::write(dir.join("canonical.webp"), &image).unwrap();
+        std::fs::write(dir.join("derived.webp"), &image).unwrap();
+        seed_verified(&pool, 1, "B1234CD", Some("canonical.webp"), Some("VERIFIED")).await;
+        let boxes = equal_width_proposal("B1234CD");
+        sqlx::query("INSERT INTO character_annotation_sets (plate_read_id, image_variant, source_filename, source_sha256, version, status, boxes_json, reviewer_id) VALUES (?, 'rectified', ?, ?, 1, 'DRAFT', ?, ?)")
+            .bind(1)
+            .bind("derived.webp")
+            .bind(sha256_hex(&image))
+            .bind(serde_json::to_string(&boxes).unwrap())
+            .bind(9)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let detail = load_detail(&pool, &dir, 1).await.unwrap();
+        assert_eq!(detail.source_filename, "derived.webp");
         let _ = std::fs::remove_dir_all(dir);
     }
 

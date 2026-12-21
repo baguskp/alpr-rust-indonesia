@@ -65,11 +65,13 @@ Di workspace tersebut admin dapat:
 - meninjau proposal equal-width yang selalu berstatus provisional;
 - menggeser, resize, menambah, menghapus, dan mengganti kelas box;
 - menandai box sebagai sudah direview;
+- membuka **Rectify ulang** dari native crop, mengatur empat sudut plat, lalu membuat crop turunan khusus versi anotasi tanpa mengubah evidence asli;
 - menyimpan draft, menolak anotasi, atau mengunci versi dengan `Verifikasi & Lanjut`;
 - mengunduh ZIP berisi hanya anotasi verified untuk proses offline.
 
-Versi verified tidak dapat diedit. Membuka ulang membuat versi baru sehingga provenance tetap
-terjaga. Tombol export tidak melatih, memasang, atau memilih model; training dan benchmark tetap
+Versi verified tidak dapat diedit. Membuka ulang atau melakukan `Rectify ulang` membuat versi baru sehingga provenance tetap
+terjaga. Crop yang terlalu blur sebaiknya ditolak dari dataset, karena rectify/upscale tidak dapat
+mengembalikan detail yang hilang. Tombol export tidak melatih, memasang, atau memilih model; training dan benchmark tetap
 dilakukan offline setelah dataset manual memenuhi gate.
 
 ## 1. Buat dataset sintetis

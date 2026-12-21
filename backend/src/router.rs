@@ -185,6 +185,10 @@ pub fn build_router(state: AppState) -> Router {
             get(handlers::get_character_annotation).put(handlers::save_character_annotation),
         )
         .route(
+            "/api/character-annotations/{plate_read_id}/rectify",
+            post(handlers::rectify_character_annotation),
+        )
+        .route(
             "/api/character-annotations/{plate_read_id}/reopen",
             post(handlers::reopen_character_annotation),
         )

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Check, Download, Loader2, RefreshCw, Save, Trash2, X } from 'lucide-react';
 
+import PerspectiveCropEditor, { type PerspectivePoint } from './PerspectiveCropEditor';
+
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,6 +13,7 @@ import {
   getCharacterAnnotation,
   getCharacterAnnotationQueue,
   rejectCharacterAnnotation,
+  rectifyCharacterAnnotation,
   reopenCharacterAnnotation,
   saveCharacterAnnotation,
   verifyCharacterAnnotation,
@@ -66,13 +69,15 @@ export default function CharacterAnnotationWorkspace() {
   const [boxes, setBoxes] = useState<CharacterBox[]>([]);
   const [selectedBox, setSelectedBox] = useState<number | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [nativeImageUrl, setNativeImageUrl] = useState<string | null>(null);
+  const [rectifyOpen, setRectifyOpen] = useState(false);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(1);
   const [stageSize, setStageSize] = useState({ width: 1, height: 1 });
   const [interaction, setInteraction] = useState<Interaction>(null);
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [busy, setBusy] = useState<'save' | 'verify' | 'reject' | 'reopen' | 'export' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'verify' | 'reject' | 'reopen' | 'rectify' | 'export' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -108,11 +113,21 @@ export default function CharacterAnnotationWorkspace() {
       setStageSize({ width: 1, height: 1 });
       setZoom(1);
       setImageUrl(null);
+      setRectifyOpen(false);
+      setNativeImageUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return null;
+      });
       return;
     }
     let cancelled = false;
     setDetailLoading(true);
     setError(null);
+    setRectifyOpen(false);
+    setNativeImageUrl((previous) => {
+      if (previous) URL.revokeObjectURL(previous);
+      return null;
+    });
     void getCharacterAnnotation(selectedId)
       .then(async (nextDetail) => {
         if (cancelled) return;
@@ -146,7 +161,8 @@ export default function CharacterAnnotationWorkspace() {
 
   useEffect(() => () => {
     if (imageUrl) URL.revokeObjectURL(imageUrl);
-  }, [imageUrl]);
+    if (nativeImageUrl) URL.revokeObjectURL(nativeImageUrl);
+  }, [imageUrl, nativeImageUrl]);
 
   const pointFromEvent = (event: { clientX: number; clientY: number }): PixelPoint => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -253,6 +269,65 @@ export default function CharacterAnnotationWorkspace() {
     setBoxes(proposed);
     setSelectedBox(null);
     setError(null);
+  };
+
+  const openRectify = async () => {
+    if (!detail?.native_source_filename) {
+      setError('Crop native tidak tersedia untuk rectify ulang.');
+      return;
+    }
+    setBusy('rectify');
+    try {
+      const response = await AXIOS_INSTANCE.get<Blob>(
+        `/api/snapshot/${encodeURIComponent(detail.native_source_filename)}`,
+        { responseType: 'blob' },
+      );
+      const nextUrl = URL.createObjectURL(response.data);
+      setNativeImageUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      setRectifyOpen(true);
+      setError(null);
+    } catch (err) {
+      setError(getErrorMessage(err) || 'Gagal memuat crop native');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const applyRectify = async (points: PerspectivePoint[]) => {
+    if (!detail) return;
+    setBusy('rectify');
+    try {
+      const next = await rectifyCharacterAnnotation(detail.plate_read_id, points);
+      const response = await AXIOS_INSTANCE.get<Blob>(
+        `/api/snapshot/${encodeURIComponent(next.source_filename)}`,
+        { responseType: 'blob' },
+      );
+      const nextUrl = URL.createObjectURL(response.data);
+      setImageUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return nextUrl;
+      });
+      setImageSize({ width: 0, height: 0 });
+      setStageSize({ width: 1, height: 1 });
+      setZoom(1);
+      setDetail(next);
+      setBoxes(next.boxes.length > 0 ? next.boxes : next.proposal_boxes);
+      setSelectedBox(null);
+      setRectifyOpen(false);
+      setNativeImageUrl((previous) => {
+        if (previous) URL.revokeObjectURL(previous);
+        return null;
+      });
+      await loadQueue();
+      setError(null);
+    } catch (err) {
+      setError(getErrorMessage(err) || 'Gagal melakukan rectify ulang');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const saveDraft = async () => {
@@ -424,9 +499,17 @@ export default function CharacterAnnotationWorkspace() {
                   size="sm"
                   variant="outline"
                   onClick={autoArrange}
-                  disabled={detail.status === 'VERIFIED' || !imageSize.width}
+                  disabled={detail.status === 'VERIFIED' || !imageSize.width || busy !== null}
                 >
                   Auto-susun proposal
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void openRectify()}
+                  disabled={!detail.native_source_filename || busy !== null}
+                >
+                  Rectify ulang
                 </Button>
                 <Button
                   size="sm"
@@ -444,6 +527,20 @@ export default function CharacterAnnotationWorkspace() {
                   <Button size="sm" variant="ghost" onClick={() => setZoom(1)} disabled={zoom === 1}>100%</Button>
                 </div>
               </div>
+              {rectifyOpen && nativeImageUrl && (
+                <PerspectiveCropEditor
+                  imageUrl={nativeImageUrl}
+                  busy={busy === 'rectify'}
+                  onApply={(points) => void applyRectify(points)}
+                  onCancel={() => {
+                    setRectifyOpen(false);
+                    setNativeImageUrl((previous) => {
+                      if (previous) URL.revokeObjectURL(previous);
+                      return null;
+                    });
+                  }}
+                />
+              )}
               <div className="max-h-[65vh] max-w-full overflow-auto rounded-md border bg-black/80 p-2">
               <div
                 ref={stageRef}
