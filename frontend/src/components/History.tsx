@@ -209,6 +209,7 @@ function SnapshotImage({ snapshotImage, contain = false, compact = false }: { sn
   const { image, isLoading } = useSnapshot(snapshotImage ?? '');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState(1);
 
   useEffect(() => {
     if (!image) {
@@ -250,6 +251,7 @@ function SnapshotImage({ snapshotImage, contain = false, compact = false }: { sn
         className={`group relative block shrink-0 overflow-hidden rounded border shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${contain ? (compact ? 'h-20 w-32' : 'h-24 w-40 sm:h-28 sm:w-48') : 'h-16 w-24 sm:h-20 sm:w-36'}`}
         onClick={(e) => {
           e.stopPropagation();
+          setPreviewZoom(1);
           setPreviewOpen(true);
         }}
         aria-label="Perbesar foto kendaraan"
@@ -264,17 +266,47 @@ function SnapshotImage({ snapshotImage, contain = false, compact = false }: { sn
         </span>
       </button>
 
-      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+      <Dialog open={previewOpen} onOpenChange={(open) => { setPreviewOpen(open); setPreviewZoom(1); }}>
         <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[calc(100%-1rem)] gap-2 overflow-hidden border-white/10 bg-black/95 p-2 text-white sm:max-w-5xl sm:p-3">
           <DialogHeader className="sr-only">
             <DialogTitle>Foto kendaraan</DialogTitle>
             <DialogDescription>Pratinjau foto kendaraan dari History.</DialogDescription>
           </DialogHeader>
-          <div className="flex max-h-[calc(100vh-5rem)] min-h-24 items-center justify-center overflow-hidden rounded-lg bg-black/40">
+          <div className="flex items-center justify-center gap-1">
+            <button
+              type="button"
+              className="rounded border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white disabled:opacity-40"
+              onClick={() => setPreviewZoom((value) => Math.max(1, Number((value - 0.25).toFixed(2))))}
+              disabled={previewZoom <= 1}
+              aria-label="Zoom out"
+            >
+              −
+            </button>
+            <span className="min-w-12 text-center text-xs">{Math.round(previewZoom * 100)}%</span>
+            <button
+              type="button"
+              className="rounded border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white disabled:opacity-40"
+              onClick={() => setPreviewZoom((value) => Math.min(4, Number((value + 0.25).toFixed(2))))}
+              disabled={previewZoom >= 4}
+              aria-label="Zoom in"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="rounded border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white disabled:opacity-40"
+              onClick={() => setPreviewZoom(1)}
+              disabled={previewZoom === 1}
+            >
+              100%
+            </button>
+          </div>
+          <div className="max-h-[calc(100vh-6rem)] min-h-24 overflow-auto rounded-lg bg-black/40">
             <img
               src={imageUrl}
               alt="Foto kendaraan diperbesar"
-              className="max-h-[calc(100vh-5rem)] w-full object-contain"
+              className={`block mx-auto ${previewZoom === 1 ? 'max-h-[calc(100vh-6rem)] w-full object-contain' : 'max-w-none'}`}
+              style={previewZoom === 1 ? undefined : { width: `${previewZoom * 100}%` }}
             />
           </div>
         </DialogContent>
