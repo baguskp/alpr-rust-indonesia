@@ -24,6 +24,7 @@ import {
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import {
   ANNOTATION_STAGE_CLASS,
+  DEFAULT_ANNOTATION_ZOOM,
   MAX_ANNOTATION_ZOOM,
   annotationBoxesEqual,
   canVerify,
@@ -74,7 +75,7 @@ export default function CharacterAnnotationWorkspace() {
   const [nativeImageUrl, setNativeImageUrl] = useState<string | null>(null);
   const [rectifyOpen, setRectifyOpen] = useState(false);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(DEFAULT_ANNOTATION_ZOOM);
   const [stageSize, setStageSize] = useState({ width: 1, height: 1 });
   const [interaction, setInteraction] = useState<Interaction>(null);
   const [loading, setLoading] = useState(true);
@@ -83,6 +84,7 @@ export default function CharacterAnnotationWorkspace() {
   const [error, setError] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
+  const pendingTightProposal = useRef(false);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -113,7 +115,7 @@ export default function CharacterAnnotationWorkspace() {
       setBoxes([]);
       setImageSize({ width: 0, height: 0 });
       setStageSize({ width: 1, height: 1 });
-      setZoom(1);
+      setZoom(DEFAULT_ANNOTATION_ZOOM);
       setImageUrl(null);
       setRectifyOpen(false);
       setNativeImageUrl((previous) => {
@@ -134,6 +136,7 @@ export default function CharacterAnnotationWorkspace() {
       .then(async (nextDetail) => {
         if (cancelled) return;
         setDetail(nextDetail);
+        pendingTightProposal.current = nextDetail.boxes.length === 0;
         setBoxes(nextDetail.boxes.length > 0 ? nextDetail.boxes : nextDetail.proposal_boxes);
         setSelectedBox(null);
         const response = await AXIOS_INSTANCE.get<Blob>(
@@ -144,7 +147,7 @@ export default function CharacterAnnotationWorkspace() {
         const nextUrl = URL.createObjectURL(response.data);
         setImageSize({ width: 0, height: 0 });
         setStageSize({ width: 1, height: 1 });
-        setZoom(1);
+        setZoom(DEFAULT_ANNOTATION_ZOOM);
         setImageUrl((previous) => {
           if (previous) URL.revokeObjectURL(previous);
           return nextUrl;
@@ -265,14 +268,25 @@ export default function CharacterAnnotationWorkspace() {
     setQueue((previous) => updateAnnotationQueueItem(previous, next));
   };
 
-  const autoArrange = () => {
-    if (!detail || !imageRef.current) return;
+  const tightProposal = (): CharacterBox[] | null => {
+    if (!detail || !imageRef.current) return null;
     const proposed = proposeBoxesFromImage(imageRef.current, detail.label);
-    if (proposed.length !== boxes.length) {
+    return proposed.length ? proposed : null;
+  };
+
+  const autoArrange = () => {
+    const proposed = tightProposal();
+    if (!proposed || proposed.length !== boxes.length) {
       setError('Auto-susun tidak menemukan celah karakter yang cukup. Silakan atur manual.');
       return;
     }
     setBoxes(proposed);
+    setSelectedBox(null);
+    setError(null);
+  };
+
+  const resetProposal = () => {
+    setBoxes(tightProposal() ?? detail?.proposal_boxes ?? []);
     setSelectedBox(null);
     setError(null);
   };
@@ -318,7 +332,8 @@ export default function CharacterAnnotationWorkspace() {
       });
       setImageSize({ width: 0, height: 0 });
       setStageSize({ width: 1, height: 1 });
-      setZoom(1);
+      setZoom(DEFAULT_ANNOTATION_ZOOM);
+      pendingTightProposal.current = true;
       setDetail(next);
       setBoxes(next.boxes.length > 0 ? next.boxes : next.proposal_boxes);
       setSelectedBox(null);
@@ -539,7 +554,7 @@ export default function CharacterAnnotationWorkspace() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  onClick={() => { setBoxes(detail.proposal_boxes); setSelectedBox(null); setError(null); }}
+                  onClick={resetProposal}
                   disabled={detail.status === 'VERIFIED'}
                 >
                   Reset proposal
@@ -549,7 +564,7 @@ export default function CharacterAnnotationWorkspace() {
                   <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.max(0.75, Number((value - 0.25).toFixed(2))))} disabled={zoom <= 0.75}>−</Button>
                   <span className="min-w-12 text-center text-xs text-muted-foreground">{Math.round(zoom * 100)}%</span>
                   <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.min(MAX_ANNOTATION_ZOOM, Number((value + 0.25).toFixed(2))))} disabled={zoom >= MAX_ANNOTATION_ZOOM}>+</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setZoom(1)} disabled={zoom === 1}>100%</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setZoom(DEFAULT_ANNOTATION_ZOOM)} disabled={zoom === DEFAULT_ANNOTATION_ZOOM}>{Math.round(DEFAULT_ANNOTATION_ZOOM * 100)}%</Button>
                 </div>
               </div>
               {rectifyOpen && nativeImageUrl && (
@@ -589,6 +604,14 @@ export default function CharacterAnnotationWorkspace() {
                       const nextSize = { width: element.clientWidth, height: element.clientHeight };
                       setImageSize(nextSize);
                       setStageSize(nextSize);
+                      if (pendingTightProposal.current) {
+                        pendingTightProposal.current = false;
+                        const proposed = tightProposal();
+                        if (proposed) {
+                          setBoxes(proposed);
+                          setSelectedBox(null);
+                        }
+                      }
                     }}
                   />
                 ) : <div className="flex h-64 w-[min(70vw,48rem)] items-center justify-center text-sm text-muted-foreground">Crop tidak tersedia</div>}

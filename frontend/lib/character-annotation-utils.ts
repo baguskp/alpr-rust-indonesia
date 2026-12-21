@@ -2,6 +2,7 @@ import type { CharacterAnnotationDetail, CharacterAnnotationQueueItem, Character
 
 export const CHARACTER_CLASSES = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 export const MAX_ANNOTATION_ZOOM = 8;
+export const DEFAULT_ANNOTATION_ZOOM = 3;
 export const ANNOTATION_STAGE_CLASS = 'relative inline-block overflow-visible rounded-md border bg-black/80 outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 export function annotationBoxesEqual(left: CharacterBox[], right: CharacterBox[]): boolean {
@@ -105,23 +106,174 @@ export function findProjectionCuts(projection: number[], count: number): number[
     const expected = Math.round(index * segment);
     const start = Math.max(previous + 1, expected - searchRadius);
     const end = Math.min(projection.length - 1, expected + searchRadius);
-    let best = start;
-    for (let candidate = start + 1; candidate <= end; candidate += 1) {
-      if (projection[candidate] < projection[best]) best = candidate;
+    let lowest = Infinity;
+    for (let candidate = start; candidate <= end; candidate += 1) {
+      if (projection[candidate] < lowest) lowest = projection[candidate];
     }
-    if (best <= previous) return [];
-    cuts.push(best);
-    previous = best;
+    let cut = start;
+    for (let candidate = start; candidate <= end; candidate += 1) {
+      if (projection[candidate] === lowest && Math.abs(candidate - expected) < Math.abs(cut - expected)) {
+        cut = candidate;
+      }
+    }
+    if (cut <= previous) return [];
+    cuts.push(cut);
+    previous = cut;
   }
   return cuts;
 }
 
-export function proposeBoxesFromImage(image: HTMLImageElement, label: string): CharacterBox[] {
+function otsuThreshold(histogram: number[], total: number): number {
+  let sumAll = 0;
+  for (let value = 0; value < 256; value += 1) sumAll += value * histogram[value];
+  let weightBackground = 0;
+  let sumBackground = 0;
+  let bestVariance = -1;
+  let threshold = 0;
+  for (let value = 0; value < 256; value += 1) {
+    weightBackground += histogram[value];
+    if (!weightBackground) continue;
+    const weightForeground = total - weightBackground;
+    if (!weightForeground) break;
+    sumBackground += value * histogram[value];
+    const meanBackground = sumBackground / weightBackground;
+    const meanForeground = (sumAll - sumBackground) / weightForeground;
+    const variance = weightBackground * weightForeground * (meanBackground - meanForeground) ** 2;
+    if (variance > bestVariance) {
+      bestVariance = variance;
+      threshold = value;
+    }
+  }
+  return threshold;
+}
+
+function profileRuns(profile: number[], threshold: number, maxGap: number): [number, number][] {
+  const runs: [number, number][] = [];
+  let start = -1;
+  let last = -1;
+  for (let index = 0; index < profile.length; index += 1) {
+    if (profile[index] >= threshold) {
+      if (start < 0) start = index;
+      last = index;
+    } else if (start >= 0 && index - last > maxGap) {
+      runs.push([start, last + 1]);
+      start = -1;
+      last = -1;
+    }
+  }
+  if (start >= 0) runs.push([start, last + 1]);
+  return runs;
+}
+
+export function proposeBoxesFromPixels(
+  pixels: Uint8ClampedArray | number[],
+  width: number,
+  height: number,
+  label: string,
+): CharacterBox[] {
   const characters = label.trim().toUpperCase().replaceAll(' ', '').split('');
-  if (!characters.length || !image.naturalWidth || !image.naturalHeight) return [];
+  if (!characters.length || !width || !height) return [];
   const classIds = characters.map((character) => CHARACTER_CLASSES.indexOf(character));
   if (classIds.some((classId) => classId < 0)) return [];
 
+  const gray = new Uint8Array(width * height);
+  const histogram = new Array<number>(256).fill(0);
+  for (let index = 0; index < gray.length; index += 1) {
+    const offset = index * 4;
+    const value = Math.round((pixels[offset] + pixels[offset + 1] + pixels[offset + 2]) / 3);
+    gray[index] = value;
+    histogram[value] += 1;
+  }
+  const threshold = otsuThreshold(histogram, gray.length);
+  let dark = 0;
+  for (const value of gray) if (value <= threshold) dark += 1;
+  const ink = new Uint8Array(gray.length);
+  const darkIsMinority = dark <= gray.length / 2;
+  for (let index = 0; index < gray.length; index += 1) {
+    ink[index] = (darkIsMinority ? gray[index] <= threshold : gray[index] > threshold) ? 1 : 0;
+  }
+
+  const startY = Math.floor(height * 0.12);
+  const endY = Math.ceil(height * 0.88);
+  const projection = Array.from({ length: width }, (_, x) => {
+    if (x === 0) return 0;
+    let total = 0;
+    let samples = 0;
+    for (let y = startY; y < endY; y += 1) {
+      total += Math.abs(gray[y * width + x] - gray[y * width + x - 1]);
+      samples += 1;
+    }
+    return samples ? total / samples : 0;
+  });
+  const cuts = findProjectionCuts(projection, characters.length);
+  if (cuts.length !== characters.length - 1) return [];
+  const bounds = [0, ...cuts, width];
+  const padX = Math.max(1, Math.round(width * 0.01));
+  const padY = Math.max(1, Math.round(height * 0.02));
+
+  return characters.map((character, index) => {
+    const cellLeft = bounds[index];
+    const cellRight = bounds[index + 1];
+    const cellWidth = cellRight - cellLeft;
+    const rowCounts = new Array<number>(height).fill(0);
+    for (let y = 0; y < height; y += 1) {
+      let count = 0;
+      for (let x = cellLeft; x < cellRight; x += 1) count += ink[y * width + x];
+      rowCounts[y] = count;
+    }
+    const rowRuns = profileRuns(rowCounts, Math.max(1, Math.round(cellWidth * 0.12)), 2)
+      .filter(([top, bottom]) => bottom - top >= Math.max(2, Math.round(height * 0.03)));
+    let top = Math.round(height * 0.15);
+    let bottom = Math.round(height * 0.85);
+    if (rowRuns.length) {
+      let best = rowRuns[0];
+      let bestMass = -1;
+      for (const run of rowRuns) {
+        let mass = 0;
+        for (let y = run[0]; y < run[1]; y += 1) mass += rowCounts[y];
+        const score = (run[1] - run[0]) * mass;
+        if (score > bestMass) {
+          bestMass = score;
+          best = run;
+        }
+      }
+      [top, bottom] = best;
+    }
+    if (bottom - top < height * 0.25) {
+      top = Math.round(height * 0.15);
+      bottom = Math.round(height * 0.85);
+    }
+    const colCounts = new Array<number>(cellWidth).fill(0);
+    for (let y = top; y < bottom; y += 1) {
+      for (let x = cellLeft; x < cellRight; x += 1) colCounts[x - cellLeft] += ink[y * width + x];
+    }
+    const colRuns = profileRuns(colCounts, Math.max(1, Math.round((bottom - top) * 0.12)), 2);
+    const tightLeft = colRuns.length ? cellLeft + colRuns[0][0] : cellLeft;
+    const tightRight = colRuns.length ? cellLeft + colRuns[colRuns.length - 1][1] : cellRight;
+    const keepHorizontal = tightRight - tightLeft >= cellWidth * 0.25;
+    const left = keepHorizontal ? tightLeft : cellLeft;
+    const right = keepHorizontal ? tightRight : cellRight;
+    const finalLeft = Math.max(cellLeft, left - padX);
+    const finalRight = Math.min(cellRight, Math.max(right + padX, finalLeft + 1));
+    const finalTop = Math.max(0, top - padY);
+    const finalBottom = Math.min(height, Math.max(bottom + padY, finalTop + 1));
+    const boxWidth = finalRight - finalLeft;
+    const boxHeight = finalBottom - finalTop;
+    return {
+      class_id: classIds[index],
+      character,
+      cx: (finalLeft + boxWidth / 2) / width,
+      cy: (finalTop + boxHeight / 2) / height,
+      width: boxWidth / width,
+      height: boxHeight / height,
+      reviewed: false,
+      source: 'proposal',
+    };
+  });
+}
+
+export function proposeBoxesFromImage(image: HTMLImageElement, label: string): CharacterBox[] {
+  if (!image.naturalWidth || !image.naturalHeight) return [];
   const canvas = document.createElement('canvas');
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;
@@ -129,40 +281,7 @@ export function proposeBoxesFromImage(image: HTMLImageElement, label: string): C
   if (!context) return [];
   context.drawImage(image, 0, 0);
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  const startY = Math.floor(canvas.height * 0.12);
-  const endY = Math.ceil(canvas.height * 0.88);
-  const projection = Array.from({ length: canvas.width }, (_, x) => {
-    if (x === 0) return 0;
-    let total = 0;
-    let samples = 0;
-    for (let y = startY; y < endY; y += 1) {
-      const currentOffset = (y * canvas.width + x) * 4;
-      const previousOffset = currentOffset - 4;
-      const current = (pixels[currentOffset] + pixels[currentOffset + 1] + pixels[currentOffset + 2]) / 3;
-      const previous = (pixels[previousOffset] + pixels[previousOffset + 1] + pixels[previousOffset + 2]) / 3;
-      total += Math.abs(current - previous);
-      samples += 1;
-    }
-    return samples ? total / samples : 0;
-  });
-  const cuts = findProjectionCuts(projection, characters.length);
-  if (cuts.length !== characters.length - 1) return [];
-  const bounds = [0, ...cuts, canvas.width];
-  return characters.map((character, index) => {
-    const left = bounds[index];
-    const right = bounds[index + 1];
-    const width = right - left;
-    return {
-      class_id: classIds[index],
-      character,
-      cx: (left + width / 2) / canvas.width,
-      cy: 0.5,
-      width: width / canvas.width,
-      height: 0.8,
-      reviewed: false,
-      source: 'proposal',
-    };
-  });
+  return proposeBoxesFromPixels(pixels, canvas.width, canvas.height, label);
 }
 
 export function normalizedToPixels(box: CharacterBox, width: number, height: number): PixelBox {

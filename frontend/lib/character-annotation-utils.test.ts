@@ -10,8 +10,10 @@ import {
   canVerify,
   validateLocalBoxes,
   ANNOTATION_STAGE_CLASS,
+  DEFAULT_ANNOTATION_ZOOM,
   MAX_ANNOTATION_ZOOM,
   annotationBoxesEqual,
+  proposeBoxesFromPixels,
   updateAnnotationQueueItem,
 } from './character-annotation-utils.ts';
 import type { CharacterBox } from './character-annotations.ts';
@@ -88,6 +90,41 @@ test('annotation stage keeps box labels visible outside the image edge', () => {
 
 test('annotation zoom supports close inspection beyond three times', () => {
   assert.equal(MAX_ANNOTATION_ZOOM, 8);
+});
+
+test('annotation starts at 300 percent zoom', () => {
+  assert.equal(DEFAULT_ANNOTATION_ZOOM, 3);
+});
+
+test('proposal boxes hug dark characters instead of full plate height', () => {
+  const width = 60;
+  const height = 30;
+  const pixels = new Uint8ClampedArray(width * height * 4).fill(255);
+  const rects: [number, number][] = [[4, 14], [24, 34], [44, 54]];
+  for (const [left, right] of rects) {
+    for (let y = 8; y < 22; y += 1) {
+      for (let x = left; x < right; x += 1) {
+        const offset = (y * width + x) * 4;
+        pixels[offset] = 0;
+        pixels[offset + 1] = 0;
+        pixels[offset + 2] = 0;
+      }
+    }
+  }
+  const boxes = proposeBoxesFromPixels(pixels, width, height, 'A8S');
+  assert.equal(boxes.length, 3);
+  boxes.forEach((item, index) => {
+    assert.equal(item.reviewed, false);
+    assert.equal(item.source, 'proposal');
+    const [left, right] = rects[index];
+    const x = ((item.cx - item.width / 2) * width);
+    const boxRight = ((item.cx + item.width / 2) * width);
+    const top = (item.cy - item.height / 2) * height;
+    const bottom = (item.cy + item.height / 2) * height;
+    assert.ok(x <= left && boxRight >= right, `box ${index} must cover its character`);
+    assert.ok(boxRight - x <= right - left + 4, `box ${index} must stay tight horizontally`);
+    assert.ok(top <= 8 && bottom >= 22 && bottom - top <= 18, `box ${index} must stay tight vertically`);
+  });
 });
 
 test('detects whether the visible boxes match the persisted draft', () => {
