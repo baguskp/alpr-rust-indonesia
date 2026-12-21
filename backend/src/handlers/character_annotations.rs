@@ -551,19 +551,26 @@ async fn rectify_annotation(
             RectifyFailure::Geometry(message) => AppError::unprocessable(message),
             RectifyFailure::Service(message) => AppError::internal(message),
         })?;
+    let warped = image::load_from_memory(&result.bytes)
+        .map_err(|_| AppError::unprocessable("Hasil perspektif bukan gambar valid"))?;
+    let normalized = crate::lpr::utils::normalize_ocr_image(&warped);
+    let output = webp::Encoder::from_image(&normalized)
+        .map_err(|error| AppError::internal(error.to_string()))?
+        .encode(90.0)
+        .to_vec();
     let filename = format!(
         "character_annotation_{}_{}_rectified.webp",
         plate_read_id,
         chrono::Utc::now().timestamp_millis()
     );
-    tokio::fs::write(snapshot_dir.join(&filename), &result.bytes)
+    tokio::fs::write(snapshot_dir.join(&filename), &output)
         .await
         .map_err(|error| AppError::internal(error.to_string()))?;
     let latest = latest_annotation(pool, plate_read_id, &canonical.image_variant).await?;
     let version = latest.as_ref().map_or(1, |row| row.version + 1);
     let boxes = equal_width_proposal(&canonical.label);
     let boxes_json = serde_json::to_string(&boxes).map_err(|error| AppError::internal(error.to_string()))?;
-    let source_sha256 = sha256_hex(&result.bytes);
+    let source_sha256 = sha256_hex(&output);
     if let Err(error) = sqlx::query(
         "INSERT INTO character_annotation_sets (plate_read_id, image_variant, source_filename, source_sha256, version, status, boxes_json, reviewer_id) VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)",
     )

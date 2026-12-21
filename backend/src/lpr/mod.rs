@@ -9,4 +9,4 @@ pub mod services;
 pub mod second_opinion;
 pub mod system;
 mod tracker;
-mod utils;
+pub mod utils;

@@ -49,7 +49,13 @@ pub fn prepare_ocr_crop(img: &DynamicImage, bbox: &BoundingBox) -> Option<Dynami
         FilterType::Lanczos3,
     );
 
-    let luma = DynamicImage::ImageRgb8(upscaled).to_luma8();
+    Some(normalize_ocr_image(&DynamicImage::ImageRgb8(upscaled)))
+}
+
+/// Grayscale + auto-contrast (LUT) + unsharp, dipakai crop OCR dan rectify anotasi
+/// supaya crop anotasi konsisten dengan evidence rectified default.
+pub fn normalize_ocr_image(image: &DynamicImage) -> DynamicImage {
+    let luma = image.to_luma8();
     let mut hist = [0u32; 256];
     for pixel in luma.pixels() {
         hist[pixel[0] as usize] += 1;
@@ -57,16 +63,17 @@ pub fn prepare_ocr_crop(img: &DynamicImage, bbox: &BoundingBox) -> Option<Dynami
 
     let lut = plate::luma_lut(&hist);
     let mapped: Vec<u8> = luma.pixels().map(|p| lut[p[0] as usize]).collect();
-    let normalized =
-        ImageBuffer::<Luma<u8>, Vec<u8>>::from_raw(luma.width(), luma.height(), mapped)?;
+    let Some(normalized) =
+        ImageBuffer::<Luma<u8>, Vec<u8>>::from_raw(luma.width(), luma.height(), mapped)
+    else {
+        return DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(luma).to_rgb8());
+    };
 
     let sharpen_sigma = crate::config::f32_var("PLATE_SHARPEN_SIGMA", 2.0);
     let sharpen_threshold = crate::config::i64_var("PLATE_SHARPEN_THRESHOLD", 20) as i32;
     let sharpened = unsharpen(&normalized, sharpen_sigma, sharpen_threshold);
 
-    Some(DynamicImage::ImageRgb8(
-        DynamicImage::ImageLuma8(sharpened).to_rgb8(),
-    ))
+    DynamicImage::ImageRgb8(DynamicImage::ImageLuma8(sharpened).to_rgb8())
 }
 
 pub fn get_onnx_providers() -> Vec<ExecutionProviderDispatch> {
@@ -150,5 +157,14 @@ mod tests {
     #[test]
     fn normalizes_white_plate_black_text() {
         assert_dark_text_on_light_bg([240, 240, 240], [15, 15, 15]);
+    }
+
+    #[test]
+    fn normalize_ocr_image_flattens_color_to_grayscale() {
+        let img = plate_image([250, 200, 0], [10, 10, 10]);
+        let out = normalize_ocr_image(&img).to_rgb8();
+        assert!(out.pixels().all(|p| p[0] == p[1] && p[1] == p[2]));
+        let luma = DynamicImage::ImageRgb8(out).to_luma8();
+        assert!(luma.pixels().map(|p| p[0]).min().unwrap() < 80);
     }
 }
