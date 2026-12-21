@@ -17,6 +17,7 @@ import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
 import { replaceCorrectionChar } from '@/lib/plate-correction-utils';
 import PerspectiveCropEditor, { type PerspectivePoint } from './PerspectiveCropEditor';
+import SnapshotImage from './SnapshotImage';
 import { clampRectifyPoints } from './perspective-rectify-utils';
 
 export interface CorrectablePlate {
@@ -355,7 +356,7 @@ export default function PlateCorrectDialog({
 
         <div className="space-y-3">
           <div className="space-y-2">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className={`grid gap-3 ${plate?.snapshot_image ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
               <div className="rounded-lg border bg-slate-950 p-2">
                 <p className="mb-1 text-[11px] text-slate-400">Crop asli Rust</p>
                 <div className="flex min-h-24 items-center justify-center overflow-hidden">
@@ -382,6 +383,14 @@ export default function PlateCorrectDialog({
                   {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-44 w-auto max-w-full rounded object-contain" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
                 </div>
               </div>
+              {plate?.snapshot_image && (
+                <div className="rounded-lg border bg-slate-950 p-2">
+                  <p className="mb-1 text-[11px] text-slate-400">Full frame</p>
+                  <div className="flex min-h-24 items-center justify-center overflow-hidden">
+                    <SnapshotImage snapshotImage={plate.snapshot_image} contain />
+                  </div>
+                </div>
+              )}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
