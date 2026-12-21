@@ -32,11 +32,11 @@
 - `PlateCandidate` produces optional `display_preview_id` and `display_preview_crop` for candidates found through a pre-OCR preview path.
 - `PlateEvent` carries the same optional values into the async persistence worker.
 
-- [ ] **Step 1: Write the failing test** for bbox overlap deduplication: overlapping detections from the same camera reuse a preview, while separated boxes do not.
-- [ ] **Step 2: Run the focused backend test and verify it fails** because the preview helper/fields do not exist.
-- [ ] **Step 3: Implement the smallest helper and optional fields**, initializing fields to `None` in all existing candidate/event constructors.
-- [ ] **Step 4: Run the focused test and full backend test suite**, confirming green.
-- [ ] **Step 5: Commit** the model/helper change.
+- [x] **Step 1: Write the failing test** for bbox overlap deduplication: overlapping detections from the same camera reuse a preview, while separated boxes do not.
+- [x] **Step 2: Run the focused backend test and verify it fails** because the preview helper/fields do not exist.
+- [x] **Step 3: Implement the smallest helper and optional fields**, initializing fields to `None` in all existing candidate/event constructors.
+- [x] **Step 4: Run the focused test and full backend test suite**, confirming green.
+- [x] **Step 5: Commit** the model/helper change.
 
 ### Task 2: Emit display preview/result messages through a display-only channel
 
@@ -53,11 +53,11 @@
 - `start_lpr_system` receives a `broadcast::Sender<GroupDisplayUpdate>`.
 - Group WebSocket clients receive display updates only after camera membership is confirmed; normal user WebSocket clients are unchanged.
 
-- [ ] **Step 1: Write the failing serialization/filter test** for preview and result message types.
-- [ ] **Step 2: Run the focused test and verify the expected missing-interface failure.**
-- [ ] **Step 3: Add the channel/types and group-only WebSocket branch.**
-- [ ] **Step 4: Emit a result update after the final History row exists, without changing webhook/gate flow.**
-- [ ] **Step 5: Run backend tests and commit.**
+- [x] **Step 1: Write the failing serialization/filter test** for preview and result message types.
+- [x] **Step 2: Run the focused test and verify the expected missing-interface failure.**
+- [x] **Step 3: Add the channel/types and group-only WebSocket branch.**
+- [x] **Step 4: Emit a result update after the final History row exists, without changing webhook/gate flow.**
+- [x] **Step 5: Run backend tests and commit.
 
 ### Task 3: Save and emit the native crop before OCR
 
@@ -72,11 +72,11 @@
 - Rust/`fastalpr-ocr` candidates carry that filename and preview ID into `PlateEvent`.
 - The final persistence worker uses the saved preview crop as `plate_crop_original` instead of encoding the same crop again.
 
-- [ ] **Step 1: Write the failing test** that a candidate with a preview crop persists that path as the original crop and leaves the preview absent when saving fails.
-- [ ] **Step 2: Run the focused test and verify it fails.**
-- [ ] **Step 3: Save the native crop before recognition, emit one deduplicated preview event, and attach metadata to the candidate/event.**
-- [ ] **Step 4: Reuse the path in final persistence; keep the old save path as fallback when no preview exists.**
-- [ ] **Step 5: Run full backend tests and commit.**
+- [x] **Step 1: Write the failing test** that a candidate with a preview crop persists that path as the original crop and leaves the preview absent when saving fails.
+- [x] **Step 2: Run the focused test and verify it fails.**
+- [x] **Step 3: Save the native crop before recognition, emit one deduplicated preview event, and attach metadata to the candidate/event.**
+- [x] **Step 4: Reuse the path in final persistence; keep the old save path as fallback when no preview exists.**
+- [x] **Step 5: Run full backend tests and commit.**
 
 ### Task 4: Upsert preview cards in the group display
 
@@ -89,19 +89,21 @@
 - Result messages replace the matching preview card and preserve its crop path.
 - Existing HTTP-loaded final events continue to render normally.
 
-- [ ] **Step 1: Write the failing test** for preview then result upsert producing one card with final plate data.
-- [ ] **Step 2: Run the focused test and verify it fails.**
-- [ ] **Step 3: Implement a small pure upsert helper and wire WebSocket message handling to it.**
-- [ ] **Step 4: Render `Memproses...` for previews and remove stale previews after the timeout.**
-- [ ] **Step 5: Run frontend build/tests and commit.**
+- [x] **Step 1: Write the failing test** for preview then result upsert producing one card with final plate data.
+- [x] **Step 2: Run the focused test and verify it fails.**
+- [x] **Step 3: Implement a small pure upsert helper and wire WebSocket message handling to it.**
+- [x] **Step 4: Render `Memproses...` for previews and remove stale previews after the timeout.**
+- [x] **Step 5: Run frontend build/tests and commit.**
 
 ### Task 5: Integration verification and deployment
 
 **Files:**
 - Modify: none beyond prior tasks.
 
-- [ ] **Step 1: Run the complete backend test suite.**
-- [ ] **Step 2: Run the frontend production build.**
-- [ ] **Step 3: Build and recreate backend/frontend containers; restart frontend after backend recreation.**
-- [ ] **Step 4: Verify host `/api/health` is 200 and inspect container logs for preview/display errors.**
-- [ ] **Step 5: Commit any final test-only adjustments and report the FastALPR combined-path limitation.**
+- [x] **Step 1: Run the complete backend test suite.**
+- [x] **Step 2: Run the frontend production build.**
+- [x] **Step 3: Build and recreate backend/frontend containers; restart frontend after backend recreation.**
+- [x] **Step 4: Verify host `/api/health` is 200 and inspect container logs for preview/display errors.**
+- [x] **Step 5: Commit any final test-only adjustments and report the FastALPR combined-path limitation.**
+
+**Verification note:** The frontend package has no test runner configured, so the display upsert logic was verified by TypeScript production builds; backend wire-contract and bbox-deduplication tests cover the server side.

@@ -84,6 +84,8 @@ impl FastAlprClient {
             confidence: response.confidence,
             quality: response.confidence.clamp(0.0, 1.0),
             rectified_crop: None,
+            display_preview_id: None,
+            display_preview_crop: None,
             bbox: BoundingBox {
                 x1: 0.0,
                 y1: 0.0,
@@ -153,6 +155,8 @@ impl FastAlprClient {
                 confidence: score,
                 quality: score.clamp(0.0, 1.0),
                 rectified_crop: None,
+                display_preview_id: None,
+                display_preview_crop: None,
                 bbox: BoundingBox {
                     x1: plate.bbox[0] + ox,
                     y1: plate.bbox[1] + oy,

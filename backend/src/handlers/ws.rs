@@ -81,6 +81,7 @@ async fn handle_websocket(mut socket: WebSocket, state: AppState, group_id: Opti
     let mut plate_rx = state.plate_tx.subscribe();
     let mut recent: HashMap<String, Instant> = HashMap::new();
     let mut detection_rx = state.detection_tx.subscribe();
+    let mut display_rx = group_id.map(|_| state.display_tx.subscribe());
 
     loop {
         tokio::select! {
@@ -106,12 +107,42 @@ async fn handle_websocket(mut socket: WebSocket, state: AppState, group_id: Opti
                             continue;
                         }
                         recent.insert(read.plate.clone(), now);
+                        // Group displays use the correlated display_result stream so a
+                        // final read cannot create a second card beside its preview.
+                        continue;
                     }
                     let Ok(text) = serde_json::to_string(&read) else { continue };
                     if socket.send(Message::Text(text.into())).await.is_err() { break; }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+            result = async {
+                match display_rx.as_mut() {
+                    Some(receiver) => receiver.recv().await.ok(),
+                    None => std::future::pending::<Option<crate::models::GroupDisplayUpdate>>().await,
+                }
+            } => {
+                let Some(update) = result else { continue };
+                let camera_id = match &update {
+                    crate::models::GroupDisplayUpdate::Preview { camera_id, .. } => Some(*camera_id),
+                    crate::models::GroupDisplayUpdate::Result { camera_id, .. } => *camera_id,
+                };
+                let Some(group_id) = group_id else { continue };
+                let Some(camera_id) = camera_id else { continue };
+                let member = sqlx::query_scalar::<_, i64>(
+                    "SELECT 1 FROM camera_group_members WHERE group_id = ? AND camera_id = ?",
+                )
+                .bind(group_id)
+                .bind(camera_id)
+                .fetch_optional(&state.db)
+                .await
+                .ok()
+                .flatten()
+                .is_some();
+                if !member { continue; }
+                let Ok(text) = serde_json::to_string(&update) else { continue };
+                if socket.send(Message::Text(text.into())).await.is_err() { break; }
             },
             result = detection_rx.recv() => match result {
                 Ok(update) => {

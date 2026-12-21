@@ -29,7 +29,7 @@ use crate::{
     cameras::CameraSupervisor,
     crypto::get_or_create_key,
     lpr::system::start_lpr_system,
-    models::{Camera, PipelineConfig, PlateRead, VideoFrame},
+    models::{Camera, GroupDisplayUpdate, PipelineConfig, PlateRead, VideoFrame},
     state::AppState,
 };
 
@@ -100,6 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let (plate_tx, _) = broadcast::channel::<PlateRead>(100);
     let (detection_tx, _) = broadcast::channel::<crate::models::DetectionUpdate>(256);
+    let (display_tx, _) = broadcast::channel::<GroupDisplayUpdate>(256);
     // Antrean frame gabungan semua kamera untuk worker inferensi tunggal.
     let (frame_tx, frame_rx) = mpsc::channel::<(
         i64,
@@ -183,6 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         frame_rx,
         plate_tx.clone(),
         detection_tx.clone(),
+        display_tx.clone(),
         db.clone(),
         encryption_key.clone(),
         snapshot_dir.clone(),
@@ -322,6 +324,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db: db.clone(),
         plate_tx,
         detection_tx,
+        display_tx,
         pipeline_config_tx,
         cameras: cameras.clone(),
         login_attempts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),

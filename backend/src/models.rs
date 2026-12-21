@@ -87,6 +87,29 @@ pub struct DetectionUpdate {
     pub timestamp: DateTime<Utc>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type")]
+pub enum GroupDisplayUpdate {
+    #[serde(rename = "display_preview")]
+    Preview {
+        preview_id: String,
+        camera_id: i64,
+        crop_path: String,
+        timestamp: DateTime<Utc>,
+    },
+    #[serde(rename = "display_result")]
+    Result {
+        preview_id: Option<String>,
+        id: i64,
+        plate: String,
+        confidence: f64,
+        detection_status: String,
+        camera_id: Option<i64>,
+        crop_path: Option<String>,
+        timestamp: DateTime<Utc>,
+    },
+}
+
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct VerifyPlatePayload {
     /// true = plat terbaca benar, false = salah (isi corrected_plate).
@@ -512,6 +535,9 @@ pub struct PlateEvent {
     pub confidence: f32,
     /// Rectified crop from the OCR pass, reused when persisting evidence.
     pub rectified_crop: Option<Vec<u8>>,
+    /// Transient group-display preview identity and native crop path.
+    pub display_preview_id: Option<String>,
+    pub display_preview_crop: Option<String>,
     pub bbox: (f32, f32, f32, f32),
     pub frame: VideoFrame,
     /// Waktu frame diterima server (UTC).
@@ -608,7 +634,7 @@ pub struct TestActionHistoryResponse {
 
 #[cfg(test)]
 mod roi_tests {
-    use super::{Exclusions, Roi, mask_excludes, mask_polygons, parse_polygons};
+    use super::{Exclusions, GroupDisplayUpdate, Roi, mask_excludes, mask_polygons, parse_polygons};
 
     #[test]
     fn parse_polygons_skips_invalid() {
@@ -685,6 +711,32 @@ mod roi_tests {
     fn converts_to_pixels() {
         let roi = Roi::parse("25,50,75,100").unwrap();
         assert_eq!(roi.to_pixels(1920, 1080), (480, 540, 960, 540));
+    }
+
+    #[test]
+    fn display_updates_have_distinct_wire_types() {
+        let timestamp = chrono::Utc::now();
+        let preview = serde_json::to_value(GroupDisplayUpdate::Preview {
+            preview_id: "preview-1".to_string(),
+            camera_id: 4,
+            crop_path: "preview-1.webp".to_string(),
+            timestamp,
+        })
+        .unwrap();
+        let result = serde_json::to_value(GroupDisplayUpdate::Result {
+            preview_id: Some("preview-1".to_string()),
+            id: 42,
+            plate: "B1234XYZ".to_string(),
+            confidence: 0.9,
+            detection_status: "CONFIRMED".to_string(),
+            camera_id: Some(4),
+            crop_path: Some("preview-1.webp".to_string()),
+            timestamp,
+        })
+        .unwrap();
+        assert_eq!(preview["type"], "display_preview");
+        assert_eq!(result["type"], "display_result");
+        assert_eq!(result["preview_id"], "preview-1");
     }
 }
 

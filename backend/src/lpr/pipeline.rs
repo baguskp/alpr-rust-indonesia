@@ -19,6 +19,9 @@ pub struct PlateCandidate {
     pub quality: f32,
     /// Rectified crop used for OCR, encoded as WebP for persistence reuse.
     pub rectified_crop: Option<Vec<u8>>,
+    /// Transient group-display preview identity and native crop path.
+    pub display_preview_id: Option<String>,
+    pub display_preview_crop: Option<String>,
     pub bbox: BoundingBox,
 }
 
@@ -223,7 +226,7 @@ impl LprPipeline {
         self.recognize_crop_with_evidence(crop, crop, bbox, counters)
     }
 
-    fn recognize_crop_with_evidence(
+    pub fn recognize_crop_with_evidence(
         &mut self,
         ocr_crop: &DynamicImage,
         evidence_crop: &DynamicImage,
@@ -254,6 +257,8 @@ impl LprPipeline {
                 rectified_crop: webp::Encoder::from_image(evidence_crop)
                     .ok()
                     .map(|encoder| encoder.encode(90.0).to_vec()),
+                display_preview_id: None,
+                display_preview_crop: None,
                 bbox,
             }),
             None => {

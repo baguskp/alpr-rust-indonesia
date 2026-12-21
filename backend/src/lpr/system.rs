@@ -11,7 +11,7 @@ use crate::lpr::fastalpr::FastAlprClient;
 use crate::lpr::pipeline::{LprPipeline, PlateCandidate};
 use crate::lpr::tracker::Tracker;
 use crate::lpr::services::{db, gate, snapshot};
-use crate::models::{DetectionUpdate, PlateEvent, PlateRead, VideoFrame};
+use crate::models::{DetectionUpdate, GroupDisplayUpdate, PlateEvent, PlateRead, VideoFrame};
 
 #[derive(Clone)]
 struct VoteState {
@@ -23,8 +23,75 @@ struct VoteState {
     best_event: PlateEvent,
 }
 
+#[derive(Clone)]
+struct PreviewSlot {
+    id: String,
+    crop_path: String,
+    bbox: (f32, f32, f32, f32),
+    last_seen: std::time::Instant,
+}
+
+fn preview_bbox_matches(left: (f32, f32, f32, f32), right: (f32, f32, f32, f32)) -> bool {
+    let ix1 = left.0.max(right.0);
+    let iy1 = left.1.max(right.1);
+    let ix2 = left.2.min(right.2);
+    let iy2 = left.3.min(right.3);
+    let intersection = (ix2 - ix1).max(0.0) * (iy2 - iy1).max(0.0);
+    let left_area = (left.2 - left.0).max(0.0) * (left.3 - left.1).max(0.0);
+    let right_area = (right.2 - right.0).max(0.0) * (right.3 - right.1).max(0.0);
+    let union = left_area + right_area - intersection;
+    union > 0.0 && intersection / union >= 0.5
+}
+
+fn preview_id(camera_id: i64, bbox: (f32, f32, f32, f32), timestamp_ms: i64) -> String {
+    format!(
+        "preview-{camera_id}-{timestamp_ms}-{}-{}-{}-{}",
+        bbox.0.round(),
+        bbox.1.round(),
+        bbox.2.round(),
+        bbox.3.round()
+    )
+}
+
 fn is_better_vote(quality: f32, confidence: f32, best_quality: f32, best_confidence: f32) -> bool {
     quality > best_quality || (quality == best_quality && confidence > best_confidence)
+}
+
+fn maybe_create_preview(
+    camera_id: i64,
+    bbox: (f32, f32, f32, f32),
+    frame: &VideoFrame,
+    snapshot_dir: &str,
+    display_tx: &broadcast::Sender<GroupDisplayUpdate>,
+    preview_slots: &mut std::collections::HashMap<i64, Vec<PreviewSlot>>,
+    runtime: &tokio::runtime::Handle,
+) -> Option<(String, String)> {
+    if display_tx.receiver_count() == 0 {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    let slots = preview_slots.entry(camera_id).or_default();
+    slots.retain(|slot| now.duration_since(slot.last_seen) < Duration::from_secs(15));
+    if let Some(slot) = slots.iter_mut().find(|slot| preview_bbox_matches(slot.bbox, bbox)) {
+        slot.last_seen = now;
+        return Some((slot.id.clone(), slot.crop_path.clone()));
+    }
+
+    let id = preview_id(camera_id, bbox, frame.captured_at.timestamp_millis());
+    let crop_path = runtime.block_on(snapshot::save_crop(frame, bbox, &id, snapshot_dir))?;
+    let _ = display_tx.send(GroupDisplayUpdate::Preview {
+        preview_id: id.clone(),
+        camera_id,
+        crop_path: crop_path.clone(),
+        timestamp: frame.captured_at,
+    });
+    slots.push(PreviewSlot {
+        id: id.clone(),
+        crop_path: crop_path.clone(),
+        bbox,
+        last_seen: now,
+    });
+    Some((id, crop_path))
 }
 
 pub fn start_lpr_system(
@@ -36,6 +103,7 @@ pub fn start_lpr_system(
     )>,
     plate_tx: broadcast::Sender<PlateRead>,
     detection_tx: broadcast::Sender<DetectionUpdate>,
+    display_tx: broadcast::Sender<GroupDisplayUpdate>,
     db_pool: Pool<Sqlite>,
     encryption_key: Vec<u8>,
     snapshot_dir: String,
@@ -50,6 +118,8 @@ pub fn start_lpr_system(
     let mut shutdown_rx_w1 = shutdown_rx.resubscribe();
     let config_rx_w1 = config_rx.clone();
     let db_pool_corr = db_pool.clone();
+    let snapshot_dir_w1 = snapshot_dir.clone();
+    let display_tx_w1 = display_tx.clone();
 
     tokio::task::spawn_blocking(move || {
         // Kedua mesin disiapkan supaya bisa dipilih per kamera / dari panel Setting
@@ -94,6 +164,8 @@ pub fn start_lpr_system(
         let fast_client = FastAlprClient::new(fastalpr_url);
         let mut local_engine = LprPipeline::new(&detector_path, &ocr_model, &ocr_dict)
             .expect("Failed to initialize ONNX pipeline");
+        let mut preview_slots: std::collections::HashMap<i64, Vec<PreviewSlot>> =
+            std::collections::HashMap::new();
 
         // Voting multi-frame: satu plat harus terbaca identik beberapa kali sebelum
         // dianggap sah (mengurangi salah-baca yang berujung gerbang terbuka).
@@ -252,6 +324,16 @@ pub fn start_lpr_system(
                             let mut counters = crate::metrics::EngineCounters::default();
                             let mut failure = None;
                             for (bbox, crop) in crops {
+                                let bbox_tuple = (bbox.x1, bbox.y1, bbox.x2, bbox.y2);
+                                let preview = maybe_create_preview(
+                                    camera_id,
+                                    bbox_tuple,
+                                    &frame,
+                                    &snapshot_dir_w1,
+                                    &display_tx_w1,
+                                    &mut preview_slots,
+                                    &rt,
+                                );
                                 counters.ocr_attempted += 1;
                                 // OCR kembali memakai crop asli; rectified tetap dibuat untuk evidence.
                                 let evidence_crop = if crate::config::bool_var("RECTIFY_ENABLED", true) {
@@ -289,6 +371,10 @@ pub fn start_lpr_system(
                                             .ok()
                                             .map(|encoder| encoder.encode(90.0).to_vec());
                                         candidate.bbox = bbox;
+                                        if let Some((preview_id, crop_path)) = preview {
+                                            candidate.display_preview_id = Some(preview_id);
+                                            candidate.display_preview_crop = Some(crop_path);
+                                        }
                                         candidates.push(candidate);
                                     }
                                     Ok(None) => {}
@@ -364,38 +450,63 @@ pub fn start_lpr_system(
 
                         Ok((merged.into_values().collect(), counters))
                     }
-                } else if crate::config::bool_var("RECTIFY_ENABLED", true) {
-                    local_engine
-                        .recognize_plate_from_rgb_with_original_ocr(
-                            &rgb,
-                            frame.width,
-                            frame.height,
-                            roi,
-                            |crop| {
-                                crate::metrics::on_rectify_attempt(camera_id);
-                                match rt.block_on(snapshot::rectify_image_for_ocr(crop)) {
-                                    Ok(rectified) => {
-                                        crate::metrics::on_rectify_success(camera_id);
-                                        Some(rectified)
-                                    }
-                                    Err(error) => {
-                                        let message = error.to_string();
-                                        if message.contains("timeout") {
-                                            crate::metrics::on_rectify_timeout(camera_id);
-                                        } else {
-                                            crate::metrics::on_rectify_rejected(camera_id);
+                } else {
+                    match local_engine.detect_plate_crops_from_rgb(&rgb, frame.width, frame.height, roi) {
+                        Err(error) => Err(error.to_string()),
+                        Ok(crops) => {
+                            let mut counters = crate::metrics::EngineCounters::default();
+                            let mut candidates = Vec::new();
+                            for (bbox, crop) in crops {
+                                let bbox_tuple = (bbox.x1, bbox.y1, bbox.x2, bbox.y2);
+                                let preview = maybe_create_preview(
+                                    camera_id,
+                                    bbox_tuple,
+                                    &frame,
+                                    &snapshot_dir_w1,
+                                    &display_tx_w1,
+                                    &mut preview_slots,
+                                    &rt,
+                                );
+                                let mut candidate = if crate::config::bool_var("RECTIFY_ENABLED", true) {
+                                    crate::metrics::on_rectify_attempt(camera_id);
+                                    let evidence_crop = match rt.block_on(snapshot::rectify_image_for_ocr(&crop)) {
+                                        Ok(rectified) => {
+                                            crate::metrics::on_rectify_success(camera_id);
+                                            rectified
                                         }
-                                        tracing::debug!("[RECTIFY] evidence fallback ke crop asli: {:?}", error);
-                                        None
+                                        Err(error) => {
+                                            let message = error.to_string();
+                                            if message.contains("timeout") {
+                                                crate::metrics::on_rectify_timeout(camera_id);
+                                            } else {
+                                                crate::metrics::on_rectify_rejected(camera_id);
+                                            }
+                                            tracing::debug!("[RECTIFY] evidence fallback ke crop asli: {:?}", error);
+                                            crop.clone()
+                                        }
+                                    };
+                                    local_engine.recognize_crop_with_evidence(
+                                        &crop,
+                                        &evidence_crop,
+                                        bbox,
+                                        &mut counters,
+                                    )
+                                } else {
+                                    local_engine.recognize_crop(&crop, bbox, &mut counters)
+                                };
+                                if let Some(candidate) = candidate.as_mut() {
+                                    if let Some((preview_id, crop_path)) = preview {
+                                        candidate.display_preview_id = Some(preview_id);
+                                        candidate.display_preview_crop = Some(crop_path);
                                     }
                                 }
-                            },
-                        )
-                        .map_err(|e| e.to_string())
-                } else {
-                    local_engine
-                        .recognize_plate_from_rgb(&rgb, frame.width, frame.height, roi)
-                        .map_err(|e| e.to_string())
+                                if let Some(candidate) = candidate {
+                                    candidates.push(candidate);
+                                }
+                            }
+                            Ok((candidates, counters))
+                        }
+                    }
                 };
 
             let processing_latency_ms = started.elapsed().as_millis() as u64;
@@ -592,6 +703,8 @@ pub fn start_lpr_system(
                                 raw_scores: candidate.raw_scores,
                                 confidence,
                                 rectified_crop: candidate.rectified_crop.clone(),
+                                display_preview_id: candidate.display_preview_id.clone(),
+                                display_preview_crop: candidate.display_preview_crop.clone(),
                                 bbox: (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
                                 frame: frame.clone(),
                                 captured_at: frame.captured_at,
@@ -670,6 +783,8 @@ pub fn start_lpr_system(
                             raw_scores: candidate.raw_scores.clone(),
                             confidence,
                             rectified_crop: candidate.rectified_crop.clone(),
+                            display_preview_id: candidate.display_preview_id.clone(),
+                            display_preview_crop: candidate.display_preview_crop.clone(),
                             bbox: (
                                 candidate.bbox.x1,
                                 candidate.bbox.y1,
@@ -880,6 +995,7 @@ pub fn start_lpr_system(
                     let event_for_db = event.clone();
                     let db_for_db = db_pool.clone();
                     let plate_tx_clone = plate_tx.clone();
+                    let display_tx_clone = display_tx.clone();
                     let snapshot_dir = snapshot_dir.clone();
                     let webhook_enabled = config_rx.borrow().webhook_enabled;
                     let encryption_key_for_webhook = encryption_key.clone();
@@ -891,13 +1007,16 @@ pub fn start_lpr_system(
                         // file yang belum terverifikasi tetap ikut auto-trim.
                         let snapshot_path =
                             snapshot::save(&event_for_db.frame, &event_for_db.plate, &snapshot_dir).await;
-                        let original_crop_path = snapshot::save_crop(
-                            &event_for_db.frame,
-                            event_for_db.bbox,
-                            &event_for_db.plate,
-                            &snapshot_dir,
-                        )
-                        .await;
+                        let original_crop_path = match event_for_db.display_preview_crop.clone() {
+                            Some(path) => Some(path),
+                            None => snapshot::save_crop(
+                                &event_for_db.frame,
+                                event_for_db.bbox,
+                                &event_for_db.plate,
+                                &snapshot_dir,
+                            )
+                            .await,
+                        };
                         let rectified_crop_path = if crate::config::bool_var("RECTIFY_ENABLED", true) {
                             if let Some(bytes) = event_for_db.rectified_crop.as_deref() {
                                 snapshot::save_rectified_bytes(
@@ -968,6 +1087,18 @@ pub fn start_lpr_system(
                             {
                                 tracing::warn!("[DISPLAY] gagal menyimpan event grup: {:?}", error);
                             }
+                            if let Some(read_id) = plate_read.id {
+                                let _ = display_tx_clone.send(GroupDisplayUpdate::Result {
+                                    preview_id: event_for_db.display_preview_id.clone(),
+                                    id: read_id,
+                                    plate: plate_read.plate.clone(),
+                                    confidence: plate_read.confidence,
+                                    detection_status: plate_read.detection_status.clone(),
+                                    camera_id: plate_read.camera_id,
+                                    crop_path: plate_read.plate_crop_original.clone(),
+                                    timestamp: plate_read.timestamp,
+                                });
+                            }
                             if crate::config::bool_var("SECOND_OPINION_ENABLED", true)
                                 && event_for_db.engine.eq_ignore_ascii_case("rust")
                             {
@@ -1000,8 +1131,8 @@ pub fn start_lpr_system(
                             }
                             let _ = plate_tx_clone.send(plate_read);
                         }
-                        // WEBHOOK: hanya untuk plat terkonfirmasi, setelah crop tersimpan.
-                        // Tetap jalankan meski insert history gagal, seperti perilaku sebelumnya.
+                        // WEBHOOK: only confirmed plates, after crop persistence; keep the
+                        // existing behavior even when the History insert failed.
                         if webhook_enabled && event_for_db.detection_status == "CONFIRMED" {
                             let _ = gate::trigger_webhook(
                                 &db_for_db,
@@ -1009,12 +1140,12 @@ pub fn start_lpr_system(
                                 &event_for_db.plate,
                                 event_for_db.camera_id,
                                 event_for_db.confidence,
+                                &event_for_db.detection_status,
                                 crop_path_for_webhook.as_deref(),
                                 &snapshot_dir,
                             )
                             .await;
                         }
-
                     });
 
                     // Branch B: Access Control Task
@@ -1024,7 +1155,7 @@ pub fn start_lpr_system(
                     let gate_enabled = config_rx.borrow().gate_enabled;
 
                     tasks.spawn(async move {
-                        // Kandidat UNCONFIRMED tidak boleh memicu webhook maupun gate.
+                        // Kandidat UNCONFIRMED tidak boleh memicu gate.
                         if event_for_gate.detection_status != "CONFIRMED" {
                             return;
                         }
@@ -1137,7 +1268,7 @@ fn flush_due_batches(
 
 #[cfg(test)]
 mod dedupe_tests {
-    use super::is_better_vote;
+    use super::{is_better_vote, preview_bbox_matches};
     use crate::lpr::plate::plate_distance;
 
     #[test]
@@ -1160,5 +1291,17 @@ mod dedupe_tests {
         assert!(plate_distance("B7673TDA", "L5255T") > 2);
         assert!(plate_distance("W3007CH", "B1234XYZ") > 2);
         assert_eq!(plate_distance("W3007CH", "W3007CH"), 0);
+    }
+
+    #[test]
+    fn overlapping_detection_reuses_preview_but_separate_detection_does_not() {
+        assert!(preview_bbox_matches(
+            (10.0, 10.0, 110.0, 50.0),
+            (20.0, 12.0, 115.0, 51.0),
+        ));
+        assert!(!preview_bbox_matches(
+            (10.0, 10.0, 110.0, 50.0),
+            (180.0, 10.0, 280.0, 50.0),
+        ));
     }
 }
