@@ -424,6 +424,7 @@ async fn verify_annotation(
     if latest.source_sha256 != source.source_sha256 {
         return Err(AppError::unprocessable("Evidence crop berubah sejak anotasi dibuat"));
     }
+    let annotation_id = latest.id;
     let version = stored_version(latest)?;
     validate_boxes(&version.boxes, &source.label, true)
         .map_err(|errors| AppError::unprocessable(errors.join("; ")))?;
@@ -431,7 +432,7 @@ async fn verify_annotation(
         "UPDATE character_annotation_sets SET status = 'VERIFIED', reviewer_id = ?, verified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'DRAFT' AND version = ?",
     )
     .bind(reviewer_id)
-    .bind(version.version)
+    .bind(annotation_id)
     .bind(expected_version)
     .execute(pool)
     .await
@@ -805,6 +806,28 @@ mod tests {
         assert_eq!(saved.version, 1);
         assert_eq!(saved.status, "DRAFT");
         assert_eq!(saved.boxes, boxes);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn verifying_draft_updates_the_annotation_row_by_id() {
+        let pool = test_db().await;
+        let dir = temp_snapshot_dir();
+        std::fs::write(dir.join("first.webp"), valid_image()).unwrap();
+        std::fs::write(dir.join("second.webp"), valid_image()).unwrap();
+        seed_verified(&pool, 1, "B1234CD", Some("first.webp"), Some("VERIFIED")).await;
+        seed_verified(&pool, 2, "D5678EF", Some("second.webp"), Some("VERIFIED")).await;
+        save_draft(&pool, &dir, 1, 0, equal_width_proposal("B1234CD").into_iter().map(|mut item| { item.reviewed = true; item.source = "manual".to_string(); item }).collect(), 9).await.unwrap();
+        let mut boxes = equal_width_proposal("D5678EF");
+        for item in &mut boxes { item.reviewed = true; item.source = "manual".to_string(); }
+        save_draft(&pool, &dir, 2, 0, boxes, 9).await.unwrap();
+        let verified = verify_annotation(&pool, &dir, 2, 1, 9).await.unwrap();
+        assert_eq!(verified.status, "VERIFIED");
+        let status: String = sqlx::query_scalar("SELECT status FROM character_annotation_sets WHERE plate_read_id = 2")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "VERIFIED");
         let _ = std::fs::remove_dir_all(dir);
     }
 
