@@ -16,7 +16,7 @@ Model profiles select defaults only. Saved OCR Settings take precedence, then ex
 Verified candidate artifacts (keep these in a separate, read-only directory):
 
 - `number-plate-yolo26s.onnx` — SHA-256 `cb62fb50e17b4d186e97f668f88e0f621e1c779392cf6486faa0c47cf9d3fe1a`; Ultralytics Platform model/dataset declare **AGPL-3.0**. Export is end-to-end `[1,300,6]` at 640×640.
-- `PP-OCRv6_medium_rec.onnx` — SHA-256 `d586cb851b35391d1dda84ff6ff387752ba25ec1ad79a9ad7ea60b1e44765c1b`; official PaddleOCR model card declares **Apache-2.0**. Its official inference archive SHA-256 is `4eecc1c6a4623765042e6fc15446da0da110b7d875b6b72b2d351d2b2dbd4da6`.
+- PP-OCRv6 Medium ONNX — SHA-256 `d586cb851b35391d1dda84ff6ff387752ba25ec1ad79a9ad7ea60b1e44765c1b`; the local artifact is named `PP-OCRv6_medium.onnx` (the profile default path is `PP-OCRv6_medium_rec.onnx`). The official PaddleOCR model card declares **Apache-2.0**; its inference archive SHA-256 is `4eecc1c6a4623765042e6fc15446da0da110b7d875b6b72b2d351d2b2dbd4da6`.
 
 The source baseline artifacts and hashes are recorded in the approved [design spec](superpowers/specs/2026-12-22-vista-alpr-model-profiles-and-offline-benchmark-design.md). Verify any locally staged file before use; the benchmark records the actual SHA-256 and provider labels.
 
@@ -57,7 +57,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --network none \
   --detector-model /models/number-plate-yolo26s.onnx
 ```
 
-Run A–D to separate files. For C, pass `--ocr-model /models/PP-OCRv6_medium_rec.onnx`; for D pass both candidate paths. Use A without candidate overrides for the bundled baseline. If the dataset export contains saved OCR model overrides, profile resolution preserves them unless an explicit benchmark model argument replaces them.
+Run A–D to separate files. For C, pass `--ocr-model /models/PP-OCRv6_medium.onnx`; for D pass both candidate paths. Use A without candidate overrides for the bundled baseline. If the dataset export contains saved OCR model overrides, profile resolution preserves them unless an explicit benchmark model argument replaces them.
 
 Each JSONL row contains one passage, human truth, historical bbox provenance, OCR-only and end-to-end raw/normalized predictions, confidence, latency, detection count/candidates, profile fallback details, model hashes, selected provider labels, preprocessing settings, and split seed/counts. End-to-end candidate association is ordered by IoU to the historical machine bbox; that association is diagnostic only, not a detector accuracy label.
 
