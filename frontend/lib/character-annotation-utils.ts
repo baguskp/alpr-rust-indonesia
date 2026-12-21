@@ -1,6 +1,7 @@
 import type { CharacterBox } from './character-annotations.ts';
 
 export const CHARACTER_CLASSES = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+export const MAX_ANNOTATION_ZOOM = 8;
 export const ANNOTATION_STAGE_CLASS = 'relative inline-block overflow-visible rounded-md border bg-black/80 outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 export type PixelPoint = { x: number; y: number };

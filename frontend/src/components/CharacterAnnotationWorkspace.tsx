@@ -21,6 +21,7 @@ import {
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import {
   ANNOTATION_STAGE_CLASS,
+  MAX_ANNOTATION_ZOOM,
   canVerify,
   clampPixelPoint,
   movePixelBox,
@@ -439,7 +440,7 @@ export default function CharacterAnnotationWorkspace() {
                 <div className="ml-auto flex items-center gap-1">
                   <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.max(0.75, Number((value - 0.25).toFixed(2))))} disabled={zoom <= 0.75}>−</Button>
                   <span className="min-w-12 text-center text-xs text-muted-foreground">{Math.round(zoom * 100)}%</span>
-                  <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.min(3, Number((value + 0.25).toFixed(2))))} disabled={zoom >= 3}>+</Button>
+                  <Button size="sm" variant="outline" onClick={() => setZoom((value) => Math.min(MAX_ANNOTATION_ZOOM, Number((value + 0.25).toFixed(2))))} disabled={zoom >= MAX_ANNOTATION_ZOOM}>+</Button>
                   <Button size="sm" variant="ghost" onClick={() => setZoom(1)} disabled={zoom === 1}>100%</Button>
                 </div>
               </div>
