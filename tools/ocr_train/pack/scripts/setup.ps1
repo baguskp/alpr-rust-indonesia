@@ -22,7 +22,7 @@ if (-not (Test-Path $py)) { throw "Python environment tidak ditemukan di $py" }
 
 Write-Host "== 2/6 paket Python =="
 & $py -m pip install -q --upgrade pip setuptools
-& $py -m pip install -q "numpy==1.26.4" requests visualdl imgaug pyclipper lmdb rapidfuzz shapely scikit-image pyyaml attrdict3 onnxruntime pillow tqdm "paddle2onnx==1.3.1"
+& $py -m pip install -q "numpy==1.26.4" requests visualdl imgaug pyclipper lmdb rapidfuzz shapely scikit-image pyyaml attrdict3 onnxruntime pillow tqdm "paddle2onnx==1.3.1" opencv-python-headless
 if ($Device -eq "cpu") {
   & $py -m pip install -q paddlepaddle==2.6.2
 } else {
