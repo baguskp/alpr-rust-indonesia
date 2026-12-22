@@ -113,6 +113,7 @@ export default function PlateCorrectDialog({
     method?: string;
     score?: number;
     points?: [number, number][];
+    saved: boolean;
   } | null>(null);
   const [derivedBusy, setDerivedBusy] = useState<'gray' | 'rectify' | 'esrgan' | null>(null);
   const [manualEditor, setManualEditor] = useState(false);
@@ -145,6 +146,7 @@ export default function PlateCorrectDialog({
     if (!plate?.id) return false;
     setDerivedBusy(mode);
     setError(null);
+    let saved = false;
     try {
       const result = await AXIOS_INSTANCE.post<{
         filename: string;
@@ -154,6 +156,8 @@ export default function PlateCorrectDialog({
       }>(`/api/history/${plate.id}/enhance/${mode}`, {
         points: points?.length === 4 ? points : undefined,
       });
+      saved = mode === 'rectify' && points?.length === 4;
+      if (saved) onDone?.();
       const image = await AXIOS_INSTANCE.get<Blob>(
         `/api/snapshot/${encodeURIComponent(result.data.filename)}`,
         { responseType: 'blob' },
@@ -167,13 +171,16 @@ export default function PlateCorrectDialog({
           method: result.data.method,
           score: result.data.score,
           points: result.data.points,
+          saved,
         };
       });
       setShowRectifyPoints(false);
       return true;
     } catch (err) {
       const status = (err as { response?: { status?: number } })?.response?.status;
-      if (mode === 'rectify' && status === 422) {
+      if (saved) {
+        setError('Crop sudah tersimpan, tetapi preview gagal dimuat.');
+      } else if (mode === 'rectify' && status === 422) {
         setDerivedImage((previous) => {
           if (previous) URL.revokeObjectURL(previous.url);
           return null;
@@ -181,7 +188,9 @@ export default function PlateCorrectDialog({
         setShowRectifyPoints(false);
         setError('Sudut plat belum terdeteksi dengan yakin. Gunakan Atur 4 titik.');
       } else if (mode === 'rectify') {
-        setError('Layanan koreksi perspektif sedang tidak tersedia.');
+        setError(points?.length === 4
+          ? 'Gagal menyimpan hasil koreksi perspektif.'
+          : 'Layanan koreksi perspektif sedang tidak tersedia.');
       } else {
         setError(getErrorMessage(err) || 'Gagal membuat gambar bantuan');
       }
@@ -479,7 +488,9 @@ export default function PlateCorrectDialog({
             {derivedImage && (
               <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2">
                 <p className="mb-1 text-[11px] text-muted-foreground">
-                  Preview bantuan — gambar asli tetap di atas
+                  {derivedImage.saved
+                    ? 'Tersimpan sebagai crop pilihan — crop asli tetap tersedia'
+                    : 'Preview bantuan — gambar asli tetap di atas'}
                   {derivedImage.method && ` · metode ${derivedImage.method}`}
                   {typeof derivedImage.score === 'number' && ` · skor ${(derivedImage.score * 100).toFixed(0)}%`}
                 </p>

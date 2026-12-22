@@ -32,6 +32,85 @@ pub struct DerivedImagePayload {
     pub points: Option<[[f32; 2]; 4]>,
 }
 
+async fn manual_rectify_source(db: &sqlx::SqlitePool, id: i64) -> Result<String, AppError> {
+    let source: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT COALESCE(NULLIF(plate_crop_original, ''), NULLIF(snapshot_image, ''))
+         FROM plate_reads WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+    let source = source
+        .and_then(|(filename,)| filename)
+        .ok_or_else(|| AppError::not_found("Crop asli plat tidak ditemukan"))?;
+    crate::validation::validate_snapshot_filename(&source)
+        .map(str::to_string)
+        .map_err(AppError::bad_request)
+}
+
+async fn persist_manual_rectified_crop(
+    db: &sqlx::SqlitePool,
+    snapshot_dir: &str,
+    id: i64,
+    bytes: &[u8],
+) -> Result<String, AppError> {
+    let previous: Option<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT plate_crop, plate_crop_original FROM plate_reads WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+    let (previous_crop, original_crop) =
+        previous.ok_or_else(|| AppError::not_found("Data history tidak ditemukan"))?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| AppError::internal(error.to_string()))?
+        .as_nanos();
+    let filename = format!("history_{id}_manual_rectified_{nonce}.webp");
+    let path = PathBuf::from(snapshot_dir).join(&filename);
+    tokio::fs::write(&path, bytes)
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?;
+
+    let update = sqlx::query("UPDATE plate_reads SET plate_crop = ? WHERE id = ?")
+        .bind(&filename)
+        .bind(id)
+        .execute(db)
+        .await;
+    let result = match update {
+        Ok(result) if result.rows_affected() == 1 => Ok(filename.clone()),
+        Ok(_) => Err(AppError::not_found("Data history tidak ditemukan")),
+        Err(error) => Err(AppError::internal(error.to_string())),
+    };
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(path).await;
+        return result;
+    }
+    if let Some(previous_crop) = previous_crop
+        .filter(|previous| Some(previous.as_str()) != original_crop.as_deref())
+    {
+        let references: Result<i64, _> = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM plate_reads
+             WHERE plate_crop = ? OR plate_crop_original = ?
+                OR plate_crop_enhanced = ? OR snapshot_image = ?",
+        )
+        .bind(&previous_crop)
+        .bind(&previous_crop)
+        .bind(&previous_crop)
+        .bind(&previous_crop)
+        .fetch_one(db)
+        .await;
+        if matches!(references, Ok(0)) {
+            if let Ok(safe) = crate::validation::validate_snapshot_filename(&previous_crop) {
+                let _ = tokio::fs::remove_file(PathBuf::from(snapshot_dir).join(safe)).await;
+            }
+        }
+    }
+    result
+}
+
 #[utoipa::path(
     post,
     path = "/api/history/{id}/enhance/{mode}",
@@ -40,7 +119,7 @@ pub struct DerivedImagePayload {
         ("mode" = String, Path, description = "gray, rectify, atau esrgan")
     ),
     responses(
-        (status = 200, description = "Derived image generated", body = DerivedImageResponse),
+        (status = 200, description = "Derived image generated; manual rectification is saved as the preferred crop", body = DerivedImageResponse),
         (status = 400, description = "Invalid mode or image", body = AppErrorResponse),
         (status = 422, description = "Plate quadrilateral not found with confidence", body = AppErrorResponse),
         (status = 404, description = "History/crop not found", body = AppErrorResponse),
@@ -55,18 +134,24 @@ pub async fn enhance_history_image(
     Path((id, mode)): Path<(i64, String)>,
     Json(payload): Json<DerivedImagePayload>,
 ) -> Result<Json<DerivedImageResponse>, AppError> {
-    let crop: Option<String> = sqlx::query_scalar("SELECT plate_crop FROM plate_reads WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?
-        .flatten();
-    let crop = crop.ok_or_else(|| AppError::not_found("Crop plat tidak ditemukan"))?;
+    let mode = mode.trim().to_ascii_lowercase();
+    let manual_rectify = mode == "rectify" && payload.points.is_some();
+    let crop = if manual_rectify {
+        manual_rectify_source(&state.db, id).await?
+    } else {
+        sqlx::query_scalar("SELECT plate_crop FROM plate_reads WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|error| AppError::internal(error.to_string()))?
+            .flatten()
+            .ok_or_else(|| AppError::not_found("Crop plat tidak ditemukan"))?
+    };
     let safe = crate::validation::validate_snapshot_filename(&crop)
         .map_err(AppError::bad_request)?;
 
     let mut rectify_metadata: Option<RectifyResult> = None;
-    let filename = match mode.trim().to_ascii_lowercase().as_str() {
+    let filename = match mode.as_str() {
         "esrgan" => crate::lpr::services::snapshot::upscale_crop_on_demand(
             Some(safe),
             &state.snapshot_dir,
@@ -91,14 +176,22 @@ pub async fn enhance_history_image(
                 .map_err(|_| AppError::bad_request("Gagal encode gambar rectify"))?
                 .encode(88.0)
                 .to_vec();
-            let stem = std::path::Path::new(safe)
-                .file_stem()
-                .and_then(|v| v.to_str())
-                .ok_or_else(|| AppError::bad_request("Nama crop tidak valid"))?;
-            let filename = format!("{stem}_rectify_preview.webp");
-            tokio::fs::write(PathBuf::from(&state.snapshot_dir).join(&filename), &*encoded)
+            let filename = if manual_rectify {
+                persist_manual_rectified_crop(&state.db, &state.snapshot_dir, id, &encoded).await?
+            } else {
+                let stem = std::path::Path::new(safe)
+                    .file_stem()
+                    .and_then(|value| value.to_str())
+                    .ok_or_else(|| AppError::bad_request("Nama crop tidak valid"))?;
+                let filename = format!("{stem}_rectify_preview.webp");
+                tokio::fs::write(
+                    PathBuf::from(&state.snapshot_dir).join(&filename),
+                    &*encoded,
+                )
                 .await
-                .map_err(|e| AppError::internal(e.to_string()))?;
+                .map_err(|error| AppError::internal(error.to_string()))?;
+                filename
+            };
             rectify_metadata = Some(RectifyResult {
                 filename: filename.clone(),
                 method: result.method,
@@ -1053,4 +1146,97 @@ pub async fn export_dataset_zip(
             .unwrap(),
     );
     Ok((headers, bytes).into_response())
+}
+
+#[cfg(test)]
+mod manual_rectify_tests {
+    use super::{manual_rectify_source, persist_manual_rectified_crop};
+    use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    async fn test_db() -> SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE plate_reads (
+                id INTEGER PRIMARY KEY,
+                plate_crop TEXT,
+                plate_crop_original TEXT,
+                plate_crop_enhanced TEXT,
+                snapshot_image TEXT
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    fn temp_snapshot_dir() -> std::path::PathBuf {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("vista-manual-rectify-{suffix}"));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn manual_rectify_uses_source_crop_and_saves_preferred_crop_without_replacing_source() {
+        let pool = test_db().await;
+        let dir = temp_snapshot_dir();
+        sqlx::query(
+            "INSERT INTO plate_reads (id, plate_crop, plate_crop_original, snapshot_image)
+             VALUES (1, 'automatic.webp', 'original.webp', 'frame.webp'),
+                    (2, 'automatic-legacy.webp', NULL, 'frame-legacy.webp')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        std::fs::write(dir.join("original.webp"), b"original-image").unwrap();
+        assert_eq!(
+            manual_rectify_source(&pool, 1).await.unwrap(),
+            "original.webp"
+        );
+        assert_eq!(
+            manual_rectify_source(&pool, 2).await.unwrap(),
+            "frame-legacy.webp"
+        );
+
+        let first_filename =
+            persist_manual_rectified_crop(&pool, dir.to_str().unwrap(), 1, b"first-rectified")
+                .await
+                .unwrap();
+        let filename = persist_manual_rectified_crop(
+            &pool,
+            dir.to_str().unwrap(),
+            1,
+            b"rectified-image",
+        )
+        .await
+        .unwrap();
+        let (preferred, original): (String, String) =
+            sqlx::query_as("SELECT plate_crop, plate_crop_original FROM plate_reads WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(preferred, filename);
+        assert_eq!(original, "original.webp");
+        assert_ne!(filename, "original.webp");
+        assert!(!dir.join(first_filename).exists());
+        assert_eq!(
+            std::fs::read(dir.join(filename)).unwrap(),
+            b"rectified-image"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(original)).unwrap(),
+            b"original-image"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
