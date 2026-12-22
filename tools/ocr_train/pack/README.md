@@ -46,9 +46,10 @@ Windows 10/11 + GPU NVIDIA (driver terpasang), Python 3.12, Git, internet.
 Dataset dibagi deterministik per label plat (seed default `20261222`, target 74/12/14),
 dengan 1.000 sintetis untuk train dan 200 untuk validation; test hanya crop History.
 Karena ZIP tidak menyertakan `passage_id`, split tidak membuktikan isolasi per kejadian.
-Metrik adalah OCR crop-only, bukan deteksi/full-frame ALPR. Kandidat tidak diaktifkan,
-dideploy, atau disalin ke VISTA. Jalankan benchmark Rust full-frame dan field review terpisah;
-aktivasi memerlukan persetujuan eksplisit.
+Metrik adalah OCR crop-only, bukan deteksi/full-frame ALPR. Input dibatasi ke 5.000 image,
+16 MiB per image, 20 juta decoded pixels, dan 512 MiB total tidak terkompresi; path/symlink berbahaya
+ditolak. Kandidat tidak diaktifkan, di-deploy, atau disalin ke VISTA. Jalankan benchmark Rust
+full-frame dan field review terpisah; aktivasi memerlukan persetujuan eksplisit.
 
 Trainer pack default tidak menyertakan dataset apa pun. Opsi `python tools/ocr_train/build_trainer_pack.py --dataset-zip PATH`
 hanya untuk opt-in dataset format PaddleOCR; jangan gunakan untuk `plate-dataset.zip` History.

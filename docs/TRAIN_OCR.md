@@ -40,8 +40,10 @@ melatih model sendiri.
 
 Split dikelompokkan per label ternormalisasi (seed default `20261222`, target train/validation/test
 74/12/14); ditambah 1.000 sampel sintetis untuk train dan 200 untuk validation. Test hanya
-memakai crop History dan tidak pernah sintetis. History ZIP tidak memiliki `passage_id`, sehingga
-split tidak membuktikan isolasi per kejadian. Metrik adalah OCR crop-only (exact, CER, p50/p95),
+memakai crop History dan tidak pernah sintetis. ZIP diperlakukan sebagai input tidak tepercaya:
+path/symlink berbahaya ditolak, batasnya 5.000 image, 16 MiB per image, 20 juta decoded pixels,
+dan 512 MiB total tidak terkompresi. History ZIP tidak memiliki `passage_id`, sehingga split tidak
+membuktikan isolasi per kejadian. Metrik adalah OCR crop-only (exact, CER, p50/p95),
 bukan recall detektor atau ALPR full-frame. Candidate tidak diaktifkan, di-deploy, atau dikirim ke
 VISTA. Sebelum aktivasi, lakukan benchmark Rust full-frame terpisah, field test lebih besar, dan
 minta persetujuan eksplisit. Trainer pack default tidak membawa dataset.

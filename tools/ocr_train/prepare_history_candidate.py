@@ -25,6 +25,7 @@ from split_dataset import split_real_rows_three_way
 
 MAX_IMAGE_COUNT = 5000
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
+MAX_IMAGE_PIXELS = 20_000_000
 MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 CSV_FIELDS = {"file", "label", "plate_ocr", "plate_raw", "ocr_model", "verification"}
 PLATE_RE = re.compile(r"^([A-Z]{1,2})([1-9][0-9]{0,3})([A-Z]{1,3})$")
@@ -160,6 +161,8 @@ def _read_real_rows(
             continue
         try:
             with Image.open(io.BytesIO(data)) as image:
+                if image.width * image.height > MAX_IMAGE_PIXELS:
+                    raise ValueError("image exceeds decoded pixel limit")
                 image.verify()
             with Image.open(io.BytesIO(data)) as image:
                 rgb = image.convert("RGB")

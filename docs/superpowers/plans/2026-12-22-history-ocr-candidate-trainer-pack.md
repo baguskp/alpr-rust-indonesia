@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Accept a manually exported History ZIP; do not call the production VISTA API or store JWT/trainer tokens.
-- Treat the input ZIP as untrusted; reject unsafe members, more than 5,000 images, an image above 16 MiB, or over 512 MiB total uncompressed content.
+- Treat the input ZIP as untrusted; reject unsafe members, more than 5,000 images, an image above 16 MiB or 20 million decoded pixels, or over 512 MiB total uncompressed content.
 - Keep normalized plate labels in only one split; target 74% train, 12% validation, and 14% test with recorded seed `20261222` by default.
 - Add 1,000 synthetic train and 200 synthetic validation samples by default; never add synthetic samples to test.
 - A failed training/export/model-contract/test-set check must not create a candidate bundle.
@@ -132,7 +132,7 @@ GIT_AUTHOR_NAME=baguskp GIT_AUTHOR_EMAIL=baguskp@users.noreply.github.com GIT_CO
 
 - [x] **Step 1: Write fixture-based failing tests**
 
-Create a temporary `plate-dataset.zip` in each test with `dataset.csv` columns `file,label,plate_ocr,plate_raw,ocr_model,verification` plus small valid PNGs. Cover: accepted verified/corrected rows; `?`/invalid labels and unsupported verification rejected; same-byte/same-label duplicates retained once; same-byte/conflicting-label copies both removed; deterministic splits; no label crossing splits; traversal/backslash paths, symlinks, duplicate archive members, non-empty output, image-count and decompressed-size bounds rejected; corrupt image skipped and counted. Keep size limits as module constants and patch them to small values in boundary tests. Set synthetic counts to zero in these tests so no font/GPU is needed.
+Create a temporary `plate-dataset.zip` in each test with `dataset.csv` columns `file,label,plate_ocr,plate_raw,ocr_model,verification` plus small valid PNGs. Cover: accepted verified/corrected rows; `?`/invalid labels and unsupported verification rejected; same-byte/same-label duplicates retained once; same-byte/conflicting-label copies both removed; deterministic splits; no label crossing splits; traversal/backslash paths, symlinks, duplicate archive members, non-empty output, image-count/size/decoded-pixel bounds rejected; corrupt image skipped and counted. Keep size limits as module constants and patch them to small values in boundary tests. Set synthetic counts to zero in these tests so no font/GPU is needed.
 
 ```python
 with tempfile.TemporaryDirectory() as tmp:
@@ -149,7 +149,7 @@ Expected: FAIL because the preparer module and `prepare_dataset` do not exist.
 
 - [x] **Step 3: Implement archive validation and real-row preparation**
 
-Read ZIP entries without `extractall`; reject absolute/traversal/backslash names, symlinks, duplicate member names, unknown members, more than 5,000 image entries, a single image over 16 MiB, or total uncompressed size over 512 MiB. Require `dataset.csv` and the documented headers. Resolve each CSV `file` only to a safe `images/<basename>` member. Refuse a non-empty output directory. Decode with Pillow and save sanitized RGB JPEGs at quality 90, matching `build_colab_dataset.py`. Normalize labels using the Indonesian layout (`1–2` letters, `1–4` digits not beginning with zero, `1–3` letters); accept only `verified`/`corrected` rows and reject labels containing `?`.
+Read ZIP entries without `extractall`; reject absolute/traversal/backslash names, symlinks, duplicate member names, unknown members, more than 5,000 image entries, a single image over 16 MiB or 20 million decoded pixels, or total uncompressed size over 512 MiB. Require `dataset.csv` and the documented headers. Resolve each CSV `file` only to a safe `images/<basename>` member. Refuse a non-empty output directory. Decode with Pillow and save sanitized RGB JPEGs at quality 90, matching `build_colab_dataset.py`. Normalize labels using the Indonesian layout (`1–2` letters, `1–4` digits not beginning with zero, `1–3` letters); accept only `verified`/`corrected` rows and reject labels containing `?`.
 
 Deduplicate on image-byte SHA-256: keep one row for identical bytes with the same label; drop all rows for a byte hash associated with multiple labels. Copy accepted files under generated safe names, then use `split_real_rows_three_way` with a fixed `random.Random(seed)`. Training labels use the existing spaced format (for example `B 1234 CD`); test labels are normalized no-space strings for `benchmark_ocr_candidates.py`.
 

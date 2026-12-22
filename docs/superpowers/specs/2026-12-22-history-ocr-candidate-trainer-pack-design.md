@@ -34,7 +34,7 @@ The reusable `trainer_pack.zip` contains the scripts, dependencies, and instruct
 
 ## Dataset preparation
 
-The preparation tool reads the ZIP entries directly and writes only sanitized files under its chosen work directory; it does not extract untrusted member paths. It rejects absolute/traversal paths, symlinks, duplicate archive paths, more than 5,000 image entries, any image over 16 MiB, total uncompressed content over 512 MiB, unsupported/non-decodable images, missing labels, unapproved verification values, and labels containing uncertain characters.
+The preparation tool reads the ZIP entries directly and writes only sanitized files under its chosen work directory; it does not extract untrusted member paths. It rejects absolute/traversal paths, symlinks, duplicate archive paths, more than 5,000 image entries, any image over 16 MiB or 20 million decoded pixels, total uncompressed content over 512 MiB, unsupported/non-decodable images, missing labels, unapproved verification values, and labels containing uncertain characters.
 
 For usable rows it:
 

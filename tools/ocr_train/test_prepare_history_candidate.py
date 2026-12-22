@@ -20,8 +20,8 @@ except ModuleNotFoundError:
 CSV_FIELDS = ["file", "label", "plate_ocr", "plate_raw", "ocr_model", "verification"]
 
 
-def image_bytes(color):
-    image = Image.new("RGB", (12, 6), color)
+def image_bytes(color, size=(12, 6)):
+    image = Image.new("RGB", size, color)
     output = io.BytesIO()
     image.save(output, format="PNG")
     return output.getvalue()
@@ -92,6 +92,23 @@ class PrepareHistoryCandidateTests(unittest.TestCase):
             )
             saved_manifest = json.loads((output / "dataset_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(saved_manifest, manifest)
+
+    def test_rejects_excessive_decoded_image_pixels(self):
+        builder = self.get_preparer()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = [
+                ("images/b.png", "B1234CD", "verified", image_bytes((1, 2, 3), size=(1, 1))),
+                ("images/d.png", "D5678EF", "verified", image_bytes((4, 5, 6), size=(1, 1))),
+                ("images/l.png", "L9012GH", "verified", image_bytes((7, 8, 9), size=(1, 1))),
+                ("images/w.png", "W7777AA", "verified", image_bytes((10, 11, 12), size=(2, 2))),
+            ]
+            source = root / "large-pixels.zip"
+            make_history_zip(source, rows)
+            with patch.object(builder, "MAX_IMAGE_PIXELS", 3):
+                manifest = builder.prepare_dataset(source, root / "prepared", synth_train=0, synth_val=0)
+            self.assertEqual(manifest["real"]["accepted_rows"], 3)
+            self.assertEqual(manifest["real"]["rejected_rows"], 1)
 
     def test_rejects_csv_missing_documented_columns(self):
         builder = self.get_preparer()
