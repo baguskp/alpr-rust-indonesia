@@ -1,0 +1,3 @@
+backend/migrations/20261222100000_add_history_anomalies.sql text eol=lf
+
+backend/migrations/20261222110000_add_crop_edits.sql text eol=lf

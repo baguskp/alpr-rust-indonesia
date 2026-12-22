@@ -53,7 +53,12 @@ def _crosses(points: np.ndarray) -> np.ndarray:
 
 
 def validate_points(
-    points: np.ndarray | list[list[float]], width: int, height: int
+    points: np.ndarray | list[list[float]],
+    width: int,
+    height: int,
+    *,
+    min_area_ratio: float = MIN_QUAD_AREA_RATIO,
+    max_side_ratio: float = MAX_SIDE_RATIO,
 ) -> np.ndarray:
     raw = np.asarray(points, dtype=np.float64)
     if raw.shape != (4, 2) or not np.isfinite(raw).all():
@@ -71,13 +76,13 @@ def validate_points(
     if not bool((crosses > 0).all()) and not bool((crosses < 0).all()):
         raise ValueError("rectification points must form a convex quadrilateral")
     area = _polygon_area(ordered)
-    if area < max(16.0, width * height * MIN_QUAD_AREA_RATIO):
+    if area < max(16.0, width * height * min_area_ratio):
         raise ValueError("rectification quadrilateral is too small")
 
     side_lengths = distances
     long_side = max(side_lengths[0], side_lengths[2])
     short_side = min(side_lengths[1], side_lengths[3])
-    if short_side <= 0 or long_side / short_side < MIN_SIDE_RATIO or long_side / short_side > MAX_SIDE_RATIO:
+    if short_side <= 0 or long_side / short_side < MIN_SIDE_RATIO or long_side / short_side > max_side_ratio:
         raise ValueError("rectification quadrilateral has an implausible aspect ratio")
     return ordered
 
@@ -180,8 +185,20 @@ def select_candidate(image: np.ndarray) -> RectifyCandidate | None:
     return best
 
 
-def warp_candidate(image: np.ndarray, points: np.ndarray | list[list[float]]) -> tuple[np.ndarray, np.ndarray, float]:
-    ordered = validate_points(points, image.shape[1], image.shape[0])
+def warp_candidate(
+    image: np.ndarray,
+    points: np.ndarray | list[list[float]],
+    *,
+    min_area_ratio: float = MIN_QUAD_AREA_RATIO,
+    max_side_ratio: float = MAX_SIDE_RATIO,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    ordered = validate_points(
+        points,
+        image.shape[1],
+        image.shape[0],
+        min_area_ratio=min_area_ratio,
+        max_side_ratio=max_side_ratio,
+    )
     width = max(64, int(round(max(np.linalg.norm(ordered[1] - ordered[0]), np.linalg.norm(ordered[2] - ordered[3])))))
     height = max(24, int(round(max(np.linalg.norm(ordered[3] - ordered[0]), np.linalg.norm(ordered[2] - ordered[1])))))
     target = np.array([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]], dtype=np.float32)

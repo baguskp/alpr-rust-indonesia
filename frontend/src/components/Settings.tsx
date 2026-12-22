@@ -8,6 +8,7 @@ import {
   Database,
   Users,
   GraduationCap,
+  Tags,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -22,6 +23,7 @@ import BrandingSettings from './settings/BrandingSettings';
 import StorageSettings from './settings/StorageSettings';
 import UserManagement from './settings/UserManagement';
 import CameraGroupsSettings from './settings/CameraGroupsSettings';
+import AnomalyCategoriesSettings from './settings/AnomalyCategoriesSettings';
 
 interface Section {
   id: string;
@@ -52,6 +54,13 @@ const SECTIONS: Section[] = [
     hint: 'Kamus dari koreksi History',
     icon: BrainCircuit,
     content: <CorrectionMemorySettings />,
+  },
+  {
+    id: 'kategori-anomali',
+    label: 'Kategori Ketidaksesuaian',
+    hint: 'Label ketidaksesuaian History',
+    icon: Tags,
+    content: <AnomalyCategoriesSettings />,
   },
   {
     id: 'pelatihan-ocr',

@@ -1,6 +1,11 @@
 services:
   alpr-ocr:
     restart: unless-stopped
+    environment:
+      # high-fidelity-4x (default bila ada), upscayl-lite-4x, atau path .onnx/.param
+      - ESRGAN_MODEL=${ESRGAN_MODEL:-}
+      - ESRGAN_TILE_SIZE=${ESRGAN_TILE_SIZE:-256}
+      - ESRGAN_TILE_OVERLAP=${ESRGAN_TILE_OVERLAP:-16}
     logging:
       driver: json-file
       options:

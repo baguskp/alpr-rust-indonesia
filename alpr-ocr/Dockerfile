@@ -18,6 +18,15 @@ RUN python -c "from fast_alpr import ALPR; ALPR(detector_model='yolo-v9-t-384-li
 
 RUN mkdir -p /app/models && python -c "import urllib.request; urllib.request.urlretrieve('https://huggingface.co/qualcomm/Real-ESRGAN-x4plus/resolve/1e64a4ca8e3ba0ffa7d31aa78ac507eea02c4a06/Real-ESRGAN-x4plus.onnx?download=true', '/app/models/Real-ESRGAN-x4plus.onnx')"
 
+# Upscayl-compatible ncnn models (pinned commit); ESRGAN_MODEL can select a model name.
+RUN python - <<'PY'
+import urllib.request
+base = "https://raw.githubusercontent.com/upscayl/upscayl/a00d55fee90e0f9435d5eaa86e76700df8199af8/resources/models/"
+for name in ("high-fidelity-4x", "upscayl-lite-4x"):
+    for ext in (".param", ".bin"):
+        urllib.request.urlretrieve(base + name + ext, f"/app/models/{name}{ext}")
+PY
+
 COPY app.py rectify.py upscale.py .
 
 EXPOSE 8000

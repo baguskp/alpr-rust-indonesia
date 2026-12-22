@@ -1,17 +1,22 @@
 use axum::{
-    Extension, Json,
     extract::{Path, Query, State},
     http::header,
     response::{IntoResponse, Response},
+    Extension, Json,
 };
-use std::path::PathBuf;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     error::{AppError, AppErrorResponse},
-    lpr::{fastalpr::FastAlprClient, plate::plate_distance, services::snapshot::{RectifyFailure, RectifyResult}, similarity},
+    lpr::{
+        fastalpr::FastAlprClient,
+        plate::plate_distance,
+        services::snapshot::{RectifyFailure, RectifyResult},
+        similarity,
+    },
     models::{PlateRead, User, VerificationStatus, VerifyPlatePayload},
     state::AppState,
 };
@@ -30,23 +35,63 @@ pub struct DerivedImageResponse {
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DerivedImagePayload {
     pub points: Option<[[f32; 2]; 4]>,
+    /// Sumber crop manual: original (default) atau full_frame.
+    pub source: Option<String>,
 }
 
-async fn manual_rectify_source(db: &sqlx::SqlitePool, id: i64) -> Result<String, AppError> {
-    let source: Option<(Option<String>,)> = sqlx::query_as(
+#[derive(Debug, PartialEq, Eq)]
+struct ManualRectifySource {
+    filename: String,
+    source: &'static str,
+}
+
+struct ManualCropProvenance<'a> {
+    source: &'a str,
+    source_filename: &'a str,
+    source_width: Option<i64>,
+    source_height: Option<i64>,
+    points_json: &'a str,
+    method: Option<&'a str>,
+}
+
+async fn manual_rectify_source(
+    db: &sqlx::SqlitePool,
+    id: i64,
+    requested_source: Option<&str>,
+) -> Result<ManualRectifySource, AppError> {
+    let source = match requested_source.map(str::trim) {
+        Some("full_frame") => "full_frame",
+        Some("original") | None => "original",
+        Some(_) => {
+            return Err(AppError::bad_request(
+                "Sumber crop harus original atau full_frame",
+            ))
+        }
+    };
+    let sql = if source == "full_frame" {
+        "SELECT NULLIF(snapshot_image, '') FROM plate_reads WHERE id = ?"
+    } else {
         "SELECT COALESCE(NULLIF(plate_crop_original, ''), NULLIF(snapshot_image, ''))
-         FROM plate_reads WHERE id = ?",
-    )
-    .bind(id)
-    .fetch_optional(db)
-    .await
-    .map_err(|error| AppError::internal(error.to_string()))?;
-    let source = source
-        .and_then(|(filename,)| filename)
-        .ok_or_else(|| AppError::not_found("Crop asli plat tidak ditemukan"))?;
-    crate::validation::validate_snapshot_filename(&source)
-        .map(str::to_string)
-        .map_err(AppError::bad_request)
+         FROM plate_reads WHERE id = ?"
+    };
+    let row: Option<(Option<String>,)> = sqlx::query_as(sql)
+        .bind(id)
+        .fetch_optional(db)
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    let filename = row.and_then(|(filename,)| filename).ok_or_else(|| {
+        AppError::not_found(if source == "full_frame" {
+            "Full frame tidak tersedia untuk data ini"
+        } else {
+            "Crop asli plat tidak ditemukan"
+        })
+    })?;
+    let safe =
+        crate::validation::validate_snapshot_filename(&filename).map_err(AppError::bad_request)?;
+    Ok(ManualRectifySource {
+        filename: safe.to_string(),
+        source,
+    })
 }
 
 async fn persist_manual_rectified_crop(
@@ -54,14 +99,18 @@ async fn persist_manual_rectified_crop(
     snapshot_dir: &str,
     id: i64,
     bytes: &[u8],
+    provenance: &ManualCropProvenance<'_>,
 ) -> Result<String, AppError> {
-    let previous: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT plate_crop, plate_crop_original FROM plate_reads WHERE id = ?",
-    )
-    .bind(id)
-    .fetch_optional(db)
-    .await
-    .map_err(|error| AppError::internal(error.to_string()))?;
+    let mut tx = db
+        .begin()
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    let previous: Option<(Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT plate_crop, plate_crop_original FROM plate_reads WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|error| AppError::internal(error.to_string()))?;
     let (previous_crop, original_crop) =
         previous.ok_or_else(|| AppError::not_found("Data history tidak ditemukan"))?;
     let nonce = std::time::SystemTime::now()
@@ -77,19 +126,45 @@ async fn persist_manual_rectified_crop(
     let update = sqlx::query("UPDATE plate_reads SET plate_crop = ? WHERE id = ?")
         .bind(&filename)
         .bind(id)
-        .execute(db)
+        .execute(&mut *tx)
         .await;
-    let result = match update {
-        Ok(result) if result.rows_affected() == 1 => Ok(filename.clone()),
-        Ok(_) => Err(AppError::not_found("Data history tidak ditemukan")),
-        Err(error) => Err(AppError::internal(error.to_string())),
-    };
-    if result.is_err() {
-        let _ = tokio::fs::remove_file(path).await;
-        return result;
+    match update {
+        Ok(result) if result.rows_affected() == 1 => {}
+        other => {
+            drop(tx);
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(match other {
+                Ok(_) => AppError::not_found("Data history tidak ditemukan"),
+                Err(error) => AppError::internal(error.to_string()),
+            });
+        }
     }
-    if let Some(previous_crop) = previous_crop
-        .filter(|previous| Some(previous.as_str()) != original_crop.as_deref())
+    let insert = sqlx::query(
+        "INSERT INTO plate_crop_edits
+         (plate_read_id, source, source_filename, source_width, source_height, points_json, method)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(id)
+    .bind(provenance.source)
+    .bind(provenance.source_filename)
+    .bind(provenance.source_width)
+    .bind(provenance.source_height)
+    .bind(provenance.points_json)
+    .bind(provenance.method)
+    .execute(&mut *tx)
+    .await;
+    if let Err(error) = insert {
+        drop(tx);
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(AppError::internal(error.to_string()));
+    }
+    if let Err(error) = tx.commit().await {
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(AppError::internal(error.to_string()));
+    }
+
+    if let Some(previous_crop) =
+        previous_crop.filter(|previous| Some(previous.as_str()) != original_crop.as_deref())
     {
         let references: Result<i64, _> = sqlx::query_scalar(
             "SELECT COUNT(*) FROM plate_reads
@@ -108,7 +183,97 @@ async fn persist_manual_rectified_crop(
             }
         }
     }
-    result
+    Ok(filename)
+}
+
+async fn build_crop_correction_zip(
+    db: &sqlx::SqlitePool,
+    snapshot_dir: &str,
+) -> Result<Vec<u8>, AppError> {
+    let rows: Vec<(
+        i64,
+        String,
+        Option<String>,
+        Option<bool>,
+        String,
+        String,
+        Option<i64>,
+        Option<i64>,
+        String,
+        Option<String>,
+        String,
+    )> = sqlx::query_as(
+        "SELECT e.plate_read_id, p.plate, p.corrected_plate, p.is_correct,
+                e.source, e.source_filename, e.source_width, e.source_height,
+                e.points_json, e.method, CAST(e.created_at AS TEXT)
+         FROM plate_crop_edits e
+         JOIN plate_reads p ON p.id = e.plate_read_id
+         WHERE e.id = (
+             SELECT MAX(e2.id) FROM plate_crop_edits e2
+             WHERE e2.plate_read_id = e.plate_read_id
+         )
+         ORDER BY e.id DESC
+         LIMIT 1000",
+    )
+    .fetch_all(db)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+
+    let mut zip = crate::zip_util::ZipStore::new();
+    let mut csv = String::from(
+        "plate_read_id,plate,label,source,source_filename,source_width,source_height,points_json,method,created_at\n",
+    );
+    let mut added = std::collections::HashSet::<String>::new();
+    for (
+        plate_read_id,
+        plate,
+        corrected_plate,
+        is_correct,
+        source,
+        source_filename,
+        source_width,
+        source_height,
+        points_json,
+        method,
+        created_at,
+    ) in rows
+    {
+        let label = if is_correct == Some(true) {
+            plate.clone()
+        } else {
+            corrected_plate.clone().unwrap_or_else(|| plate.clone())
+        };
+        let safe_name = crate::validation::validate_snapshot_filename(&source_filename).ok();
+        if let Some(safe_name) = safe_name {
+            let path = PathBuf::from(snapshot_dir).join(safe_name);
+            if !added.contains(safe_name) {
+                if let Ok(metadata) = tokio::fs::metadata(&path).await {
+                    if metadata.is_file() && metadata.len() <= 8 * 1024 * 1024 {
+                        if let Ok(bytes) = tokio::fs::read(&path).await {
+                            let entry = format!("frames/{safe_name}");
+                            zip.add(&entry, &bytes);
+                            added.insert(safe_name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        csv.push_str(&format!(
+            "{},{},{},{},{},{},{},{},{},{}\n",
+            plate_read_id,
+            csv_field(&plate),
+            csv_field(&label),
+            csv_field(&source),
+            csv_field(&source_filename),
+            source_width.map_or_else(String::new, |v| v.to_string()),
+            source_height.map_or_else(String::new, |v| v.to_string()),
+            csv_field(&points_json),
+            csv_field(method.as_deref().unwrap_or("")),
+            csv_field(&created_at),
+        ));
+    }
+    zip.add("crop_corrections.csv", csv.as_bytes());
+    Ok(zip.finish())
 }
 
 #[utoipa::path(
@@ -136,8 +301,13 @@ pub async fn enhance_history_image(
 ) -> Result<Json<DerivedImageResponse>, AppError> {
     let mode = mode.trim().to_ascii_lowercase();
     let manual_rectify = mode == "rectify" && payload.points.is_some();
-    let crop = if manual_rectify {
-        manual_rectify_source(&state.db, id).await?
+    let manual_source = if manual_rectify {
+        Some(manual_rectify_source(&state.db, id, payload.source.as_deref()).await?)
+    } else {
+        None
+    };
+    let crop = if let Some(source) = &manual_source {
+        source.filename.clone()
     } else {
         sqlx::query_scalar("SELECT plate_crop FROM plate_reads WHERE id = ?")
             .bind(id)
@@ -147,17 +317,16 @@ pub async fn enhance_history_image(
             .flatten()
             .ok_or_else(|| AppError::not_found("Crop plat tidak ditemukan"))?
     };
-    let safe = crate::validation::validate_snapshot_filename(&crop)
-        .map_err(AppError::bad_request)?;
+    let safe =
+        crate::validation::validate_snapshot_filename(&crop).map_err(AppError::bad_request)?;
 
     let mut rectify_metadata: Option<RectifyResult> = None;
     let filename = match mode.as_str() {
-        "esrgan" => crate::lpr::services::snapshot::upscale_crop_on_demand(
-            Some(safe),
-            &state.snapshot_dir,
-        )
-        .await
-        .ok_or_else(|| AppError::bad_request("Gagal membuat gambar ESRGAN"))?,
+        "esrgan" => {
+            crate::lpr::services::snapshot::upscale_crop_on_demand(Some(safe), &state.snapshot_dir)
+                .await
+                .ok_or_else(|| AppError::bad_request("Gagal membuat gambar ESRGAN"))?
+        }
         "rectify" => {
             let result = crate::lpr::services::snapshot::rectify_crop_bytes_on_demand(
                 Some(safe),
@@ -176,8 +345,37 @@ pub async fn enhance_history_image(
                 .map_err(|_| AppError::bad_request("Gagal encode gambar rectify"))?
                 .encode(88.0)
                 .to_vec();
-            let filename = if manual_rectify {
-                persist_manual_rectified_crop(&state.db, &state.snapshot_dir, id, &encoded).await?
+            let method = result.method.clone();
+            let points_json = result
+                .points
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|error| AppError::internal(error.to_string()))?
+                .or_else(|| {
+                    payload
+                        .points
+                        .as_ref()
+                        .and_then(|points| serde_json::to_string(points).ok())
+                })
+                .unwrap_or_else(|| "[]".to_string());
+            let filename = if let Some(manual_source) = manual_source.as_ref() {
+                let provenance = ManualCropProvenance {
+                    source: manual_source.source,
+                    source_filename: &manual_source.filename,
+                    source_width: result.source_width,
+                    source_height: result.source_height,
+                    points_json: &points_json,
+                    method: method.as_deref(),
+                };
+                persist_manual_rectified_crop(
+                    &state.db,
+                    &state.snapshot_dir,
+                    id,
+                    &encoded,
+                    &provenance,
+                )
+                .await?
             } else {
                 let stem = std::path::Path::new(safe)
                     .file_stem()
@@ -194,12 +392,12 @@ pub async fn enhance_history_image(
             };
             rectify_metadata = Some(RectifyResult {
                 filename: filename.clone(),
-                method: result.method,
+                method,
                 score: result.score,
                 points: result.points,
             });
             filename
-        },
+        }
         "gray" => {
             let (filename, encoded) = {
                 let input = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(safe))
@@ -218,22 +416,30 @@ pub async fn enhance_history_image(
                     .ok_or_else(|| AppError::bad_request("Nama crop tidak valid"))?;
                 (format!("{stem}_gray.webp"), encoded)
             };
-            tokio::fs::write(PathBuf::from(&state.snapshot_dir).join(&filename), &*encoded)
-                .await
-                .map_err(|e| AppError::internal(e.to_string()))?;
+            tokio::fs::write(
+                PathBuf::from(&state.snapshot_dir).join(&filename),
+                &*encoded,
+            )
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
             filename
         }
-        _ => return Err(AppError::bad_request("Mode harus gray, rectify, atau esrgan")),
+        _ => {
+            return Err(AppError::bad_request(
+                "Mode harus gray, rectify, atau esrgan",
+            ))
+        }
     };
 
     Ok(Json(DerivedImageResponse {
         filename,
-        method: rectify_metadata.as_ref().and_then(|value| value.method.clone()),
+        method: rectify_metadata
+            .as_ref()
+            .and_then(|value| value.method.clone()),
         score: rectify_metadata.as_ref().and_then(|value| value.score),
         points: rectify_metadata.as_ref().and_then(|value| value.points),
     }))
 }
-
 
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
 #[into_params(parameter_in = Query)]
@@ -249,8 +455,12 @@ pub struct PaginationParams {
     pub to: Option<String>,
     /// Filter status: unverified | verified | corrected | uncertain | unverifiable ('?').
     pub status: Option<String>,
-    /// Hanya yang confidence-nya di bawah nilai ini (0..1, mis. 0.8 = <80%).
-    pub max_confidence: Option<f32>,
+    /// Batas confidence minimum (0..1 atau persen), inklusif.
+    pub min_confidence: Option<f64>,
+    /// Batas confidence maksimum (0..1 atau persen), inklusif.
+    pub max_confidence: Option<f64>,
+    /// Filter kategori anomali.
+    pub anomaly_category_id: Option<i64>,
     /// Pengurutan: time_desc, time_asc, confidence_desc, confidence_asc.
     pub sort: Option<String>,
 }
@@ -320,12 +530,18 @@ pub async fn get_history_handler(
                 "unverified" | "verified" | "corrected" | "uncertain" | "unverifiable"
             )
         });
-    // Terima 0..1 atau persen (mis. 80 -> 0.8); nilai <= 0 diabaikan.
-    let max_conf = params
-        .max_confidence
-        .filter(|v| v.is_finite() && *v > 0.0)
+    // Terima 0..1 atau persen (mis. 80 -> 0.8).
+    let min_conf = params
+        .min_confidence
+        .filter(|v| v.is_finite() && *v >= 0.0)
         .map(|v| if v > 1.0 { v / 100.0 } else { v })
         .map(|v| v.min(1.0));
+    let max_conf = params
+        .max_confidence
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| if v > 1.0 { v / 100.0 } else { v })
+        .map(|v| v.min(1.0));
+    let anomaly_category_id = params.anomaly_category_id.filter(|id| *id > 0);
 
     let total: i64 = sqlx::query_scalar::<_, i64>(
         r#"
@@ -342,7 +558,12 @@ pub async fn get_history_handler(
              OR (?5 = 'corrected' AND (verification_status = 'CORRECTED' OR (verification_status IS NULL AND is_correct = 0 AND COALESCE(corrected_plate, '') NOT LIKE '%?%')))
              OR (?5 = 'uncertain' AND (COALESCE(corrected_plate, '') LIKE '%?%' OR (verification_status IS NULL AND is_correct IS NULL AND (COALESCE(plate, '') LIKE '%?%' OR detection_status = 'UNCERTAIN'))))
           ))
-          AND (?6 IS NULL OR confidence < ?6)
+          AND (?6 IS NULL OR confidence >= ?6)
+          AND (?7 IS NULL OR confidence <= ?7)
+          AND (?8 IS NULL OR EXISTS (
+                SELECT 1 FROM plate_read_anomalies a
+                WHERE a.plate_read_id = plate_reads.id AND a.category_id = ?8
+          ))
         "#,
     )
     .bind(&search_pattern)
@@ -350,7 +571,9 @@ pub async fn get_history_handler(
     .bind(from)
     .bind(to)
     .bind(&status)
+    .bind(min_conf)
     .bind(max_conf)
+    .bind(anomaly_category_id)
     .fetch_one(&state.db)
     .await
     .map_err(|e| AppError::internal(format!("Failed to load history count: {e}")))?;
@@ -374,14 +597,19 @@ pub async fn get_history_handler(
              OR (? = 'corrected' AND (verification_status = 'CORRECTED' OR (verification_status IS NULL AND is_correct = 0 AND COALESCE(corrected_plate, '') NOT LIKE '%?%')))
              OR (? = 'uncertain' AND (COALESCE(corrected_plate, '') LIKE '%?%' OR (verification_status IS NULL AND is_correct IS NULL AND (COALESCE(plate, '') LIKE '%?%' OR detection_status = 'UNCERTAIN'))))
           ))
-          AND (? IS NULL OR confidence < ?)
+          AND (? IS NULL OR confidence >= ?)
+          AND (? IS NULL OR confidence <= ?)
+          AND (? IS NULL OR EXISTS (
+                SELECT 1 FROM plate_read_anomalies a
+                WHERE a.plate_read_id = plate_reads.id AND a.category_id = ?
+          ))
         "#,
     );
     reads_query
         .push(" ORDER BY ")
         .push(order_by)
         .push(" LIMIT ? OFFSET ?");
-    let reads = reads_query
+    let mut reads = reads_query
         .build_query_as::<PlateRead>()
         .bind(&search_pattern)
         .bind(&search_pattern)
@@ -398,13 +626,18 @@ pub async fn get_history_handler(
         .bind(&status)
         .bind(&status)
         .bind(&status)
+        .bind(min_conf)
+        .bind(min_conf)
         .bind(max_conf)
         .bind(max_conf)
+        .bind(anomaly_category_id)
+        .bind(anomaly_category_id)
         .bind(limit)
         .bind(offset)
         .fetch_all(&state.db)
         .await
         .map_err(|e| AppError::internal(format!("Failed to load history: {e}")))?;
+    crate::handlers::history_anomalies::attach_anomaly_categories(&state.db, &mut reads).await?;
 
     let total_pages = (total.max(0) as u64 + per_page - 1) / per_page;
 
@@ -455,13 +688,26 @@ pub async fn similar_history_groups(
     Query(params): Query<PaginationParams>,
 ) -> Result<Json<Vec<SimilarHistoryGroup>>, AppError> {
     let search_pattern = params.plate.as_ref().map(|plate| format!("%{plate}%"));
-    let from = params.from.as_deref().map(str::trim).filter(|value| !value.is_empty());
-    let to = params.to.as_deref().map(str::trim).filter(|value| !value.is_empty());
+    let from = params
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let to = params
+        .to
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
     let status = params
         .status
         .as_deref()
         .map(|value| value.trim().to_ascii_lowercase())
-        .filter(|value| matches!(value.as_str(), "unverified" | "verified" | "corrected" | "uncertain" | "unverifiable"));
+        .filter(|value| {
+            matches!(
+                value.as_str(),
+                "unverified" | "verified" | "corrected" | "uncertain" | "unverifiable"
+            )
+        });
     let max_confidence = params
         .max_confidence
         .filter(|value| value.is_finite() && *value > 0.0)
@@ -499,19 +745,40 @@ pub async fn similar_history_groups(
     let mut hashed = Vec::new();
     let mut metadata = std::collections::HashMap::new();
     for (id, plate, confidence, camera_id, timestamp, original, rectified) in rows {
-        let Some(crop) = original.or(rectified) else { continue };
-        let Ok(name) = crate::validation::validate_snapshot_filename(&crop) else { continue };
-        let Ok(bytes) = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(name)).await else { continue };
-        let Ok(image) = image::load_from_memory(&bytes) else { continue };
+        let Some(crop) = original.or(rectified) else {
+            continue;
+        };
+        let Ok(name) = crate::validation::validate_snapshot_filename(&crop) else {
+            continue;
+        };
+        let Ok(bytes) = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(name)).await else {
+            continue;
+        };
+        let Ok(image) = image::load_from_memory(&bytes) else {
+            continue;
+        };
         hashed.push((id, similarity::hash_image(&image)));
-        metadata.insert(id, SimilarGroupItem { id, plate, confidence, camera_id, timestamp, crop });
+        metadata.insert(
+            id,
+            SimilarGroupItem {
+                id,
+                plate,
+                confidence,
+                camera_id,
+                timestamp,
+                crop,
+            },
+        );
     }
 
     let groups = similarity::group_by_similarity(&hashed)
         .into_iter()
         .filter(|items| items.len() > 1)
         .map(|ids| SimilarHistoryGroup {
-            items: ids.into_iter().filter_map(|id| metadata.remove(&id)).collect(),
+            items: ids
+                .into_iter()
+                .filter_map(|id| metadata.remove(&id))
+                .collect(),
         })
         .collect();
 
@@ -540,9 +807,10 @@ pub async fn similar_history(
     .map_err(|e| AppError::internal(e.to_string()))?
     .ok_or_else(|| AppError::not_found("Data tidak ditemukan"))?;
 
-    let source_path = source.1.or(source.2).ok_or_else(|| {
-        AppError::bad_request("Crop plat tidak tersedia untuk mencari kemiripan")
-    })?;
+    let source_path = source
+        .1
+        .or(source.2)
+        .ok_or_else(|| AppError::bad_request("Crop plat tidak tersedia untuk mencari kemiripan"))?;
     let source_name = crate::validation::validate_snapshot_filename(&source_path)
         .map_err(AppError::bad_request)?;
     let source_bytes = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(source_name))
@@ -552,7 +820,18 @@ pub async fn similar_history(
         .map_err(|e| AppError::internal(format!("Crop sumber tidak valid: {e}")))?;
     let source_hash = similarity::hash_image(&source_image);
 
-    let candidates = sqlx::query_as::<_, (i64, String, f64, Option<i64>, DateTime<Utc>, Option<String>, Option<String>)>(
+    let candidates = sqlx::query_as::<
+        _,
+        (
+            i64,
+            String,
+            f64,
+            Option<i64>,
+            DateTime<Utc>,
+            Option<String>,
+            Option<String>,
+        ),
+    >(
         "SELECT id, plate, confidence, camera_id, timestamp, plate_crop_original, plate_crop
          FROM plate_reads WHERE id <> ? ORDER BY id DESC LIMIT 1000",
     )
@@ -563,22 +842,42 @@ pub async fn similar_history(
 
     let mut matches = Vec::new();
     for (candidate_id, plate, confidence, camera_id, timestamp, original, rectified) in candidates {
-        let Some(path) = original.or(rectified) else { continue };
-        let Ok(name) = crate::validation::validate_snapshot_filename(&path) else { continue };
-        let Ok(bytes) = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(name)).await else { continue };
-        let Ok(image) = image::load_from_memory(&bytes) else { continue };
+        let Some(path) = original.or(rectified) else {
+            continue;
+        };
+        let Ok(name) = crate::validation::validate_snapshot_filename(&path) else {
+            continue;
+        };
+        let Ok(bytes) = tokio::fs::read(PathBuf::from(&state.snapshot_dir).join(name)).await else {
+            continue;
+        };
+        let Ok(image) = image::load_from_memory(&bytes) else {
+            continue;
+        };
         let candidate_hash = similarity::hash_image(&image);
         let visual_distance = similarity::distance(&source_hash, &candidate_hash);
-        if !similarity::is_similar(&source_hash, &candidate_hash) { continue; }
+        if !similarity::is_similar(&source_hash, &candidate_hash) {
+            continue;
+        }
 
         let seconds = (source.3 - timestamp).num_seconds().unsigned_abs();
-        if seconds > 1800 { continue; }
+        if seconds > 1800 {
+            continue;
+        }
         let visual = 1.0 - visual_distance as f32 / 256.0;
         let temporal = 1.0 - seconds as f32 / 1800.0;
         let ocr = 1.0 - (plate_distance(&source.0, &plate).min(4) as f32 / 4.0);
         let score = 0.60 * visual + 0.25 * temporal + 0.15 * ocr;
         if score >= 0.55 {
-            matches.push(SimilarHistoryItem { id: candidate_id, plate, confidence, camera_id, timestamp, visual_distance, score });
+            matches.push(SimilarHistoryItem {
+                id: candidate_id,
+                plate,
+                confidence,
+                camera_id,
+                timestamp,
+                visual_distance,
+                score,
+            });
         }
     }
     matches.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -616,12 +915,13 @@ pub async fn second_opinion(
     Extension(_user): Extension<User>,
     Path(id): Path<i64>,
 ) -> Result<Json<SecondOpinionResponse>, AppError> {
-    let crop: Option<String> = sqlx::query_scalar("SELECT plate_crop FROM plate_reads WHERE id = ?")
-        .bind(id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?
-        .flatten();
+    let crop: Option<String> =
+        sqlx::query_scalar("SELECT plate_crop FROM plate_reads WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?
+            .flatten();
 
     let crop = crop
         .filter(|value| !value.trim().is_empty())
@@ -633,8 +933,7 @@ pub async fn second_opinion(
         .await
         .map_err(|_| AppError::not_found("File crop plat tidak ditemukan"))?;
 
-    let url = std::env::var("FASTALPR_URL")
-        .unwrap_or_else(|_| "http://alpr-ocr:8000".to_string());
+    let url = std::env::var("FASTALPR_URL").unwrap_or_else(|_| "http://alpr-ocr:8000".to_string());
     let client = FastAlprClient::new(url);
     let candidate = client
         .recognize(bytes)
@@ -942,7 +1241,9 @@ pub async fn export_dataset(
                 None => continue,
             }
         };
-        let Some(label) = dataset_label(&label) else { continue };
+        let Some(label) = dataset_label(&label) else {
+            continue;
+        };
         let Ok(safe_crop) = crate::validation::validate_snapshot_filename(&crop) else {
             continue;
         };
@@ -1088,7 +1389,9 @@ pub async fn export_dataset_zip(
                 None => continue,
             }
         };
-        let Some(label) = dataset_label(&label) else { continue };
+        let Some(label) = dataset_label(&label) else {
+            continue;
+        };
         let Ok(safe_crop) = crate::validation::validate_snapshot_filename(&crop) else {
             skipped += 1;
             continue;
@@ -1148,9 +1451,41 @@ pub async fn export_dataset_zip(
     Ok((headers, bytes).into_response())
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/history/crop-corrections/export",
+    responses(
+        (status = 200, description = "ZIP provenance koreksi crop (CSV + full frame)", content_type = "application/zip"),
+        (status = 401, description = "Unauthorized", body = AppErrorResponse)
+    ),
+    security(("bearer_auth" = [])),
+    tag = "History"
+)]
+pub async fn export_crop_corrections(
+    State(state): State<AppState>,
+    Extension(_user): Extension<User>,
+) -> Result<Response, AppError> {
+    let bytes = build_crop_correction_zip(&state.db, &state.snapshot_dir).await?;
+    let mut headers = axum::http::HeaderMap::new();
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        "application/zip".parse().unwrap(),
+    );
+    headers.insert(
+        axum::http::header::CONTENT_DISPOSITION,
+        "attachment; filename=\"crop-corrections.zip\""
+            .parse()
+            .unwrap(),
+    );
+    Ok((headers, bytes).into_response())
+}
+
 #[cfg(test)]
 mod manual_rectify_tests {
-    use super::{manual_rectify_source, persist_manual_rectified_crop};
+    use super::{
+        build_crop_correction_zip, manual_rectify_source, persist_manual_rectified_crop,
+        ManualCropProvenance,
+    };
     use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1163,6 +1498,9 @@ mod manual_rectify_tests {
         sqlx::query(
             "CREATE TABLE plate_reads (
                 id INTEGER PRIMARY KEY,
+                plate TEXT,
+                corrected_plate TEXT,
+                is_correct BOOLEAN,
                 plate_crop TEXT,
                 plate_crop_original TEXT,
                 plate_crop_enhanced TEXT,
@@ -1172,7 +1510,38 @@ mod manual_rectify_tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::query(
+            "CREATE TABLE plate_crop_edits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                plate_read_id INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                source_filename TEXT NOT NULL,
+                source_width INTEGER,
+                source_height INTEGER,
+                points_json TEXT NOT NULL,
+                method TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         pool
+    }
+
+    fn provenance<'a>(source_filename: &'a str, points_json: &'a str) -> ManualCropProvenance<'a> {
+        ManualCropProvenance {
+            source: if source_filename == "frame.webp" {
+                "full_frame"
+            } else {
+                "original"
+            },
+            source_filename,
+            source_width: Some(1920),
+            source_height: Some(1080),
+            points_json,
+            method: Some("manual"),
+        }
     }
 
     fn temp_snapshot_dir() -> std::path::PathBuf {
@@ -1200,23 +1569,35 @@ mod manual_rectify_tests {
 
         std::fs::write(dir.join("original.webp"), b"original-image").unwrap();
         assert_eq!(
-            manual_rectify_source(&pool, 1).await.unwrap(),
+            manual_rectify_source(&pool, 1, None)
+                .await
+                .unwrap()
+                .filename,
             "original.webp"
         );
         assert_eq!(
-            manual_rectify_source(&pool, 2).await.unwrap(),
+            manual_rectify_source(&pool, 2, None)
+                .await
+                .unwrap()
+                .filename,
             "frame-legacy.webp"
         );
 
-        let first_filename =
-            persist_manual_rectified_crop(&pool, dir.to_str().unwrap(), 1, b"first-rectified")
-                .await
-                .unwrap();
+        let first_filename = persist_manual_rectified_crop(
+            &pool,
+            dir.to_str().unwrap(),
+            1,
+            b"first-rectified",
+            &provenance("original.webp", "[[1,2],[3,4],[5,6],[7,8]]"),
+        )
+        .await
+        .unwrap();
         let filename = persist_manual_rectified_crop(
             &pool,
             dir.to_str().unwrap(),
             1,
             b"rectified-image",
+            &provenance("original.webp", "[[9,10],[11,12],[13,14],[15,16]]"),
         )
         .await
         .unwrap();
@@ -1237,6 +1618,142 @@ mod manual_rectify_tests {
             std::fs::read(dir.join(original)).unwrap(),
             b"original-image"
         );
+        let edits: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT source, source_filename, points_json FROM plate_crop_edits
+             WHERE plate_read_id = 1 ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(edits.len(), 2);
+        assert_eq!(edits[1].0, "original");
+        assert_eq!(edits[1].1, "original.webp");
+        assert_eq!(edits[1].2, "[[9,10],[11,12],[13,14],[15,16]]");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn manual_rectify_can_source_full_frame_for_cut_off_original_crops() {
+        let pool = test_db().await;
+        let dir = temp_snapshot_dir();
+        sqlx::query(
+            "INSERT INTO plate_reads (id, plate, plate_crop, plate_crop_original, snapshot_image)
+             VALUES (1, 'B1234XYZ', 'automatic.webp', 'original.webp', 'frame.webp'),
+                    (2, 'B5678ABC', 'automatic2.webp', 'original2.webp', NULL)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        std::fs::write(dir.join("frame.webp"), b"full-frame").unwrap();
+
+        let source = manual_rectify_source(&pool, 1, Some("full_frame"))
+            .await
+            .unwrap();
+        assert_eq!(source.source, "full_frame");
+        assert_eq!(source.filename, "frame.webp");
+        assert!(manual_rectify_source(&pool, 2, Some("full_frame"))
+            .await
+            .is_err());
+
+        let filename = persist_manual_rectified_crop(
+            &pool,
+            dir.to_str().unwrap(),
+            1,
+            b"repaired-from-frame",
+            &ManualCropProvenance {
+                source: "full_frame",
+                source_filename: "frame.webp",
+                source_width: Some(1920),
+                source_height: Some(1080),
+                points_json: "[[100,100],[300,100],[300,200],[100,200]]",
+                method: Some("manual"),
+            },
+        )
+        .await
+        .unwrap();
+        let (preferred, original): (String, String) =
+            sqlx::query_as("SELECT plate_crop, plate_crop_original FROM plate_reads WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(preferred, filename);
+        assert_eq!(original, "original.webp");
+        let (source, source_filename, width, height, points): (
+            String,
+            String,
+            Option<i64>,
+            Option<i64>,
+            String,
+        ) = sqlx::query_as(
+            "SELECT source, source_filename, source_width, source_height, points_json
+             FROM plate_crop_edits WHERE plate_read_id = 1 ORDER BY id DESC LIMIT 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(source, "full_frame");
+        assert_eq!(source_filename, "frame.webp");
+        assert_eq!(width, Some(1920));
+        assert_eq!(height, Some(1080));
+        assert_eq!(points, "[[100,100],[300,100],[300,200],[100,200]]");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn crop_correction_export_contains_latest_edits_and_full_frame_images() {
+        let pool = test_db().await;
+        let dir = temp_snapshot_dir();
+        sqlx::query(
+            "INSERT INTO plate_reads
+             (id, plate, corrected_plate, is_correct, plate_crop, plate_crop_original, snapshot_image)
+             VALUES (1, 'B123?XYZ', 'B1234XYZ', 0, 'preferred.webp', 'original.webp', 'frame.webp')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        std::fs::write(dir.join("frame.webp"), b"frame-bytes").unwrap();
+        persist_manual_rectified_crop(
+            &pool,
+            dir.to_str().unwrap(),
+            1,
+            b"first",
+            &ManualCropProvenance {
+                source: "full_frame",
+                source_filename: "frame.webp",
+                source_width: Some(1920),
+                source_height: Some(1080),
+                points_json: "[[1,2],[3,4],[5,6],[7,8]]",
+                method: Some("manual"),
+            },
+        )
+        .await
+        .unwrap();
+        persist_manual_rectified_crop(
+            &pool,
+            dir.to_str().unwrap(),
+            1,
+            b"second",
+            &ManualCropProvenance {
+                source: "full_frame",
+                source_filename: "frame.webp",
+                source_width: Some(1920),
+                source_height: Some(1080),
+                points_json: "[[10,20],[30,40],[50,60],[70,80]]",
+                method: Some("manual"),
+            },
+        )
+        .await
+        .unwrap();
+
+        let zip = build_crop_correction_zip(&pool, dir.to_str().unwrap())
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&zip);
+        assert!(text.contains("crop_corrections.csv"));
+        assert!(text.contains("frames/frame.webp"));
+        assert!(text.contains("B1234XYZ"));
+        assert!(text.contains("[[10,20],[30,40],[50,60],[70,80]]"));
+        assert!(text.contains("frame-bytes"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

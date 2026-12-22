@@ -82,6 +82,20 @@ class RectifyGeometryTest(unittest.TestCase):
         self.assertIsNotNone(selected)
         self.assertLess(self._corner_error(selected.points, self.white_points), 0.03)
 
+    def test_manual_full_frame_quad_can_be_small_relative_to_image(self):
+        image = np.full((1080, 1920, 3), (35, 35, 35), dtype=np.uint8)
+        points = [[900, 500], [1080, 500], [1080, 560], [900, 560]]
+
+        with self.assertRaises(ValueError):
+            validate_points(points, width=1920, height=1080)
+        warped, ordered, _ = warp_candidate(
+            image, points, min_area_ratio=0.00002, max_side_ratio=30.0
+        )
+
+        self.assertEqual(ordered.shape, (4, 2))
+        self.assertEqual(warped.shape[0], 60)
+        self.assertEqual(warped.shape[1], 180)
+
     def test_automatic_selection_rejects_blank_image(self):
         self.assertIsNone(select_candidate(np.zeros((120, 240, 3), dtype=np.uint8)))
 

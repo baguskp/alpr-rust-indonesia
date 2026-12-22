@@ -36,6 +36,13 @@ impl VerificationStatus {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+pub struct AnomalyCategory {
+    pub id: i64,
+    pub name: String,
+    pub is_active: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
 pub struct PlateRead {
     pub id: Option<i64>,
@@ -74,6 +81,9 @@ pub struct PlateRead {
     pub ocr_model: Option<String>,
     pub bbox: Option<String>,
     pub source_timestamp: Option<String>,
+    #[serde(default)]
+    #[sqlx(skip)]
+    pub anomaly_categories: Vec<AnomalyCategory>,
 }
 
 #[derive(Debug, Clone, Serialize)]

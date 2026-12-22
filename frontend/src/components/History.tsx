@@ -28,6 +28,8 @@ import { useCameras } from '@/lib/cameras';
 import PlateCorrectDialog from './PlateCorrectDialog';
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
+import HistoryAnomalyTags, { type AnomalyCategory, type HistoryAnomalyCategory } from './HistoryAnomalyTags';
+import AnomalyReportDialog from './AnomalyReportDialog';
 import { Check, X, Download, CheckCircle2, XCircle } from 'lucide-react';
 
 type PlateReadWithCamera = PlateRead & {
@@ -40,7 +42,12 @@ type PlateReadWithCamera = PlateRead & {
   corrected_plate?: string | null;
   verification_status?: string | null;
   raw_scores?: string | null;
+  anomaly_categories?: HistoryAnomalyCategory[];
 };
+
+function displayedPlate(plate: PlateReadWithCamera): string {
+  return plate.corrected_plate?.trim() || plate.plate;
+}
 
 /** Tampilkan teks OCR mentah; karakter dengan probabilitas rendah ditandai merah. */
 function RawText({ raw, scoresJson }: { raw: string; scoresJson?: string | null }) {
@@ -86,40 +93,55 @@ function VerifyCell({
   plate: PlateReadWithCamera;
   onDone?: () => void;
 }) {
+  const verificationStatus = plate.verification_status?.toUpperCase();
   const verified = plate.is_correct !== null && plate.is_correct !== undefined;
+  const corrected = verificationStatus === 'CORRECTED' || (
+    verificationStatus == null &&
+    plate.is_correct === false &&
+    Boolean(plate.corrected_plate) &&
+    !plate.corrected_plate?.includes('?')
+  );
   const [busy, setBusy] = useState(false);
   const [correctOpen, setCorrectOpen] = useState(false);
 
-  if (verified || plate.verification_status?.toUpperCase() === 'UNVERIFIABLE') {
+  if (verified || verificationStatus === 'UNVERIFIABLE') {
+    const status = verificationStatus === 'UNVERIFIABLE'
+      ? {
+          label: 'Tidak dapat diverifikasi',
+          className: 'border-border bg-muted/50 text-muted-foreground',
+          icon: <Archive size={14} />,
+        }
+      : corrected
+        ? {
+            label: `Dikoreksi${plate.corrected_plate ? ` · ${plate.corrected_plate}` : ''}`,
+            className: 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+            icon: <CheckCircle2 size={14} />,
+          }
+        : plate.is_correct
+          ? {
+              label: 'Benar',
+              className: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+              icon: <CheckCircle2 size={14} />,
+            }
+          : {
+              label: plate.corrected_plate ?? 'Salah',
+              className: 'border-destructive/30 bg-destructive/10 text-destructive',
+              icon: <XCircle size={14} />,
+            };
+
     return (
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col items-start gap-1.5">
         <span
-          className={`flex items-center gap-1.5 text-xs font-medium ${
-            plate.verification_status?.toUpperCase() === 'UNVERIFIABLE'
-              ? 'text-muted-foreground'
-              : plate.is_correct
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-destructive'
-          }`}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${status.className}`}
           title={plate.corrected_plate ? `Seharusnya: ${plate.corrected_plate}` : undefined}
         >
-          {plate.verification_status?.toUpperCase() === 'UNVERIFIABLE' ? (
-            <Archive size={14} />
-          ) : plate.is_correct ? (
-            <CheckCircle2 size={14} />
-          ) : (
-            <XCircle size={14} />
-          )}
-          {plate.verification_status?.toUpperCase() === 'UNVERIFIABLE'
-            ? 'Tidak dapat diverifikasi'
-            : plate.is_correct
-              ? 'benar'
-              : plate.corrected_plate ?? 'salah'}
+          {status.icon}
+          {status.label}
         </span>
         <Button
           variant="outline"
           size="sm"
-          className="h-8 px-2 text-[11px]"
+          className="h-7 px-2 text-[11px]"
           onClick={() => setCorrectOpen(true)}
         >
           Koreksi ulang
@@ -160,35 +182,40 @@ function VerifyCell({
 
   return (
     <>
-      <div className="flex items-center gap-1">
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1 px-2 text-[11px] text-emerald-600"
-          disabled={busy}
-          onClick={markCorrect}
-        >
-          <Check size={12} /> Benar
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1 px-2 text-[11px] text-destructive"
-          disabled={busy}
-          onClick={() => setCorrectOpen(true)}
-        >
-          <X size={12} /> Koreksi
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
-          disabled={busy}
-          onClick={markUnverifiable}
-          title="Simpan, tetapi keluarkan dari daftar yang menunggu verifikasi"
-        >
-          <Archive size={12} /> Tidak dapat diverifikasi
-        </Button>
+      <div className="flex flex-col items-start gap-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+          <AlertCircle size={14} /> Belum diverifikasi
+        </span>
+        <div className="flex flex-wrap gap-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 px-2 text-[11px] text-emerald-600"
+            disabled={busy}
+            onClick={markCorrect}
+          >
+            <Check size={12} /> Benar
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 px-2 text-[11px] text-destructive"
+            disabled={busy}
+            onClick={() => setCorrectOpen(true)}
+          >
+            <X size={12} /> Koreksi
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
+            disabled={busy}
+            onClick={markUnverifiable}
+            title="Simpan, tetapi keluarkan dari daftar yang menunggu verifikasi"
+          >
+            <Archive size={12} /> Tidak dapat diverifikasi
+          </Button>
+        </div>
       </div>
       <PlateCorrectDialog
         plate={plate}
@@ -200,11 +227,90 @@ function VerifyCell({
   );
 }
 
+function HistoryPagination({
+  page,
+  totalPages,
+  total,
+  perPage,
+  isBusy,
+  isError,
+  onPageChange,
+}: {
+  page: number;
+  totalPages: number;
+  total: number;
+  perPage: number;
+  isBusy: boolean;
+  isError: boolean;
+  onPageChange: (page: number) => void;
+}) {
+  const showingStart = total === 0 ? 0 : (page - 1) * perPage + 1;
+  const showingEnd = Math.min(page * perPage, total);
+  const lastPage = Math.max(totalPages, 1);
+
+  return (
+    <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
+      <div className="text-center text-xs text-muted-foreground sm:text-left">
+        Showing {showingStart} to {showingEnd} of {total} entries
+      </div>
+      <div className="flex items-center space-x-1 sm:space-x-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
+          onClick={() => onPageChange(1)}
+          disabled={page <= 1 || isBusy || isError}
+          title="First Page"
+        >
+          <ChevronsLeft className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
+          onClick={() => onPageChange(page - 1)}
+          disabled={page <= 1 || isBusy || isError}
+          title="Previous Page"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        <span className="whitespace-nowrap px-1 text-xs font-medium sm:px-2 sm:text-sm">
+          Page {page} of {lastPage}
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
+          onClick={() => onPageChange(page + 1)}
+          disabled={page >= lastPage || isBusy || isError}
+          title="Next Page"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
+          onClick={() => onPageChange(lastPage)}
+          disabled={page >= lastPage || isBusy || isError}
+          title="Last Page"
+        >
+          <ChevronsRight className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 interface HistoryProps {
   cameraFilter?: string;
   onCameraFilterChange?: (value: string) => void;
   statusFilter?: string;
   onStatusFilterChange?: (value: string) => void;
+  anomalyCategoryFilter?: string;
+  onAnomalyCategoryFilterChange?: (value: string) => void;
+  minConfidence?: string;
+  onMinConfidenceChange?: (value: string) => void;
   maxConfidence?: string;
   onMaxConfidenceChange?: (value: string) => void;
   dateFrom?: string;
@@ -222,6 +328,7 @@ interface HistoryProps {
   onSearchChange: (newSearch: string) => void;
   onPageChange: (newPage: number) => void;
   isLoading?: boolean;
+  isFetching?: boolean;
   isError?: boolean;
   onReload?: () => void;
 }
@@ -231,6 +338,10 @@ export default function History({
   onCameraFilterChange,
   statusFilter = '',
   onStatusFilterChange,
+  anomalyCategoryFilter = '',
+  onAnomalyCategoryFilterChange,
+  minConfidence = '',
+  onMinConfidenceChange,
   maxConfidence = '',
   onMaxConfidenceChange,
   dateFrom = '',
@@ -248,12 +359,15 @@ export default function History({
   onSearchChange,
   onPageChange,
   isLoading = false,
+  isFetching = false,
   isError = false,
   onReload,
 }: HistoryProps) {
   const [searchInput, setSearchInput] = useState(search);
   const [zipBusy, setZipBusy] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
+  const [cropExportBusy, setCropExportBusy] = useState(false);
+  const [cropExportError, setCropExportError] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkPlate, setBulkPlate] = useState('');
@@ -268,6 +382,25 @@ export default function History({
   const [groupPlate, setGroupPlate] = useState('');
   const [groupOpinions, setGroupOpinions] = useState<Record<number, Array<{ plate: string; confidence: number }>>>({});
   const [groupOpinionsBusy, setGroupOpinionsBusy] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [anomalyCategories, setAnomalyCategories] = useState<AnomalyCategory[]>([]);
+  const [anomalyCategoriesLoading, setAnomalyCategoriesLoading] = useState(true);
+  const [anomalyCategoriesError, setAnomalyCategoriesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    AXIOS_INSTANCE.get<AnomalyCategory[]>('/api/anomaly-categories')
+      .then((response) => {
+        if (!cancelled) setAnomalyCategories(response.data);
+      })
+      .catch((cause) => {
+        if (!cancelled) setAnomalyCategoriesError(getErrorMessage(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setAnomalyCategoriesLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     if (!groupOpen || similarGroups.length === 0) return;
@@ -427,6 +560,25 @@ export default function History({
       setZipBusy(false);
     }
   };
+  const exportCropCorrections = async () => {
+    setCropExportBusy(true);
+    setCropExportError(null);
+    try {
+      const response = await AXIOS_INSTANCE.get<Blob>('/api/history/crop-corrections/export', {
+        responseType: 'blob',
+      });
+      const url = URL.createObjectURL(response.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'crop-corrections.zip';
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setCropExportError(getErrorMessage(e) || 'Gagal export koreksi crop');
+    } finally {
+      setCropExportBusy(false);
+    }
+  };
   const { data: cameras } = useCameras();
   const cameraName = (cameraId?: number | null) =>
     cameras?.find((c) => c.id === cameraId)?.name ?? '-';
@@ -441,8 +593,8 @@ export default function History({
     return () => clearTimeout(timer);
   }, [searchInput, search, onSearchChange]);
 
-  const showingStart = total === 0 ? 0 : (page - 1) * perPage + 1;
-  const showingEnd = Math.min(page * perPage, total);
+  const confidenceRangeInvalid = minConfidence !== '' && maxConfidence !== ''
+    && Number(minConfidence) > Number(maxConfidence);
 
   const similarSuggestions = [...new Map(
     Object.values(bulkSimilar).flat().map((item) => [item.id, item]),
@@ -451,8 +603,20 @@ export default function History({
   return (
     <Card>
       <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 space-y-0">
-        <CardTitle>Scan History</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          Scan History
+          {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Memuat halaman" />}
+        </CardTitle>
         <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            onClick={() => setReportOpen(true)}
+          >
+            <Download className="h-4 w-4" />
+            Buat laporan ketidaksesuaian
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -496,6 +660,17 @@ export default function History({
             {zipBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             Export ZIP (CSV+gambar)
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            disabled={cropExportBusy}
+            onClick={() => void exportCropCorrections()}
+            title="ZIP provenance koreksi crop + full frame untuk data belajar crop"
+          >
+            {cropExportBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+            Export koreksi crop
+          </Button>
           <select
             value={sort}
             onChange={(e) => onSortChange?.(e.target.value)}
@@ -520,6 +695,19 @@ export default function History({
             ))}
           </select>
           <select
+            value={anomalyCategoryFilter}
+            onChange={(e) => onAnomalyCategoryFilterChange?.(e.target.value)}
+            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+            title="Filter ketidaksesuaian"
+          >
+            <option value="">Semua ketidaksesuaian</option>
+            {anomalyCategories.map((category) => (
+              <option key={category.id} value={String(category.id)}>
+                {category.name}{category.is_active ? '' : ' (nonaktif)'}
+              </option>
+            ))}
+          </select>
+          <select
             value={statusFilter}
             onChange={(e) => onStatusFilterChange?.(e.target.value)}
             className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
@@ -532,7 +720,19 @@ export default function History({
             <option value="uncertain">Masih ragu (?)</option>
             <option value="unverifiable">Tidak dapat diverifikasi</option>
           </select>
-          <div className="relative">
+          <div className="flex items-center gap-1" title="Filter rentang confidence (%)">
+            <Input
+              type="number"
+              min={0}
+              max={100}
+              step={5}
+              value={minConfidence}
+              onChange={(e) => onMinConfidenceChange?.(e.target.value)}
+              placeholder="Min %"
+              aria-label="Confidence minimum persen"
+              className="h-9 w-24"
+            />
+            <span className="text-xs text-muted-foreground">–</span>
             <Input
               type="number"
               min={0}
@@ -540,13 +740,10 @@ export default function History({
               step={5}
               value={maxConfidence}
               onChange={(e) => onMaxConfidenceChange?.(e.target.value)}
-              placeholder="Conf < %"
-              className="h-9 w-32"
-              title="Tampilkan yang confidence-nya di bawah angka ini (%)"
+              placeholder="Max %"
+              aria-label="Confidence maksimum persen"
+              className="h-9 w-24"
             />
-            <span className="pointer-events-none absolute right-2 top-2.5 text-xs text-muted-foreground">
-              %
-            </span>
           </div>
           <Input
             type="date"
@@ -574,7 +771,10 @@ export default function History({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {confidenceRangeInvalid && <p role="alert" className="text-xs text-destructive">Confidence minimum tidak boleh lebih besar dari maksimum.</p>}
+        {anomalyCategoriesError && <p role="alert" className="text-xs text-destructive">Kategori ketidaksesuaian gagal dimuat: {anomalyCategoriesError}</p>}
         {zipError && <p className="text-xs text-destructive">Export ZIP gagal: {zipError}</p>}
+        {cropExportError && <p className="text-xs text-destructive">Export koreksi crop gagal: {cropExportError}</p>}
         {selectedIds.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2">
             <span className="text-sm">{selectedIds.size} data dipilih</span>
@@ -584,6 +784,15 @@ export default function History({
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Batal pilih</Button>
           </div>
         )}
+        <HistoryPagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          perPage={perPage}
+          isBusy={isLoading || isFetching}
+          isError={isError}
+          onPageChange={onPageChange}
+        />
         {/* Mobile View: Stacked List */}
         <div className="space-y-3 md:hidden">
           {isError ? (
@@ -623,7 +832,7 @@ export default function History({
                 />
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="truncate font-mono text-base font-bold">{p.plate}</span>
+                    <span className="truncate font-mono text-base font-bold">{displayedPlate(p as PlateReadWithCamera)}</span>
                     <Badge variant={p.confidence >= 0.9 ? 'default' : 'secondary'} className="shrink-0 text-xs">
                       {(p.confidence * 100).toFixed(1)}%
                     </Badge>
@@ -637,6 +846,13 @@ export default function History({
                   <div className="pt-1">
                     <VerifyCell plate={p as PlateReadWithCamera} onDone={onReload} />
                   </div>
+                  <HistoryAnomalyTags
+                    plateReadId={p.id as number}
+                    categories={anomalyCategories}
+                    current={(p as PlateReadWithCamera).anomaly_categories}
+                    loading={anomalyCategoriesLoading}
+                    onSaved={onReload}
+                  />
                 </div>
               </div>
             ))
@@ -659,12 +875,13 @@ export default function History({
                 <TableHead>Confidence</TableHead>
                 <TableHead>Timestamp</TableHead>
                 <TableHead>Verifikasi</TableHead>
+                <TableHead>Ketidaksesuaian</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {isError ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center h-32 text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center h-32 text-muted-foreground">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <div className="flex items-center gap-2 text-destructive font-medium">
                         <AlertCircle className="h-5 w-5" />
@@ -681,7 +898,7 @@ export default function History({
                 </TableRow>
               ) : isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center h-24 text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center h-24 text-muted-foreground">
                     <div className="flex items-center justify-center gap-2">
                       <Loader2 className="h-4 w-4 animate-spin text-primary" />
                       Loading page data...
@@ -692,7 +909,7 @@ export default function History({
                 plates.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell>
-                      <input type="checkbox" checked={selectedIds.has(p.id as number)} onChange={() => toggleSelected(p.id as number)} aria-label={`Pilih ${p.plate}`} />
+                      <input type="checkbox" checked={selectedIds.has(p.id as number)} onChange={() => toggleSelected(p.id as number)} aria-label={`Pilih ${displayedPlate(p as PlateReadWithCamera)}`} />
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
@@ -710,14 +927,14 @@ export default function History({
                       className="font-mono text-lg font-bold"
                       title={
                         (p as PlateReadWithCamera).plate_raw &&
-                        (p as PlateReadWithCamera).plate_raw !== p.plate
+                        (p as PlateReadWithCamera).plate_raw !== displayedPlate(p as PlateReadWithCamera)
                           ? `OCR mentah: ${(p as PlateReadWithCamera).plate_raw}`
                           : undefined
                       }
                     >
-                      {p.plate}
+                      {displayedPlate(p as PlateReadWithCamera)}
                       {(p as PlateReadWithCamera).plate_raw &&
-                        (p as PlateReadWithCamera).plate_raw !== p.plate && (
+                        (p as PlateReadWithCamera).plate_raw !== displayedPlate(p as PlateReadWithCamera) && (
                           <RawText
                             raw={(p as PlateReadWithCamera).plate_raw as string}
                             scoresJson={(p as PlateReadWithCamera).raw_scores}
@@ -738,11 +955,20 @@ export default function History({
                     <TableCell>
                       <VerifyCell plate={p as PlateReadWithCamera} onDone={onReload} />
                     </TableCell>
+                    <TableCell>
+                      <HistoryAnomalyTags
+                        plateReadId={p.id as number}
+                        categories={anomalyCategories}
+                        current={(p as PlateReadWithCamera).anomaly_categories}
+                        loading={anomalyCategoriesLoading}
+                        onSaved={onReload}
+                      />
+                    </TableCell>
                   </TableRow>
                 ))
               ) : (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center h-24 text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center h-24 text-muted-foreground">
                     No results found.
                   </TableCell>
                 </TableRow>
@@ -799,7 +1025,7 @@ export default function History({
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-mono text-lg font-bold">{p.plate}</span>
+                            <span className="font-mono text-lg font-bold">{displayedPlate(p as PlateReadWithCamera)}</span>
                             <span className="text-xs text-muted-foreground">{(p.confidence * 100).toFixed(0)}%</span>
                           </div>
                           <p className="text-[11px] text-muted-foreground">{new Date(p.timestamp).toLocaleString()}</p>
@@ -897,57 +1123,25 @@ export default function History({
           </DialogContent>
         </Dialog>
 
-        {/* Pagination Controls */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-          <div className="text-xs sm:text-sm text-muted-foreground text-center sm:text-left">
-            Showing {showingStart} to {showingEnd} of {total} entries
-          </div>
-          <div className="flex items-center space-x-1 sm:space-x-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-              onClick={() => onPageChange(1)}
-              disabled={page <= 1 || isLoading || isError}
-              title="First Page"
-            >
-              <ChevronsLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-              onClick={() => onPageChange(page - 1)}
-              disabled={page <= 1 || isLoading || isError}
-              title="Previous Page"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <span className="text-xs sm:text-sm font-medium px-1 sm:px-2 whitespace-nowrap">
-              Page {page} of {totalPages || 1}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-              onClick={() => onPageChange(page + 1)}
-              disabled={page >= totalPages || isLoading || isError}
-              title="Next Page"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-              onClick={() => onPageChange(totalPages)}
-              disabled={page >= totalPages || isLoading || isError}
-              title="Last Page"
-            >
-              <ChevronsRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
+        <AnomalyReportDialog
+          open={reportOpen}
+          onOpenChange={setReportOpen}
+          from={dateFrom || undefined}
+          to={dateTo || undefined}
+          cameraId={cameraFilter ? Number(cameraFilter) : undefined}
+          categoryId={anomalyCategoryFilter ? Number(anomalyCategoryFilter) : undefined}
+          plate={search}
+        />
+
+        <HistoryPagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          perPage={perPage}
+          isBusy={isLoading || isFetching}
+          isError={isError}
+          onPageChange={onPageChange}
+        />
       </CardContent>
     </Card>
   );

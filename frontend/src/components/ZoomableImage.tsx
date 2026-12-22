@@ -4,10 +4,12 @@ export default function ZoomableImage({
   src,
   alt,
   maxHeightClass = 'max-h-64',
+  maxZoom = 32,
 }: {
   src: string;
   alt: string;
   maxHeightClass?: string;
+  maxZoom?: number;
 }) {
   const [zoom, setZoom] = useState(1);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -64,8 +66,8 @@ export default function ZoomableImage({
         <button
           type="button"
           className="rounded border px-2 py-0.5 text-xs disabled:opacity-40"
-          onClick={() => setZoom((value) => Math.min(4, Number((value + 0.25).toFixed(2))))}
-          disabled={zoom >= 4}
+          onClick={() => setZoom((value) => Math.min(maxZoom, Number((value + 0.25).toFixed(2))))}
+          disabled={zoom >= maxZoom}
           aria-label="Zoom in"
         >
           +
@@ -84,7 +86,7 @@ export default function ZoomableImage({
           ref={imageRef}
           src={src}
           alt={alt}
-          className={`block mx-auto touch-none select-none ${zoom === 1 ? `${maxHeightClass} w-full object-contain` : 'max-w-none'} ${zoom > 1 ? 'cursor-grab active:cursor-grabbing' : zoom < 4 ? 'cursor-zoom-in' : 'cursor-default'}`}
+          className={`block mx-auto touch-none select-none ${zoom === 1 ? `${maxHeightClass} w-full object-contain` : 'max-w-none'} ${zoom > 1 ? 'cursor-grab active:cursor-grabbing' : zoom < maxZoom ? 'cursor-zoom-in' : 'cursor-default'}`}
           style={zoom === 1 ? undefined : { width: `${zoom * 100}%` }}
           draggable={false}
           onClick={(event) => {
@@ -106,7 +108,7 @@ export default function ZoomableImage({
             if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return;
             const nextZoom = event.shiftKey
               ? Math.max(1, zoom - 1)
-              : Math.min(4, zoom + 1);
+              : Math.min(maxZoom, zoom < 4 ? zoom + 1 : zoom * 2);
             if (nextZoom === zoom) return;
             const containerRect = container.getBoundingClientRect();
             pendingZoomFocus.current = {

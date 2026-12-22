@@ -117,6 +117,7 @@ export default function PlateCorrectDialog({
   } | null>(null);
   const [derivedBusy, setDerivedBusy] = useState<'gray' | 'rectify' | 'esrgan' | null>(null);
   const [manualEditor, setManualEditor] = useState(false);
+  const [manualSource, setManualSource] = useState<'original' | 'full_frame'>('original');
   const [showRectifyPoints, setShowRectifyPoints] = useState(false);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
 
@@ -131,6 +132,7 @@ export default function PlateCorrectDialog({
     setBusy(null);
     setDerivedBusy(null);
     setManualEditor(false);
+    setManualSource('original');
     setShowRectifyPoints(false);
     setImageSize(null);
     setDerivedImage((previous) => {
@@ -142,6 +144,7 @@ export default function PlateCorrectDialog({
   const generateDerivedImage = async (
     mode: 'gray' | 'rectify' | 'esrgan',
     points?: PerspectivePoint[],
+    source?: 'original' | 'full_frame',
   ): Promise<boolean> => {
     if (!plate?.id) return false;
     setDerivedBusy(mode);
@@ -155,6 +158,7 @@ export default function PlateCorrectDialog({
         points?: [number, number][];
       }>(`/api/history/${plate.id}/enhance/${mode}`, {
         points: points?.length === 4 ? points : undefined,
+        source: source,
       });
       saved = mode === 'rectify' && points?.length === 4;
       if (saved) onDone?.();
@@ -462,13 +466,41 @@ export default function PlateCorrectDialog({
                 Atur 4 titik
               </Button>
             </div>
-            {manualEditor && imageUrl && (
+            {manualEditor && (
+              <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-2 text-[11px]">
+                <span className="text-muted-foreground">Sumber 4 titik:</span>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="manual-crop-source"
+                    checked={manualSource === 'original'}
+                    onChange={() => setManualSource('original')}
+                  />
+                  Crop asli Rust
+                </label>
+                <label className={`flex items-center gap-1.5 ${fullFrameUrl ? 'cursor-pointer' : 'opacity-50'}`}>
+                  <input
+                    type="radio"
+                    name="manual-crop-source"
+                    checked={manualSource === 'full_frame'}
+                    disabled={!fullFrameUrl}
+                    onChange={() => setManualSource('full_frame')}
+                  />
+                  Full frame (bisa untuk crop yang terpotong)
+                </label>
+              </div>
+            )}
+            {manualEditor && (manualSource === 'full_frame' ? fullFrameUrl : imageUrl) && (
               <PerspectiveCropEditor
-                imageUrl={imageUrl}
+                key={manualSource}
+                imageUrl={(manualSource === 'full_frame' ? fullFrameUrl : imageUrl) as string}
+                initialPoints={manualSource === 'full_frame'
+                  ? [[38, 32], [62, 32], [62, 58], [38, 58]]
+                  : [[5, 8], [95, 8], [95, 92], [5, 92]]}
                 busy={derivedBusy === 'rectify'}
                 onCancel={() => setManualEditor(false)}
                 onApply={(points) => {
-                  generateDerivedImage('rectify', points).then((success) => {
+                  generateDerivedImage('rectify', points, manualSource).then((success) => {
                     if (success) setManualEditor(false);
                   });
                 }}

@@ -55,6 +55,8 @@ export default function App() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [anomalyCategoryFilter, setAnomalyCategoryFilter] = useState('');
+  const [minConfidence, setMinConfidence] = useState('');
   const [maxConfidence, setMaxConfidence] = useState('');
   const [historySort, setHistorySort] = useState('time_desc');
   const perPage = 10;
@@ -73,13 +75,18 @@ export default function App() {
       from: dateFrom || undefined,
       to: dateTo || undefined,
       status: statusFilter || undefined,
+      anomaly_category_id: anomalyCategoryFilter ? Number(anomalyCategoryFilter) : undefined,
+      min_confidence:
+        minConfidence !== '' && !Number.isNaN(Number(minConfidence))
+          ? Number(minConfidence) / 100
+          : undefined,
       max_confidence:
         maxConfidence !== '' && !Number.isNaN(Number(maxConfidence))
           ? Number(maxConfidence) / 100
           : undefined,
       sort: historySort,
     }),
-    [page, perPage, search, cameraFilter, dateFrom, dateTo, statusFilter, maxConfidence, historySort]
+    [page, perPage, search, cameraFilter, dateFrom, dateTo, statusFilter, anomalyCategoryFilter, minConfidence, maxConfidence, historySort]
   );
 
   const historyQueryKey = useMemo(() => {
@@ -96,9 +103,14 @@ export default function App() {
   const {
     data: historyResponse,
     isLoading,
+    isFetching,
     isError,
     refetch: refetchHistory,
-  } = useGetHistoryHandler(queryParams);
+  } = useGetHistoryHandler(queryParams, {
+    query: {
+      placeholderData: (previousData) => previousData,
+    },
+  });
 
   const plates = historyResponse?.items ?? [];
   const totalPages = historyResponse?.total_pages ?? 1;
@@ -342,6 +354,16 @@ export default function App() {
               setStatusFilter(v);
               setPage(1);
             }}
+            anomalyCategoryFilter={anomalyCategoryFilter}
+            onAnomalyCategoryFilterChange={(v) => {
+              setAnomalyCategoryFilter(v);
+              setPage(1);
+            }}
+            minConfidence={minConfidence}
+            onMinConfidenceChange={(v) => {
+              setMinConfidence(v);
+              setPage(1);
+            }}
             maxConfidence={maxConfidence}
             sort={historySort}
             onSortChange={(v) => { setHistorySort(v); setPage(1); }}
@@ -365,6 +387,7 @@ export default function App() {
             onSearchChange={handleSearchChange}
             onPageChange={setPage}
             isLoading={isLoading}
+            isFetching={isFetching}
             isError={isError}
             onReload={refetchHistory}
           />

@@ -118,12 +118,24 @@ async def rectify(request: Request):
             if np.max(points) <= 100.0:
                 points[:, 0] *= img.shape[1] / 100.0
                 points[:, 1] *= img.shape[0] / 100.0
-            ordered = validate_points(points, img.shape[1], img.shape[0])
+            ordered = validate_points(
+                points,
+                img.shape[1],
+                img.shape[0],
+                min_area_ratio=0.00002,
+                max_side_ratio=30.0,
+            )
             center = ordered.mean(axis=0)
             expanded = center + (ordered - center) * 1.06
             expanded[:, 0] = np.clip(expanded[:, 0], 0, img.shape[1] - 1)
             expanded[:, 1] = np.clip(expanded[:, 1], 0, img.shape[0] - 1)
-            warped, ordered, score = warp_candidate(img, expanded)
+            # Full-frame manual quads can be tiny relative to the whole image.
+            warped, ordered, score = warp_candidate(
+                img,
+                expanded,
+                min_area_ratio=0.00002,
+                max_side_ratio=30.0,
+            )
             method = "manual"
         else:
             selected = select_candidate(img)
@@ -144,6 +156,8 @@ async def rectify(request: Request):
         "X-Rectify-Method": method,
         "X-Rectify-Score": f"{score:.4f}",
         "X-Rectify-Points": json.dumps(np.rint(ordered).astype(int).tolist(), separators=(",", ":")),
+        "X-Rectify-Source-Width": str(img.shape[1]),
+        "X-Rectify-Source-Height": str(img.shape[0]),
     }
     return Response(content=encoded.tobytes(), media_type="image/webp", headers=headers)
 

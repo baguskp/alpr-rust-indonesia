@@ -83,20 +83,15 @@ pub async fn save_crop(
         }
 
         let map = buffer.map_readable().ok()?;
-        let img_buf = ImageBuffer::<Rgb<u8>, Vec<u8>>::from_raw(
-            width,
-            height,
-            map.as_slice().to_vec(),
-        )?;
+        let img_buf =
+            ImageBuffer::<Rgb<u8>, Vec<u8>>::from_raw(width, height, map.as_slice().to_vec())?;
         let dynamic_img = DynamicImage::ImageRgb8(img_buf);
 
-        let crop = dynamic_img
-            .crop_imm(cx1, cy1, cw, ch)
-            .resize(
-                cw * crate::config::u32_var("SNAPSHOT_CROP_UPSCALE", 3).clamp(1, 8),
-                ch * crate::config::u32_var("SNAPSHOT_CROP_UPSCALE", 3).clamp(1, 8),
-                image::imageops::FilterType::Lanczos3,
-            );
+        let crop = dynamic_img.crop_imm(cx1, cy1, cw, ch).resize(
+            cw * crate::config::u32_var("SNAPSHOT_CROP_UPSCALE", 3).clamp(1, 8),
+            ch * crate::config::u32_var("SNAPSHOT_CROP_UPSCALE", 3).clamp(1, 8),
+            image::imageops::FilterType::Lanczos3,
+        );
 
         let encoder = Encoder::from_image(&crop).ok()?;
         let crop_quality = crate::config::f32_var("SNAPSHOT_CROP_QUALITY", 85.0).clamp(20.0, 95.0);
@@ -139,8 +134,8 @@ async fn upscale_crop_inner(crop_path: Option<&str>, snapshot_dir: &str) -> Opti
         return None;
     }
 
-    let url = std::env::var("UPSCALE_URL")
-        .unwrap_or_else(|_| "http://alpr-ocr:8000/upscale".to_string());
+    let url =
+        std::env::var("UPSCALE_URL").unwrap_or_else(|_| "http://alpr-ocr:8000/upscale".to_string());
     let timeout_secs = crate::config::u64_var("UPSCALE_TIMEOUT_SECS", 30).clamp(1, 120);
     let response = tokio::time::timeout(
         Duration::from_secs(timeout_secs),
@@ -206,8 +201,8 @@ pub async fn rectify_image_for_ocr(image: &DynamicImage) -> Result<DynamicImage,
         .map_err(|error| RectifyFailure::Service(error.to_string()))?
         .encode(90.0);
     let timeout_secs = crate::config::u64_var("RECTIFY_TIMEOUT_SECS", 2).clamp(1, 15);
-    let url = std::env::var("RECTIFY_URL")
-        .unwrap_or_else(|_| "http://alpr-ocr:8000/rectify".to_string());
+    let url =
+        std::env::var("RECTIFY_URL").unwrap_or_else(|_| "http://alpr-ocr:8000/rectify".to_string());
     let response = tokio::time::timeout(
         Duration::from_secs(timeout_secs),
         reqwest::Client::new()
@@ -220,20 +215,26 @@ pub async fn rectify_image_for_ocr(image: &DynamicImage) -> Result<DynamicImage,
     .map_err(|_| RectifyFailure::Service("timeout sidecar rectify OCR".to_string()))?
     .map_err(|error| RectifyFailure::Service(error.to_string()))?;
     if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
-        return Err(RectifyFailure::Geometry("geometri plat tidak yakin".to_string()));
+        return Err(RectifyFailure::Geometry(
+            "geometri plat tidak yakin".to_string(),
+        ));
     }
     if !response.status().is_success() {
-        return Err(RectifyFailure::Service(format!("sidecar rectify {}", response.status())));
+        return Err(RectifyFailure::Service(format!(
+            "sidecar rectify {}",
+            response.status()
+        )));
     }
     let output = response
         .bytes()
         .await
         .map_err(|error| RectifyFailure::Service(error.to_string()))?;
     if output.is_empty() || output.len() > 8 * 1024 * 1024 {
-        return Err(RectifyFailure::Service("respons rectify OCR tidak valid".to_string()));
+        return Err(RectifyFailure::Service(
+            "respons rectify OCR tidak valid".to_string(),
+        ));
     }
-    image::load_from_memory(&output)
-        .map_err(|error| RectifyFailure::Service(error.to_string()))
+    image::load_from_memory(&output).map_err(|error| RectifyFailure::Service(error.to_string()))
 }
 
 /// Simpan hasil rectification yang sudah dipakai OCR tanpa memanggil sidecar lagi.
@@ -260,6 +261,8 @@ pub struct RectifyBytesResult {
     pub method: Option<String>,
     pub score: Option<f32>,
     pub points: Option<[[i32; 2]; 4]>,
+    pub source_width: Option<i64>,
+    pub source_height: Option<i64>,
 }
 
 /// Buat hasil perspective correction di memori agar caller dapat memilih nama file turunan.
@@ -268,7 +271,8 @@ pub async fn rectify_crop_bytes_on_demand(
     snapshot_dir: &str,
     points: Option<&[[f32; 2]; 4]>,
 ) -> Result<RectifyBytesResult, RectifyFailure> {
-    let crop_name = crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
+    let crop_name =
+        crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
     let source_name = Path::new(crop_name)
         .file_name()
         .and_then(|value| value.to_str())
@@ -277,11 +281,13 @@ pub async fn rectify_crop_bytes_on_demand(
         .await
         .map_err(|error| RectifyFailure::Service(error.to_string()))?;
     if input.is_empty() || input.len() > 8 * 1024 * 1024 {
-        return Err(RectifyFailure::Service("ukuran crop tidak valid".to_string()));
+        return Err(RectifyFailure::Service(
+            "ukuran crop tidak valid".to_string(),
+        ));
     }
 
-    let url = std::env::var("RECTIFY_URL")
-        .unwrap_or_else(|_| "http://alpr-ocr:8000/rectify".to_string());
+    let url =
+        std::env::var("RECTIFY_URL").unwrap_or_else(|_| "http://alpr-ocr:8000/rectify".to_string());
     let client = reqwest::Client::new();
     let mut request = client
         .post(url)
@@ -300,10 +306,15 @@ pub async fn rectify_crop_bytes_on_demand(
         .map_err(|_| RectifyFailure::Service("timeout sidecar rectify".to_string()))?
         .map_err(|error| RectifyFailure::Service(error.to_string()))?;
     if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
-        return Err(RectifyFailure::Geometry("Sudut plat belum terdeteksi dengan yakin".to_string()));
+        return Err(RectifyFailure::Geometry(
+            "Sudut plat belum terdeteksi dengan yakin".to_string(),
+        ));
     }
     if !response.status().is_success() {
-        return Err(RectifyFailure::Service(format!("sidecar rectify {}", response.status())));
+        return Err(RectifyFailure::Service(format!(
+            "sidecar rectify {}",
+            response.status()
+        )));
     }
     let method = response
         .headers()
@@ -320,15 +331,34 @@ pub async fn rectify_crop_bytes_on_demand(
         .get("x-rectify-points")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| serde_json::from_str::<[[i32; 2]; 4]>(value).ok());
+    let source_width = response
+        .headers()
+        .get("x-rectify-source-width")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i64>().ok());
+    let source_height = response
+        .headers()
+        .get("x-rectify-source-height")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<i64>().ok());
     let bytes = response
         .bytes()
         .await
         .map_err(|error| RectifyFailure::Service(error.to_string()))?
         .to_vec();
     if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
-        return Err(RectifyFailure::Service("respons rectify tidak valid".to_string()));
+        return Err(RectifyFailure::Service(
+            "respons rectify tidak valid".to_string(),
+        ));
     }
-    Ok(RectifyBytesResult { bytes, method, score, points })
+    Ok(RectifyBytesResult {
+        bytes,
+        method,
+        score,
+        points,
+        source_width,
+        source_height,
+    })
 }
 
 /// Buat crop turunan dengan perspective correction untuk review operator.
@@ -337,7 +367,8 @@ pub async fn rectify_crop_on_demand(
     snapshot_dir: &str,
     points: Option<&[[f32; 2]; 4]>,
 ) -> Result<RectifyResult, RectifyFailure> {
-    let crop_name = crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
+    let crop_name =
+        crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
     let source_name = Path::new(crop_name)
         .file_name()
         .and_then(|value| value.to_str())
@@ -351,7 +382,12 @@ pub async fn rectify_crop_on_demand(
     tokio::fs::write(Path::new(snapshot_dir).join(&filename), &result.bytes)
         .await
         .map_err(|error| RectifyFailure::Service(error.to_string()))?;
-    Ok(RectifyResult { filename, method: result.method, score: result.score, points: result.points })
+    Ok(RectifyResult {
+        filename,
+        method: result.method,
+        score: result.score,
+        points: result.points,
+    })
 }
 
 #[cfg(test)]

@@ -55,14 +55,19 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::get_logo));
 
     let auth_routes = OpenApiRouter::new()
+        .routes(routes!(handlers::list_anomaly_categories))
+        .routes(routes!(handlers::anomaly_report_summary))
+        .routes(routes!(handlers::download_anomaly_report))
         .routes(routes!(handlers::get_history_handler))
         .routes(routes!(handlers::similar_history_groups))
         .routes(routes!(handlers::similar_history))
         .routes(routes!(handlers::verify_plate))
+        .routes(routes!(handlers::replace_history_anomalies))
         .routes(routes!(handlers::second_opinion))
         .routes(routes!(handlers::enhance_history_image))
         .routes(routes!(handlers::export_dataset))
         .routes(routes!(handlers::export_dataset_zip))
+        .routes(routes!(handlers::export_crop_corrections))
         .routes(routes!(handlers::get_snapshot))
         .routes(routes!(handlers::get_allow_list, handlers::add_allow_list))
         .routes(routes!(handlers::delete_allow_list))
@@ -85,6 +90,10 @@ pub fn build_router(state: AppState) -> Router {
             handlers::create_user,
             handlers::delete_user,
             handlers::get_users
+        ))
+        .routes(routes!(
+            handlers::create_anomaly_category,
+            handlers::update_anomaly_category
         ))
         .route(
             "/api/camera-groups",
@@ -160,7 +169,10 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::upload_logo))
         .routes(routes!(handlers::delete_logo))
         .routes(routes!(handlers::get_tuning, handlers::update_tuning))
-        .routes(routes!(handlers::get_lpr_engine, handlers::update_lpr_engine))
+        .routes(routes!(
+            handlers::get_lpr_engine,
+            handlers::update_lpr_engine
+        ))
         .routes(routes!(handlers::ocr_train_status))
         .routes(routes!(handlers::ocr_train_start))
         .routes(routes!(handlers::ocr_train_stop))
