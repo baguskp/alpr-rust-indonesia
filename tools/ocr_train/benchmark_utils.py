@@ -55,6 +55,7 @@ def score(predictions: Iterable[tuple[str, str, float]]) -> dict[str, float]:
         "cer": cer,
         "character_accuracy": max(0.0, 1.0 - cer),
         "mean_latency_ms": statistics.mean(item[2] for item in values) if values else 0.0,
+        "p50_latency_ms": percentile(latencies, 0.50),
         "p95_latency_ms": p95,
     }
 
