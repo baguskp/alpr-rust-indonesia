@@ -141,6 +141,8 @@ pub struct ActionContext {
     /// Waktu kejadian (RFC3339, UTC).
     pub timestamp: String,
     pub confidence: f32,
+    /// CONFIRMED, UNCERTAIN, atau UNCONFIRMED.
+    pub detection_status: String,
     /// Path absolut crop plat yang sudah disimpan untuk attachment webhook.
     pub plate_crop_path: Option<String>,
 }
@@ -154,6 +156,7 @@ impl ActionContext {
             camera_name: "TEST".to_string(),
             timestamp: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             confidence: 1.0,
+            detection_status: "CONFIRMED".to_string(),
             plate_crop_path: None,
         }
     }
@@ -197,7 +200,7 @@ pub fn humanize_timestamp(rfc3339: &str) -> String {
 
 /// Ganti variabel template:
 /// `${LICENCE_PLATE}`, `${CAMERA_ID}`, `${CAMERA_NAME}`, `${TIMESTAMP}`,
-/// `${TIMESTAMP_LOCAL}`, `${CONFIDENCE}`, `${PLATE_CROP}`.
+/// `${TIMESTAMP_LOCAL}`, `${CONFIDENCE}`, `${DETECTION_STATUS}`, `${PLATE_CROP}`.
 pub fn render_template(template: &str, ctx: &ActionContext) -> String {
     let mut out = template.to_string();
     for (token, value) in [
@@ -210,6 +213,7 @@ pub fn render_template(template: &str, ctx: &ActionContext) -> String {
             json_escape(&humanize_timestamp(&ctx.timestamp)),
         ),
         ("${CONFIDENCE}", format!("{:.2}", ctx.confidence)),
+        ("${DETECTION_STATUS}", json_escape(&ctx.detection_status)),
         (
             "${PLATE_CROP}",
             json_escape(ctx.plate_crop_path.as_deref().unwrap_or("")),
@@ -452,6 +456,7 @@ mod template_tests {
             camera_name: "TS3 \"MASUK\"".to_string(),
             timestamp: "2026-12-15T08:30:00Z".to_string(),
             confidence: 0.973,
+            detection_status: "CONFIRMED".to_string(),
             plate_crop_path: None,
         };
         let out = render_template(
@@ -495,6 +500,17 @@ mod template_tests {
         assert_eq!(
             render_template(r#"{"photo":"${PLATE_CROP}"}"#, &ctx),
             r#"{"photo":"/app/data/W3007CH_123_crop.webp"}"#
+        );
+    }
+
+    #[test]
+    fn renders_detection_status_variable() {
+        let mut ctx = ActionContext::sample();
+        ctx.detection_status = "UNCONFIRMED".to_string();
+
+        assert_eq!(
+            render_template(r#"{"status":"${DETECTION_STATUS}"}"#, &ctx),
+            r#"{"status":"UNCONFIRMED"}"#
         );
     }
 }
@@ -580,6 +596,7 @@ mod attachment_tests {
             camera_name: "TS3".to_string(),
             timestamp: "2026-12-15T08:30:00Z".to_string(),
             confidence: 0.973,
+            detection_status: "CONFIRMED".to_string(),
             plate_crop_path: Some(crop_path_string),
         };
         let headers = serde_json::json!({"Content-Type": "application/json"});

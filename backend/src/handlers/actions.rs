@@ -296,9 +296,10 @@ pub async fn test_saved_action_history(
         Option<String>,
         chrono::DateTime<chrono::Utc>,
         Option<String>,
+        String,
     )> = sqlx::query_as(
         r#"
-        SELECT pr.id, pr.plate, pr.camera_id, pr.confidence, COALESCE(pr.plate_crop_original, pr.plate_crop), pr.timestamp, c.name
+        SELECT pr.id, pr.plate, pr.camera_id, pr.confidence, COALESCE(pr.plate_crop_original, pr.plate_crop), pr.timestamp, c.name, pr.detection_status
         FROM plate_reads pr
         LEFT JOIN cameras c ON c.id = pr.camera_id
         WHERE COALESCE(pr.plate_crop_original, pr.plate_crop) IS NOT NULL
@@ -323,7 +324,7 @@ pub async fn test_saved_action_history(
     let is_telegram = action.url.contains("api.telegram.org");
     let mut results = Vec::with_capacity(total);
 
-    for (index, (plate_read_id, plate, camera_id, confidence, crop, timestamp, camera_name)) in
+    for (index, (plate_read_id, plate, camera_id, confidence, crop, timestamp, camera_name, detection_status)) in
         rows.into_iter().enumerate()
     {
         let crop_path = crop.as_deref().map(|name| {
@@ -343,6 +344,7 @@ pub async fn test_saved_action_history(
                 .unwrap_or_else(|| format!("kamera {}", camera_id.unwrap_or(0))),
             timestamp: timestamp.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             confidence: confidence as f32,
+            detection_status,
             plate_crop_path: crop_path,
         };
 

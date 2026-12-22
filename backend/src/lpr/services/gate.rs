@@ -74,6 +74,7 @@ pub async fn trigger_by_kind(
     plate: &str,
     camera_id: i64,
     confidence: f32,
+    detection_status: &str,
     plate_crop_path: Option<&str>,
     snapshot_dir: &str,
     kind: &str,
@@ -125,6 +126,7 @@ pub async fn trigger_by_kind(
         camera_name,
         timestamp: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         confidence,
+        detection_status: detection_status.to_string(),
         plate_crop_path: plate_crop_path.map(|path| {
             std::path::Path::new(snapshot_dir)
                 .join(path)
@@ -291,6 +293,7 @@ pub async fn trigger_gate(
         plate,
         camera_id,
         confidence,
+        "CONFIRMED",
         None,
         "",
         "gate",
@@ -305,6 +308,7 @@ pub async fn trigger_webhook(
     plate: &str,
     camera_id: i64,
     confidence: f32,
+    detection_status: &str,
     plate_crop_path: Option<&str>,
     snapshot_dir: &str,
 ) -> Result<usize, AppError> {
@@ -314,6 +318,7 @@ pub async fn trigger_webhook(
         plate,
         camera_id,
         confidence,
+        detection_status,
         plate_crop_path,
         snapshot_dir,
         "webhook",

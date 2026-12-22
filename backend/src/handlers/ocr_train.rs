@@ -229,12 +229,7 @@ async fn save_and_activate(
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .collect();
-    if dict_lines.len() < 30
-        || dict_lines.len() > 64
-        || dict_lines
-            .iter()
-            .any(|l| l.chars().count() != 1 || !l.chars().all(|c| c.is_ascii_alphanumeric()))
-    {
+    if !valid_dict_lines(&dict_lines) {
         return Err(AppError::bad_request(format!(
             "Kamus (dict) tidak valid: harus 30-64 baris, satu karakter alfanumerik per baris (sekarang {} baris)",
             dict_lines.len()
@@ -349,38 +344,127 @@ pub async fn ocr_train_uninstall(
     })))
 }
 
-
 #[derive(Clone)]
 struct ModelEntry {
-    id: &'static str,
-    label: &'static str,
-    model: &'static str,
-    dict: &'static str,
+    id: String,
+    label: String,
+    model: String,
+    dict: String,
+}
+
+fn valid_dict_lines(lines: &[&str]) -> bool {
+    (30..=64).contains(&lines.len())
+        && lines.iter().all(|line| {
+            line.chars().count() == 1 && line.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+}
+
+fn candidate_model_entries(root: &std::path::Path) -> Vec<ModelEntry> {
+    let Ok(directories) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for dir in directories.flatten() {
+        if !dir.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Some(folder) = dir.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if folder.is_empty()
+            || folder.len() > 64
+            || !folder
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+        {
+            continue;
+        }
+
+        let candidate_dir = dir.path();
+        let Ok(files) = std::fs::read_dir(&candidate_dir) else {
+            continue;
+        };
+        let mut onnx_files = files.flatten().filter_map(|file| {
+            let path = file.path();
+            (file.file_type().ok()?.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("onnx")))
+            .then_some(path)
+        });
+        let Some(model) = onnx_files.next() else {
+            continue;
+        };
+        let Some(filename) = model.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if filename.len() > 128
+            || !filename
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+            || onnx_files.next().is_some()
+            || std::fs::metadata(&model).map_or(true, |metadata| metadata.len() < 1_000_000)
+        {
+            continue;
+        }
+
+        let dict = candidate_dir.join("charset_nospace.txt");
+        let Ok(metadata) = std::fs::symlink_metadata(&dict) else {
+            continue;
+        };
+        if !metadata.file_type().is_file() {
+            continue;
+        }
+        let Ok(dict_text) = std::fs::read_to_string(&dict) else {
+            continue;
+        };
+        let dict_lines: Vec<_> = dict_text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        if !valid_dict_lines(&dict_lines) {
+            continue;
+        }
+
+        out.push(ModelEntry {
+            id: format!("candidate-{folder}"),
+            label: format!("Kandidat OCR ({folder})"),
+            model: model.to_string_lossy().into_owned(),
+            dict: dict.to_string_lossy().into_owned(),
+        });
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
 }
 
 fn model_catalog() -> Vec<ModelEntry> {
     let mut out = vec![
         ModelEntry {
-            id: "rec_plat",
-            label: "Model latihan Indonesia (rec_plat) — dibundel di image",
-            model: "models/rec_plat.onnx",
-            dict: "models/charset_nospace.txt",
+            id: "rec_plat".into(),
+            label: "Model latihan Indonesia (rec_plat) — dibundel di image".into(),
+            model: "models/rec_plat.onnx".into(),
+            dict: "models/charset_nospace.txt".into(),
         },
         ModelEntry {
-            id: "legacy",
-            label: "Model bawaan lama (PP-OCRv6)",
-            model: "models/PP-OCRv6_small_rec_onnx.onnx",
-            dict: "models/ppocrv6_dict.txt",
+            id: "legacy".into(),
+            label: "Model bawaan lama (PP-OCRv6)".into(),
+            model: "models/PP-OCRv6_small_rec_onnx.onnx".into(),
+            dict: "models/ppocrv6_dict.txt".into(),
         },
     ];
     if std::path::Path::new("/app/data/models/rec_plat.onnx").exists() {
         out.push(ModelEntry {
-            id: "custom",
-            label: "Model unggahan / hasil trainer (/app/data/models)",
-            model: "/app/data/models/rec_plat.onnx",
-            dict: "/app/data/models/charset_nospace.txt",
+            id: "custom".into(),
+            label: "Model unggahan / hasil trainer (/app/data/models)".into(),
+            model: "/app/data/models/rec_plat.onnx".into(),
+            dict: "/app/data/models/charset_nospace.txt".into(),
         });
     }
+    out.extend(candidate_model_entries(std::path::Path::new(
+        "/app/data/models/candidates",
+    )));
     out
 }
 
@@ -405,7 +489,7 @@ fn active_model_path() -> String {
     get,
     path = "/api/ocr-train/models",
     responses(
-        (status = 200, description = "Daftar model OCR tersedia (bawaan image + unggahan) & yang aktif"),
+        (status = 200, description = "Daftar model OCR bawaan, unggahan, dan kandidat; beserta model aktif"),
         (status = 401, description = "Unauthorized", body = AppErrorResponse)
     ),
     security(("bearer_auth" = [])),
@@ -420,8 +504,8 @@ pub async fn ocr_train_models(
     let items: Vec<Value> = model_catalog()
         .into_iter()
         .map(|m| {
-            let size = std::fs::metadata(m.model).map(|x| x.len()).unwrap_or(0);
-            let dict_ok = std::path::Path::new(m.dict).exists();
+            let size = std::fs::metadata(&m.model).map(|x| x.len()).unwrap_or(0);
+            let dict_ok = std::path::Path::new(&m.dict).is_file();
             json!({
                 "id": m.id,
                 "label": m.label,
@@ -440,7 +524,7 @@ pub async fn ocr_train_models(
     get,
     path = "/api/ocr-train/models/{id}/{kind}",
     params(
-        ("id" = String, Path, description = "rec_plat | legacy | custom"),
+        ("id" = String, Path, description = "rec_plat | legacy | custom | candidate-<folder>"),
         ("kind" = String, Path, description = "onnx | dict")
     ),
     responses(
@@ -462,8 +546,8 @@ pub async fn ocr_train_model_download(
         .find(|m| m.id == id)
         .ok_or_else(|| AppError::not_found(format!("Model '{id}' tidak ditemukan")))?;
     let path = match kind.as_str() {
-        "onnx" => entry.model,
-        "dict" => entry.dict,
+        "onnx" => entry.model.as_str(),
+        "dict" => entry.dict.as_str(),
         _ => return Err(AppError::bad_request("kind harus 'onnx' atau 'dict'")),
     };
     let bytes = tokio::fs::read(path)
@@ -489,7 +573,7 @@ pub async fn ocr_train_model_download(
 
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 pub struct SelectModelPayload {
-    /// id dari GET /api/ocr-train/models (rec_plat | legacy | custom)
+    /// id dari GET /api/ocr-train/models (termasuk candidate-<folder>)
     pub id: String,
 }
 
@@ -515,11 +599,17 @@ pub async fn ocr_train_model_select(
         .into_iter()
         .find(|m| m.id == payload.id)
         .ok_or_else(|| AppError::bad_request(format!("Model '{}' tidak dikenal", payload.id)))?;
-    if !std::path::Path::new(entry.model).exists() {
-        return Err(AppError::bad_request(format!("File model {} tidak ada", entry.model)));
+    if !std::path::Path::new(&entry.model).is_file() {
+        return Err(AppError::bad_request(format!(
+            "File model {} tidak ada",
+            entry.model
+        )));
     }
-    if !std::path::Path::new(entry.dict).exists() {
-        return Err(AppError::bad_request(format!("File dict {} tidak ada", entry.dict)));
+    if !std::path::Path::new(&entry.dict).is_file() {
+        return Err(AppError::bad_request(format!(
+            "File dict {} tidak ada",
+            entry.dict
+        )));
     }
     for (key, value) in [
         ("tune.PLATE_OCR_MODEL", entry.model.to_string()),
@@ -535,8 +625,8 @@ pub async fn ocr_train_model_select(
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     }
-    crate::config::set_override("PLATE_OCR_MODEL", Some(entry.model));
-    crate::config::set_override("PLATE_OCR_DICT", Some(entry.dict));
+    crate::config::set_override("PLATE_OCR_MODEL", Some(&entry.model));
+    crate::config::set_override("PLATE_OCR_DICT", Some(&entry.dict));
     tracing::info!("[OCR-TRAIN] model dipilih: {} ({})", entry.id, entry.model);
     schedule_restart().await;
     Ok(Json(json!({
@@ -574,4 +664,63 @@ pub async fn ocr_train_pack(
         "attachment; filename=\"trainer_pack.zip\"".parse().unwrap(),
     );
     Ok((headers, bytes).into_response())
+}
+
+#[cfg(test)]
+mod model_catalog_tests {
+    use super::candidate_model_entries;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn lists_only_complete_candidate_model_pairs() {
+        let root = std::env::temp_dir().join(format!(
+            "ocr-catalog-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        ));
+        let valid = root.join("history_corrected");
+        let missing_dict = root.join("missing_dict");
+        let invalid_dict = root.join("invalid_dict");
+        let unsafe_id = root.join("not.a.safe-id");
+        let unsafe_filename = root.join("unsafe_filename");
+        for dir in [&valid, &missing_dict, &invalid_dict, &unsafe_id, &unsafe_filename] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let model = vec![0; 1_000_000];
+        let valid_dict = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+            .chars()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(valid.join("candidate.onnx"), &model).unwrap();
+        fs::write(valid.join("charset_nospace.txt"), &valid_dict).unwrap();
+        fs::write(missing_dict.join("candidate.onnx"), &model).unwrap();
+        fs::write(invalid_dict.join("candidate.onnx"), &model).unwrap();
+        fs::write(invalid_dict.join("charset_nospace.txt"), "abc\n").unwrap();
+        fs::write(unsafe_id.join("candidate.onnx"), &model).unwrap();
+        fs::write(unsafe_id.join("charset_nospace.txt"), &valid_dict).unwrap();
+        fs::write(unsafe_filename.join("bad\"name.onnx"), &model).unwrap();
+        fs::write(unsafe_filename.join("charset_nospace.txt"), &valid_dict).unwrap();
+
+        let entries = candidate_model_entries(&root);
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "candidate-history_corrected");
+        assert_eq!(
+            PathBuf::from(&entries[0].model),
+            valid.join("candidate.onnx")
+        );
+        assert_eq!(
+            PathBuf::from(&entries[0].dict),
+            valid.join("charset_nospace.txt")
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }

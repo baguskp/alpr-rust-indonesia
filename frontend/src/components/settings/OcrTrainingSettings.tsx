@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { GraduationCap, Loader2, Play, Square, PackageCheck, AlertTriangle, Upload, RotateCcw, Download } from 'lucide-react';
+import { GraduationCap, Loader2, Play, Square, PackageCheck, AlertTriangle, Upload, RotateCcw, Download, RefreshCw } from 'lucide-react';
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -67,7 +67,12 @@ export default function OcrTrainingSettings() {
     meta: { suppressToast: true },
   });
 
-  const { data: modelsData } = useQuery({
+  const {
+    data: modelsData,
+    isFetching: modelsFetching,
+    error: modelsError,
+    refetch: refreshModels,
+  } = useQuery({
     queryKey: MODELS_KEY,
     queryFn: () =>
       AXIOS_INSTANCE.get<{ active_model: string; items: ModelItem[] }>('/api/ocr-train/models').then(
@@ -456,12 +461,24 @@ export default function OcrTrainingSettings() {
 
         {/* Daftar model tersedia: pilih / unduh */}
         <div className="space-y-2 rounded-md border p-3">
-          <p className="text-sm font-medium">Model OCR tersedia</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-medium">Model OCR tersedia</p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 gap-1.5 px-2 text-[11px]"
+              disabled={modelsFetching}
+              onClick={() => { void refreshModels(); }}
+            >
+              {modelsFetching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Segarkan daftar
+            </Button>
+          </div>
           <p className="text-xs text-muted-foreground">
-            Model yang dibundel di image Docker (model latihan Indonesia & model lama) serta model
-            unggahan. Bisa diunduh (.onnx + dict) atau dipilih untuk dipakai — backend restart
-            otomatis ±5–10 detik.
+            Model yang dibundel di image Docker, model unggahan, dan kandidat di folder data. Bisa
+            diunduh (.onnx + dict) atau dipilih untuk dipakai — pemilihan me-restart backend.
           </p>
+          {modelsError && <p className="text-xs text-destructive">{getErrorMessage(modelsError)}</p>}
           <div className="space-y-1.5">
             {(modelsData?.items ?? []).map((m) => (
               <div
