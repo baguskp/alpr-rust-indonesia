@@ -1,16 +1,20 @@
 # Paket Trainer OCR (alpr-rust-indonesia)
 
-Paket mandiri untuk melatih ulang model OCR di PC ber-GPU (Windows), lalu
-memasangnya ke backend lewat dashboard (Settings → Pelatihan Model OCR).
+Paket Windows untuk menyiapkan lingkungan OCR di host GPU. Jalur baru membuat
+candidate bundle nonaktif dari ZIP History; alur trainer interaktif lama tetap tersedia
+terpisah dan dapat memasang model melalui dashboard.
 
 ## Isi
-- `trainer_server.py`, `export_onnx.py` — service trainer (port 8890) + ekspor ONNX
+- `trainer_server.py`, `export_onnx.py` — service trainer lama (port 8890) + ekspor ONNX
+- `prepare_history_candidate.py`, `run_history_candidate.py`, `finalize_history_candidate.py` — alur kandidat History lokal
+- `benchmark_ocr_candidates.py`, `benchmark_utils.py`, `split_dataset.py` — evaluasi crop dan split data
 - `synth_ocr_dataset.py`, `build_colab_dataset.py` — generator dataset & penggabung crop asli
 - `fonts/` — 2 font plat (Indonesia License Plate + FE_FONT)
 - `config_ppocrv4_en_plat.yml` — template config PaddleOCR
 - `scripts/setup.ps1` — buat venv Python, install PaddlePaddle GPU + CUDA/cuDNN via pip,
   unduh PaddleOCR 2.7 + bobot pra-latih, siapkan dataset & config (sekali jalan)
-- `scripts/start_trainer.ps1` — jalankan service trainer
+- `scripts/run_history_candidate.ps1` — jalankan alur kandidat History secara lokal
+- `scripts/start_trainer.ps1` — jalankan service trainer lama
 - `trainer.exe` — launcher siap klik (dibangun dari source Go)
 - `scripts/build_trainer_exe.ps1` — build launcher Go menjadi `trainer.exe`
 - `launcher/` — source launcher CPU/CUDA/ROCm dan test
@@ -19,8 +23,39 @@ memasangnya ke backend lewat dashboard (Settings → Pelatihan Model OCR).
 ## Prasyarat
 Windows 10/11 + GPU NVIDIA (driver terpasang), Python 3.12, Git, internet.
 
-## Langkah
+## Training kandidat dari History (V1)
 
+1. Di dashboard VISTA, buka **History → Export ZIP** dan simpan `plate-dataset.zip` secara lokal.
+   ZIP ini berisi crop dan label privat; jangan masukkan ke Git atau trainer pack.
+2. Dari folder hasil ekstrak pack, jalankan:
+
+   ```powershell
+   .\scripts\run_history_candidate.ps1 `
+     -DatasetZip D:\Downloads\plate-dataset.zip `
+     -WorkDir D:\alpr_ocr_work `
+     -VenvDir D:\alpr_ocr_venv `
+     -OutputDir D:\alpr_ocr_work\candidates
+   ```
+
+   Setup dependency, PaddleOCR, dan checkpoint hanya dijalankan bila belum tersedia; proses
+   pertama memerlukan internet. ZIP History tidak diteruskan ke `setup.ps1`.
+3. Hasil `candidate_<run-id>.zip` dibuat terpisah dari trainer pack. Isinya hanya ONNX,
+   dictionary, manifest/hash, metrik crop holdout, dan README. Crop/label kerja tetap lokal di
+   `WorkDir\runs\<run-id>\`; lindungi folder tersebut seperti data History asli.
+
+Dataset dibagi deterministik per label plat (seed default `20261222`, target 74/12/14),
+dengan 1.000 sintetis untuk train dan 200 untuk validation; test hanya crop History.
+Karena ZIP tidak menyertakan `passage_id`, split tidak membuktikan isolasi per kejadian.
+Metrik adalah OCR crop-only, bukan deteksi/full-frame ALPR. Kandidat tidak diaktifkan,
+dideploy, atau disalin ke VISTA. Jalankan benchmark Rust full-frame dan field review terpisah;
+aktivasi memerlukan persetujuan eksplisit.
+
+Trainer pack default tidak menyertakan dataset apa pun. Opsi `python tools/ocr_train/build_trainer_pack.py --dataset-zip PATH`
+hanya untuk opt-in dataset format PaddleOCR; jangan gunakan untuk `plate-dataset.zip` History.
+
+## Jalur trainer interaktif lama
+
+Alur berikut tetap tersedia untuk service trainer/dashboard.
 1. Ekstrak zip, mis. ke `D:\alpr_ocr_pack`.
 2. Siapkan lingkungan + data (PowerShell, sekali saja; ±5–10 menit, unduh ±1 GB):
    ```powershell
@@ -29,7 +64,7 @@ Windows 10/11 + GPU NVIDIA (driver terpasang), Python 3.12, Git, internet.
      -WorkDir D:\alpr_ocr_work -VenvDir D:\alpr_ocr_venv `
      -DatasetZip D:\Downloads\dataset_ocr.zip
    ```
-   `-DatasetZip` opsional; tanpa itu script membuat dataset sintetis 500 gambar sebagai contoh.
+   `-DatasetZip` opsional dan hanya untuk ZIP format PaddleOCR; jangan berikan `plate-dataset.zip` History. Tanpa itu script membuat dataset sintetis 500 gambar sebagai contoh.
 3. Jalankan `trainer.exe`. Pada komputer baru, EXE akan menawarkan instalasi Python
    melalui `winget`, membuat environment trainer, dan menjalankan setup dependency
    otomatis. Proses pertama membutuhkan internet dan bisa cukup lama.

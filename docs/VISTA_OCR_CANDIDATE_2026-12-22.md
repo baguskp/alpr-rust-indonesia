@@ -1,14 +1,15 @@
-# Kandidat OCR dari History: hasil dan deployment
+# Kandidat OCR dari History: hasil dan status lapangan
 
-Tanggal catatan: 2026-12-22. Kandidat ini tetap **nonaktif**; tidak ada perubahan model OCR aktif. Tujuan catatan ini adalah merekam benchmark profil, pelatihan offline, staging kandidat, dan deployment katalog/refresh.
+Tanggal catatan: 2026-12-22. Dokumen ini merekam benchmark, pelatihan offline, staging kandidat, deployment katalog, dan observasi status baca-saja. Status di bawah adalah snapshot bertanggal; trainer-pack workflow baru tidak dijalankan terhadap produksi.
 
 ## Ringkasan status
 
 - Kandidat dibuat offline dari History yang telah diverifikasi/dikoreksi, lalu diuji pada holdout yang sama dengan model pembanding.
-- File ONNX dan kamus disalin ke volume persisten VISTA sebagai kandidat, bukan sebagai model aktif.
-- Perubahan backend menambahkan kandidat dengan ID `candidate-history_corrected_20261222` ke katalog bila pasangan ONNX/kamus lolos validasi. UI menyediakan **Segarkan daftar** untuk refetch katalog; **Pakai model ini** tetap merupakan aksi terpisah yang mengaktifkan model dan me-restart backend.
-- Setelah deployment, backend sehat dan `http://localhost:8888/api/health` mengembalikan HTTP 200. Setting aktif tetap menunjuk ke `models/PP-OCRv6_small_rec_onnx.onnx` dan `models/ppocrv6_dict.txt`.
-- Pengujian daftar kandidat di browser tidak selesai: tab uji memakai sesi lama dan backend mengembalikan `User not found`. Bundle frontend memuat tombol refresh, tetapi listing kandidat belum dikonfirmasi melalui sesi login yang valid.
+- File ONNX dan kamus awalnya disalin ke volume persisten VISTA sebagai kandidat. Katalog dan tombol **Segarkan daftar** hanya mendaftarkan/refetch kandidat; aksi **Pakai model ini** terpisah dan dapat mengaktifkan model serta me-restart backend.
+- Setelah deployment katalog, backend sehat dan `http://localhost:8888/api/health` mengembalikan HTTP 200.
+- Snapshot baca-saja pukul 07:20 WIB menemukan setting model aktif mengarah ke kandidat History. Catatan ini tidak menyimpulkan siapa atau kapan mengubah setting; implementasi workflow trainer pack yang didokumentasikan terpisah tidak mengubah setting tersebut.
+- Operator melaporkan hasil awal terasa positif. Pada rentang 00:02:32–00:17:42 WIB tercatat 21 read: 6 `VERIFIED`, 7 `CORRECTED`, 6 `UNVERIFIABLE`, dan 2 tanpa status verifikasi. Ini hanya observasi operasional kecil, bukan akurasi atau benchmark.
+- Pengujian daftar kandidat di browser tidak selesai: tab uji memakai sesi lama dan backend mengembalikan `User not found`. Listing kandidat belum dikonfirmasi melalui sesi login yang valid.
 
 ## Benchmark model A–D
 
@@ -47,7 +48,7 @@ Pipeline Rust yang sama dipakai untuk crop dan full frame, dengan YOLO26n, prepr
 
 Holdout ini kecil, hanya berisi pembacaan positif yang pernah diverifikasi/dikoreksi, dan tidak mengukur false positive. Label historis dan bbox detector juga bukan evaluasi detector independen. Periksa lisensi checkpoint pretrained upstream sebelum pemakaian produksi dan lakukan field test lebih besar, terpisah waktu, sebelum mempertimbangkan aktivasi.
 
-## Artefak dan status aktif
+## Artefak dan status pada snapshot baca-saja
 
 Direktori artefak offline: `D:/alpr_ocr_work/candidates/history_corrected_20261222/`.
 
@@ -58,7 +59,7 @@ Direktori staging volume: `/app/data/models/candidates/history_corrected_2026122
 | `PP-OCRv4_history_corrected.onnx` | `5a823948c1395563f634b7961b1045caeef7ca10a755d6ef0aa00c293e4949f3` |
 | `charset_nospace.txt` | `5ce71c968c35b9daa43c1c530b7ef257588aa52e8a1d9a7d555caa8e5b01a2d0` |
 
-Hash di volume cocok dengan artefak staging. Setting DB aktif tidak diarahkan ke file kandidat. Jangan pilih **Pakai model ini** tanpa persetujuan terpisah dan evaluasi lapangan.
+Hash di volume cocok dengan artefak staging. Pada snapshot baca-saja pukul 07:20 WIB, setting DB aktif ditemukan mengarah ke kandidat ini; implementasi workflow trainer pack tidak mengubah setting tersebut. Observasi read di atas bukan validasi akurasi. Untuk perubahan aktivasi/rollback berikutnya, lakukan evaluasi lapangan dan persetujuan operasional secara terpisah.
 
 ## Perubahan katalog dan deployment
 

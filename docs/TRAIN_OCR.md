@@ -7,13 +7,44 @@ melatih model sendiri.
 
 ## Kondisi sekarang
 
-- Model: `backend/models/PP-OCRv6_small_rec_onnx.onnx` + `ppocrv6_dict.txt` (model teks
-  umum PaddleOCR, belum khusus plat Indonesia).
-- Baseline pada 120 sampel sintetis (font ini, augmentasi ringan): **90% teks persis benar**,
-  ~98% karakter benar — kesalahannya terutama di plat kecil/blur. Data lapangan Anda
-  (POS 7 MASUK) jauh lebih bervariasi, jadi gain sesungguhnya diukur ulang setelah model
-  baru dipasang.
-- Kamus koreksi (Settings → Pembelajaran dari Koreksi) tetap jalan dan melengkapi model baru.
+- Model aktif dapat berubah lewat Settings; panduan ini tidak mengasumsikan model produksi
+  tertentu. Snapshot baca-saja 2026-12-22 pukul 07:20 WIB mencatat setting mengarah ke
+  kandidat History. Detail dan batas observasi ada di
+  [`VISTA_OCR_CANDIDATE_2026-12-22.md`](VISTA_OCR_CANDIDATE_2026-12-22.md).
+- Catatan baseline historis pada 120 sampel sintetis (font ini, augmentasi ringan):
+  **90% teks persis benar**, ~98% karakter benar. Ini bukan benchmark lapangan.
+- Kamus koreksi (Settings → Pembelajaran dari Koreksi) tetap melengkapi model aktif.
+
+## Satu perintah: ZIP History → candidate bundle nonaktif
+
+1. Di dashboard VISTA buka **History → Export ZIP** dan unduh `plate-dataset.zip` ke host
+   training. ZIP ini berisi crop dan label privat; jangan commit, kirim bersama trainer pack,
+   atau simpan di log.
+2. Ekstrak trainer pack lalu jalankan dari PowerShell:
+
+   ```powershell
+   .\scripts\run_history_candidate.ps1 `
+     -DatasetZip D:\Downloads\plate-dataset.zip `
+     -WorkDir D:\alpr_ocr_work `
+     -VenvDir D:\alpr_ocr_venv `
+     -OutputDir D:\alpr_ocr_work\candidates
+   ```
+
+   Dependency, PaddleOCR, dan checkpoint diunduh sekali bila belum ada. Jangan berikan ZIP
+   History ke `setup.ps1`; parameternya yang bernama `DatasetZip` untuk alur lama mengharapkan
+   dataset format PaddleOCR, bukan History export.
+3. Runner membuat run terpisah di `WorkDir\runs\<run-id>\` dan output
+   `candidate_<run-id>.zip`. Folder run memuat crop/label privat dan harus tetap di host serta
+   di luar Git. Candidate ZIP berisi ONNX, dictionary, hash/manifest, metrik agregat, dan
+   caveat saja; tidak berisi gambar atau plat.
+
+Split dikelompokkan per label ternormalisasi (seed default `20261222`, target train/validation/test
+74/12/14); ditambah 1.000 sampel sintetis untuk train dan 200 untuk validation. Test hanya
+memakai crop History dan tidak pernah sintetis. History ZIP tidak memiliki `passage_id`, sehingga
+split tidak membuktikan isolasi per kejadian. Metrik adalah OCR crop-only (exact, CER, p50/p95),
+bukan recall detektor atau ALPR full-frame. Candidate tidak diaktifkan, di-deploy, atau dikirim ke
+VISTA. Sebelum aktivasi, lakukan benchmark Rust full-frame terpisah, field test lebih besar, dan
+minta persetujuan eksplisit. Trainer pack default tidak membawa dataset.
 
 ## Eksperimen offline YOLO character OCR (Stage B)
 
@@ -198,7 +229,7 @@ Catatan penting:
 
 Di mesin ini training dijalankan di **host Windows** (Docker tidak mendapat GPU karena runtime Kiri).
 
-1. Venv: `python -m venv D:lpr_ocr_venv`, lalu:
+1. Venv: `python -m venv D:\alpr_ocr_venv`, lalu:
    ```powershell
    pip install "numpy==1.26.4" requests visualdl imgaug pyclipper lmdb rapidfuzz shapely scikit-image pyyaml attrdict3 onnxruntime pillow setuptools tqdm "paddle2onnx==1.3.1"
    pip install paddlepaddle-gpu==2.6.2.post120 --index-url https://www.paddlepaddle.org.cn/packages/stable/cu120/
@@ -207,7 +238,7 @@ Di mesin ini training dijalankan di **host Windows** (Docker tidak mendapat GPU 
    Tambahkan `sitecustomize.py` di `venv/Lib/site-packages` yang memanggil `os.add_dll_directory` untuk semua `nvidia/*/bin` (DLL CUDA/cuDNN).
 2. PaddleOCR `release/2.7` + dataset (`build_colab_dataset.py`) + `en_PP-OCRv4_rec_train` di `D:/alpr_ocr_work`; config `config_gpu.yml` (batch 24 agar muat 8 GB VRAM).
 3. Pantau & kendalikan dari UI: jalankan di host
-   `D:lpr_ocr_venv\Scripts\python.exe tools/ocr_train/trainer_server.py --workdir D:/alpr_ocr_work --no-autostart`
+   `D:\alpr_ocr_venv\Scripts\python.exe tools/ocr_train/trainer_server.py --workdir D:/alpr_ocr_work --no-autostart`
    (port 8890; backend meneruskan lewat `OCR_TRAINER_URL`, default `http://host.docker.internal:8890`).
    Lalu buka **Settings → Pelatihan Model OCR** (status, progres epoch, akurasi, log, Mulai/Hentikan/Ekspor ONNX).
 4. Setelah selesai, `trainer_server` otomatis mengekspor `D:/alpr_ocr_work/rec_plat.onnx` (atau tekan "Ekspor ONNX").
@@ -255,21 +286,24 @@ docker run --rm -v "$PWD:/app" -v "$PWD/backend/models:/models:ro" python:3.12-s
 
 ### Model dibundel di image + unduh/pilih dari UI
 
-`rec_plat.onnx` + `charset_nospace.txt` ikut dibundel di `backend/models/` dan menjadi
-default (`PLATE_OCR_MODEL=models/rec_plat.onnx`). Di **Settings → Pelatihan Model OCR →
-Model OCR tersedia**: daftar model (rec_plat, legacy PP-OCRv6, unggahan) dengan tombol
-**Unduh ONNX / Unduh dict** dan **Pakai model ini** (rollback = pilih legacy; backend restart
-otomatis). Endpoint: `GET /api/ocr-train/models`, `GET /api/ocr-train/models/{id}/{onnx|dict}`,
+Image backend membundel `rec_plat.onnx` + `charset_nospace.txt` sebagai fallback/default;
+setting database dapat memilih model lain. Snapshot baca-saja 2026-12-22 pukul 07:20 WIB
+mencatat History candidate aktif (lihat laporan kandidat). Di **Settings → Pelatihan Model
+OCR → Model OCR tersedia** ada model bundled, legacy, upload, dan kandidat yang lolos katalog.
+**Pakai model ini** adalah aksi terpisah yang mengubah setting aktif dan me-restart backend.
+Endpoint: `GET /api/ocr-train/models`, `GET /api/ocr-train/models/{id}/{onnx|dict}`,
 `POST /api/ocr-train/models/select`.
 
 ### Paket trainer (.zip) siap pakai
 
 Dibundel di image (`/app/assets/trainer_pack.zip`) dan bisa diunduh dari **Settings →
 Pelatihan Model OCR → "Unduh trainer_pack.zip"** (atau `GET /api/ocr-train/trainer-pack`,
-butuh login admin; salinan lokal: `D:\Downloads	rainer_pack.zip`). Isinya: service
-trainer, skrip `scripts/setup.ps1` (venv + Paddle GPU + CUDA/cuDNN via pip + PaddleOCR +
-bobot pra-latih + config), `scripts/start_trainer.ps1`, 2 font plat, template config, dan
-`dataset_ocr.zip`. Bangun ulang dengan `python tools/ocr_train/build_trainer_pack.py`.
+butuh login admin; salinan lokal: `D:\Downloads\trainer_pack.zip`). Isinya: service
+trainer lama, `prepare_history_candidate.py`, `run_history_candidate.py`,
+`finalize_history_candidate.py`, benchmark/split helpers, skrip setup/PowerShell, font, dan
+template config. Default ZIP tidak berisi dataset; `build_trainer_pack.py --dataset-zip PATH`
+hanya memasukkan dataset format PaddleOCR secara opt-in. Jangan gunakan opsi itu untuk
+`plate-dataset.zip` History. Bangun ulang dengan `python tools/ocr_train/build_trainer_pack.py`.
 
 ### Export dataset cepat (ZIP) & metrik akurasi
 
