@@ -2,6 +2,12 @@
 
 Date: 2026-12-20
 
+> **Status 23 Dec 2026 (archived):** The **Character OCR** tab has been hidden from the
+dashboard navigation. Backend endpoints, tables, and frontend components are retained for
+archive/export compatibility; the experiment remains offline-only and is not connected to
+the active ONNX Sequence OCR training path. Archive data: 22 VERIFIED crops (156 boxes,
+26/36 classes), 13 DRAFT records, last activity 21 Dec 2026.
+
 ## Decision
 
 **Stage B offline tooling is complete; the experiment is data-blocked.** Stage C shadow
@@ -21,7 +27,8 @@ latency claim and does not recommend a production model.
 - Same-crop Sequence OCR vs character OCR benchmark with CER, exact accuracy, coverage,
   uncertainty, false-confident reads, failures, slices, latency, and resource fields.
 - Training/export gate documentation and an example model manifest.
-- Integrated admin-only Character OCR web workspace with draft/versioned review and export.
+- Integrated admin-only Character OCR web workspace with draft/versioned review and export
+  (now hidden from dashboard navigation; retained as archive).
 
 ## Verification evidence
 

@@ -8,18 +8,19 @@
 | Sprint 2 | **Sebagian selesai; full spec masih berjalan** | Quality selection, tracking consistency, dan replay harness selesai; adaptive rectification, weighted consensus, dan load acceptance belum tuntas. |
 | Sprint 3 | **Belum dimulai** | Menunggu review Sprint 2 dan spesifikasi konkret. |
 
-## Stage B — offline YOLO character OCR
+## Stage B — offline YOLO character OCR (arsip)
 
-Stage B tooling and the integrated admin annotation workspace are **complete; the experiment
-is data-blocked**: verified manifest export, reviewed annotation validation, conservative
-geometry decoding, passage-safe splitting, bounded augmentation, ONNX contract validation,
-comparative benchmark tooling, and the single-app Character OCR workspace are implemented.
-The experiment remains offline-only; no character model is installed or selected by VISTA.
+Stage B tooling and the admin annotation workspace were completed as an offline experiment,
+but the experiment remains **data-blocked and is now archived**: the **Character OCR** tab was
+hidden from the dashboard navigation on 23 Dec 2026. Backend endpoints, tables, and frontend
+components remain in the repository for archive/export compatibility; no character model is
+installed, selected, or run by VISTA.
 
-The reviewed character-box dataset and experimental ONNX model are still unavailable, so no
-accuracy or latency claim is made. The web annotation queue is ready for admin review. Stage C
-shadow integration is not approved. Equal-width
-boxes remain provisional only, and operator verification remains authoritative.
+Archive data as of 23 Dec 2026: **22 VERIFIED** crops (156 boxes, 26/36 classes), **13 DRAFT**
+records, last activity 21 Dec 2026 — only ~1.5% of eligible verified/corrected History reads.
+Character-box annotations are not used by the active ONNX Sequence OCR training path
+(History → Export ZIP → `run_history_candidate.py`). Stage C shadow integration is not
+approved.
 
 ## Sprint 2 completion boundary
 

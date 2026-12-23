@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine } from 'lucide-react';
+import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -35,7 +35,6 @@ import { RtspSetupModal } from './components/RtspSetupModal';
 import { useBranding } from '@/lib/branding';
 import CustomActions from './components/CustomActions';
 import Diagnostics from './components/Diagnostics';
-import CharacterAnnotationWorkspace from './components/CharacterAnnotationWorkspace';
 
 export default function App() {
   const { isAdmin, logout, token } = useAuthStore();
@@ -322,12 +321,6 @@ export default function App() {
               </TabsTrigger>
             )}
             {isAdmin && (
-              <TabsTrigger value="character-ocr" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-                <ScanLine className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">Character OCR</span>
-              </TabsTrigger>
-            )}
-            {isAdmin && (
               <TabsTrigger value="settings" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
                 <SettingsIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
                 <span className="truncate">Settings</span>
@@ -408,11 +401,6 @@ export default function App() {
         {isAdmin && (
           <TabsContent value="diagnostics">
             <Diagnostics />
-          </TabsContent>
-        )}
-        {isAdmin && (
-          <TabsContent value="character-ocr">
-            <CharacterAnnotationWorkspace />
           </TabsContent>
         )}
         {isAdmin && (

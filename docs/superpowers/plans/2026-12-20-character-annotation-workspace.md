@@ -1,5 +1,7 @@
 # Character Annotation Workspace Implementation Plan
 
+> **Status 23 Dec 2026 (archived):** The **Character OCR** tab is hidden from dashboard navigation; backend/data/frontend component are retained as archive. This plan is historical and not part of the active ONNX Sequence OCR training path.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add an admin-only character-box annotation workspace to the existing VISTA web app, with immutable reviewed versions and a verified-only offline export, without changing production OCR behavior.

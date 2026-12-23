@@ -1,5 +1,7 @@
 # VISTA YOLO Character OCR Experiment Implementation Plan
 
+> **Status 23 Dec 2026 (archived):** The experiment remains offline-only and data-blocked; the **Character OCR** tab is hidden from dashboard navigation. Backend/data tooling is retained as archive and is not part of the active ONNX Sequence OCR training path.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the offline dataset, annotation-validation, inference, model-contract, split, and benchmark tooling for a separate 36-class YOLO character detector without changing VISTA production recognition.

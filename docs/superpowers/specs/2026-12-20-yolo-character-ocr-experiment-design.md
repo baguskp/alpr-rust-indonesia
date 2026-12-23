@@ -2,6 +2,8 @@
 
 ## Status
 
+Archived 23 Dec 2026: the **Character OCR** tab is hidden from dashboard navigation and this experiment is not used by the active ONNX Sequence OCR training path. Backend/data/offline tooling is retained as archive.
+
 Stage A feasibility is complete. This design covers Stage B offline experiment only.
 It does not enable shadow mode, adaptive hybrid recognition, or production model replacement.
 

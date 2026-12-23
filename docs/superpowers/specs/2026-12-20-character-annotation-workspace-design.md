@@ -1,7 +1,7 @@
 # VISTA Character Annotation Workspace Design
 
 Date: 2026-12-20
-Status: Approved design; implementation not started
+Status: Archived 23 Dec 2026 — **Character OCR** tab hidden from dashboard navigation; backend/data/frontend component retained as archive. Not used by the active ONNX Sequence OCR training path.
 
 ## Goal
 

@@ -48,7 +48,13 @@ bukan recall detektor atau ALPR full-frame. Candidate tidak diaktifkan, di-deplo
 VISTA. Sebelum aktivasi, lakukan benchmark Rust full-frame terpisah, field test lebih besar, dan
 minta persetujuan eksplisit. Trainer pack default tidak membawa dataset.
 
-## Eksperimen offline YOLO character OCR (Stage B)
+## Eksperimen offline YOLO character OCR (Stage B — arsip)
+
+> **Status 23 Des 2026:** menu web **Character OCR** sudah disembunyikan dari navigasi
+dashboard. Eksperimen ini tidak terhubung ke OCR Sequence ONNX yang aktif dan tidak dipakai
+produksi; backend, endpoint admin, tabel `character_annotation_sets`, dan komponen frontend
+tetap disimpan sebagai arsip. Jalur training OCR yang dipakai adalah **History → Export ZIP
+(`plate-dataset.zip`) → `run_history_candidate.py`** untuk model Sequence OCR ONNX.
 
 Eksperimen ini terpisah dari OCR Sequence produksi. Model character detector YOLOX-Nano
 (36 kelas `0-9,A-Z`, dengan YOLOX-Tiny sebagai fallback) hanya boleh dilatih dan diuji
@@ -87,25 +93,17 @@ Tidak ada model yang production-ready tanpa reviewed annotations, contract valid
 comparative labeled benchmark, and explicit approval. Stage B tidak mengubah OCR production, History, correction memory, gate, webhook, atau model
 produksi.
 
-### Anotasi karakter di web
+### Anotasi karakter di web (arsip)
 
-Admin sekarang dapat membuka tab **Character OCR** langsung di dashboard VISTA. Tidak perlu
-membuka aplikasi anotasi kedua. Queue hanya berisi History yang sudah `VERIFIED` atau
-`CORRECTED`, memakai crop rectified sebagai canonical crop dan native sebagai fallback.
+Workspace anotasi karakter sebelumnya tersedia sebagai tab admin **Character OCR**, tetapi
+sejak 23 Des 2026 tab tersebut disembunyikan dari dashboard. Implementasi backend
+(`/api/character-annotations...`), tabel `character_annotation_sets`, dan komponen frontend
+tetap disimpan untuk arsip/ekspor data lama; tidak ada model character ONNX yang dipasang,
+dipilih, atau dijalankan runtime VISTA.
 
-Di workspace tersebut admin dapat:
-
-- meninjau proposal equal-width yang selalu berstatus provisional;
-- menggeser, resize, menambah, menghapus, dan mengganti kelas box;
-- menandai box sebagai sudah direview;
-- membuka **Rectify ulang** dari native crop, mengatur empat sudut plat, lalu membuat crop turunan khusus versi anotasi tanpa mengubah evidence asli;
-- menyimpan draft, menolak anotasi, atau mengunci versi dengan `Verifikasi & Lanjut`;
-- mengunduh ZIP berisi hanya anotasi verified untuk proses offline.
-
-Versi verified tidak dapat diedit. Membuka ulang atau melakukan `Rectify ulang` membuat versi baru sehingga provenance tetap
-terjaga. Crop yang terlalu blur sebaiknya ditolak dari dataset, karena rectify/upscale tidak dapat
-mengembalikan detail yang hilang. Tombol export tidak melatih, memasang, atau memilih model; training dan benchmark tetap
-dilakukan offline setelah dataset manual memenuhi gate.
+Data arsip per 23 Des 2026: **22 crop VERIFIED** (156 box, 26 dari 36 kelas), **13 DRAFT**,
+aktivitas terakhir 21 Des 2026 — sangat kecil dibanding data History terverifikasi yang
+eligible. Anotasi box karakter tidak dipakai oleh pipeline training ONNX Sequence OCR saat ini.
 
 ## 1. Buat dataset sintetis
 
