@@ -94,6 +94,9 @@ def validate_archive(path: Path, *, max_entries: int = 100_000, max_extracted_by
         package_type = manifest.get("package_type")
         if package_type not in ("configuration", "full"):
             raise BackupError("package_type must be configuration or full")
+        included_sections = manifest.get("included_sections")
+        if not isinstance(included_sections, list) or not all(isinstance(item, str) for item in included_sections):
+            raise BackupError("invalid included_sections")
         entries = manifest.get("files")
         if not isinstance(entries, list) or manifest.get("file_count") != len(entries):
             raise BackupError("manifest file count mismatch")
@@ -112,24 +115,25 @@ def validate_archive(path: Path, *, max_entries: int = 100_000, max_extracted_by
             checksums[member] = digest
         if len(checksums) != len(entries):
             raise BackupError("checksum entry count mismatch")
-        try:
-            declared_total = sum(entry["bytes"] for entry in entries)
-        except (KeyError, TypeError):
-            raise BackupError("invalid manifest byte count")
-        if declared_total != manifest.get("total_bytes"):
-            raise BackupError("manifest byte count mismatch")
-        expected_names = {entry.get("path") for entry in entries}
-        expected_names.update({f"{PACKAGE_ROOT}/manifest.json", f"{PACKAGE_ROOT}/checksums.sha256"})
-        if names - expected_names:
-            raise BackupError("archive contains an unmanifested member")
-
+        normalized_entries: list[tuple[str, str, int]] = []
         for entry in entries:
+            if not isinstance(entry, dict):
+                raise BackupError("invalid manifest file entry")
             member = entry.get("path")
             expected = entry.get("sha256")
             declared_bytes = entry.get("bytes")
             if not isinstance(member, str) or not isinstance(expected, str) or not isinstance(declared_bytes, int):
                 raise BackupError("invalid manifest file entry")
             _safe_member(member)
+            normalized_entries.append((member, expected, declared_bytes))
+        if sum(item[2] for item in normalized_entries) != manifest.get("total_bytes"):
+            raise BackupError("manifest byte count mismatch")
+        expected_names = {item[0] for item in normalized_entries}
+        expected_names.update({f"{PACKAGE_ROOT}/manifest.json", f"{PACKAGE_ROOT}/checksums.sha256"})
+        if names - expected_names:
+            raise BackupError("archive contains an unmanifested member")
+
+        for member, expected, declared_bytes in normalized_entries:
             if member not in names or member_sizes[member] != declared_bytes or checksums.get(member) != expected:
                 raise BackupError(f"manifest/checksum mismatch: {member}")
             with archive.open(member, "r") as source:
@@ -139,7 +143,7 @@ def validate_archive(path: Path, *, max_entries: int = 100_000, max_extracted_by
 
         if package_type == "full":
             required = f"{PACKAGE_ROOT}/data/anpr.db"
-            if required not in names or "snapshots" not in manifest.get("included_sections", []):
+            if required not in names or "snapshots" not in included_sections:
                 raise BackupError("full package is missing database or snapshots section")
         if f"{PACKAGE_ROOT}/.env" not in names or not manifest.get("has_env"):
             raise BackupError("backup package must contain .env")
