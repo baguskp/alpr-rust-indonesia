@@ -89,6 +89,7 @@ pub enum BackupError {
     Io(std::io::Error),
     Zip(zip::result::ZipError),
     Json(serde_json::Error),
+    Sqlx(sqlx::Error),
     Invalid(String),
 }
 
@@ -98,6 +99,7 @@ impl fmt::Display for BackupError {
             Self::Io(err) => write!(f, "I/O error: {err}"),
             Self::Zip(err) => write!(f, "ZIP error: {err}"),
             Self::Json(err) => write!(f, "JSON error: {err}"),
+            Self::Sqlx(err) => write!(f, "database error: {err}"),
             Self::Invalid(message) => write!(f, "invalid backup: {message}"),
         }
     }
@@ -120,6 +122,12 @@ impl From<zip::result::ZipError> for BackupError {
 impl From<serde_json::Error> for BackupError {
     fn from(value: serde_json::Error) -> Self {
         Self::Json(value)
+    }
+}
+
+impl From<sqlx::Error> for BackupError {
+    fn from(value: sqlx::Error) -> Self {
+        Self::Sqlx(value)
     }
 }
 
