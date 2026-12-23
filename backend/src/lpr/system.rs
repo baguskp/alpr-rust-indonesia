@@ -9,8 +9,8 @@ use super::batch::{BBox, BatchEntry, PlateBatch};
 use super::plate::plate_distance;
 use crate::lpr::fastalpr::FastAlprClient;
 use crate::lpr::pipeline::{LprPipeline, PlateCandidate};
-use crate::lpr::tracker::Tracker;
 use crate::lpr::services::{db, gate, snapshot};
+use crate::lpr::tracker::Tracker;
 use crate::models::{DetectionUpdate, GroupDisplayUpdate, PlateEvent, PlateRead, VideoFrame};
 
 #[derive(Clone)]
@@ -72,7 +72,10 @@ fn maybe_create_preview(
     let now = std::time::Instant::now();
     let slots = preview_slots.entry(camera_id).or_default();
     slots.retain(|slot| now.duration_since(slot.last_seen) < Duration::from_secs(15));
-    if let Some(slot) = slots.iter_mut().find(|slot| preview_bbox_matches(slot.bbox, bbox)) {
+    if let Some(slot) = slots
+        .iter_mut()
+        .find(|slot| preview_bbox_matches(slot.bbox, bbox))
+    {
         slot.last_seen = now;
         return Some((slot.id.clone(), slot.crop_path.clone()));
     }
@@ -202,7 +205,12 @@ pub fn start_lpr_system(
             };
             crate::metrics::on_queue_depth(camera_id, frame_rx.len());
 
-            if !flush_due_batches(&mut plate_batches, std::time::Instant::now(), &event_tx, &pass_cache) {
+            if !flush_due_batches(
+                &mut plate_batches,
+                std::time::Instant::now(),
+                &event_tx,
+                &pass_cache,
+            ) {
                 break;
             }
 
@@ -277,7 +285,11 @@ pub fn start_lpr_system(
                 .unwrap_or(global_engine);
             let use_fast = effective_engine.trim().eq_ignore_ascii_case("fastalpr");
             let use_fast_ocr = effective_engine.trim().eq_ignore_ascii_case("fastalpr-ocr");
-            let engine_name = if use_fast || use_fast_ocr { "fastalpr" } else { "rust" };
+            let engine_name = if use_fast || use_fast_ocr {
+                "fastalpr"
+            } else {
+                "rust"
+            };
             let ocr_model_id = if use_fast || use_fast_ocr {
                 "fastalpr:cct-xs-v2".to_string()
             } else {
@@ -310,7 +322,10 @@ pub fn start_lpr_system(
                                 );
                                 counters.ocr_attempted += 1;
                                 // OCR kembali memakai crop asli; rectified tetap dibuat untuk evidence.
-                                let evidence_crop = if crate::config::bool_var("RECTIFY_ENABLED", true) {
+                                let evidence_crop = if crate::config::bool_var(
+                                    "RECTIFY_ENABLED",
+                                    true,
+                                ) {
                                     crate::metrics::on_rectify_attempt(camera_id);
                                     match rt.block_on(snapshot::rectify_image_for_ocr(&crop)) {
                                         Ok(rectified) => {
@@ -334,16 +349,18 @@ pub fn start_lpr_system(
                                 } else {
                                     crop.clone()
                                 };
-                                let Some(jpeg) = crate::lpr::fastalpr::image_to_jpeg(&crop, 90) else {
+                                let Some(jpeg) = crate::lpr::fastalpr::image_to_jpeg(&crop, 90)
+                                else {
                                     failure = Some("gagal encode crop plat -> JPEG".to_string());
                                     break;
                                 };
                                 match rt.block_on(fast_client.recognize(jpeg)) {
                                     Ok(Some(mut candidate)) => {
                                         counters.ocr_ok += 1;
-                                        candidate.rectified_crop = webp::Encoder::from_image(&evidence_crop)
-                                            .ok()
-                                            .map(|encoder| encoder.encode(90.0).to_vec());
+                                        candidate.rectified_crop =
+                                            webp::Encoder::from_image(&evidence_crop)
+                                                .ok()
+                                                .map(|encoder| encoder.encode(90.0).to_vec());
                                         candidate.bbox = bbox;
                                         if let Some((preview_id, crop_path)) = preview {
                                             candidate.display_preview_id = Some(preview_id);
@@ -425,7 +442,12 @@ pub fn start_lpr_system(
                         Ok((merged.into_values().collect(), counters))
                     }
                 } else {
-                    match local_engine.detect_plate_crops_from_rgb(&rgb, frame.width, frame.height, roi) {
+                    match local_engine.detect_plate_crops_from_rgb(
+                        &rgb,
+                        frame.width,
+                        frame.height,
+                        roi,
+                    ) {
                         Err(error) => Err(error.to_string()),
                         Ok(crops) => {
                             let mut counters = crate::metrics::EngineCounters::default();
@@ -441,33 +463,39 @@ pub fn start_lpr_system(
                                     &mut preview_slots,
                                     &rt,
                                 );
-                                let mut candidate = if crate::config::bool_var("RECTIFY_ENABLED", true) {
-                                    crate::metrics::on_rectify_attempt(camera_id);
-                                    let evidence_crop = match rt.block_on(snapshot::rectify_image_for_ocr(&crop)) {
-                                        Ok(rectified) => {
-                                            crate::metrics::on_rectify_success(camera_id);
-                                            rectified
-                                        }
-                                        Err(error) => {
-                                            let message = error.to_string();
-                                            if message.contains("timeout") {
-                                                crate::metrics::on_rectify_timeout(camera_id);
-                                            } else {
-                                                crate::metrics::on_rectify_rejected(camera_id);
+                                let mut candidate =
+                                    if crate::config::bool_var("RECTIFY_ENABLED", true) {
+                                        crate::metrics::on_rectify_attempt(camera_id);
+                                        let evidence_crop = match rt
+                                            .block_on(snapshot::rectify_image_for_ocr(&crop))
+                                        {
+                                            Ok(rectified) => {
+                                                crate::metrics::on_rectify_success(camera_id);
+                                                rectified
                                             }
-                                            tracing::debug!("[RECTIFY] evidence fallback ke crop asli: {:?}", error);
-                                            crop.clone()
-                                        }
+                                            Err(error) => {
+                                                let message = error.to_string();
+                                                if message.contains("timeout") {
+                                                    crate::metrics::on_rectify_timeout(camera_id);
+                                                } else {
+                                                    crate::metrics::on_rectify_rejected(camera_id);
+                                                }
+                                                tracing::debug!(
+                                                "[RECTIFY] evidence fallback ke crop asli: {:?}",
+                                                error
+                                            );
+                                                crop.clone()
+                                            }
+                                        };
+                                        local_engine.recognize_crop_with_evidence(
+                                            &crop,
+                                            &evidence_crop,
+                                            bbox,
+                                            &mut counters,
+                                        )
+                                    } else {
+                                        local_engine.recognize_crop(&crop, bbox, &mut counters)
                                     };
-                                    local_engine.recognize_crop_with_evidence(
-                                        &crop,
-                                        &evidence_crop,
-                                        bbox,
-                                        &mut counters,
-                                    )
-                                } else {
-                                    local_engine.recognize_crop(&crop, bbox, &mut counters)
-                                };
                                 if let Some(candidate) = candidate.as_mut() {
                                     if let Some((preview_id, crop_path)) = preview {
                                         candidate.display_preview_id = Some(preview_id);
@@ -500,10 +528,12 @@ pub fn start_lpr_system(
                     }
 
                     let min_width_px = crate::config::f32_var("PLATE_MIN_WIDTH_PX", 0.0).max(0.0);
-                    let tracked = trackers
-                        .entry(camera_id)
-                        .or_default()
-                        .update(&results.iter().map(|candidate| candidate.bbox.clone()).collect::<Vec<_>>());
+                    let tracked = trackers.entry(camera_id).or_default().update(
+                        &results
+                            .iter()
+                            .map(|candidate| candidate.bbox.clone())
+                            .collect::<Vec<_>>(),
+                    );
                     for (candidate, tracked_box) in results.into_iter().zip(tracked) {
                         let bbox_w = candidate.bbox.x2 - candidate.bbox.x1;
                         if min_width_px > 0.0 && bbox_w < min_width_px {
@@ -561,7 +591,8 @@ pub fn start_lpr_system(
                         // karakter sebagai '?'. Ini hanya memulihkan karakter yang konsisten;
                         // operator tetap menjadi sumber kebenaran final.
                         let track_key = (camera_id, tracked_box.track_id);
-                        let char_vote_window = crate::config::u64_var("PLATE_VOTE_WINDOW_SECS", 5).max(1);
+                        let char_vote_window =
+                            crate::config::u64_var("PLATE_VOTE_WINDOW_SECS", 5).max(1);
                         let char_now = std::time::Instant::now();
                         char_votes.retain(|_, (at, _)| {
                             char_now.duration_since(*at).as_secs() < char_vote_window
@@ -581,7 +612,10 @@ pub fn start_lpr_system(
                         let plate_chars: Vec<char> = plate.chars().collect();
                         if raw_chars.len() == plate_chars.len() && !plate_chars.is_empty() {
                             let state = char_votes.entry(track_key).or_insert_with(|| {
-                                (char_now, vec![std::collections::HashMap::new(); plate_chars.len()])
+                                (
+                                    char_now,
+                                    vec![std::collections::HashMap::new(); plate_chars.len()],
+                                )
                             });
                             if state.1.len() != plate_chars.len() {
                                 state.0 = char_now;
@@ -596,12 +630,12 @@ pub fn start_lpr_system(
                                 crate::config::f32_var("PLATE_UNCERTAIN_CHAR_SCORE", 0.7);
                             let mut consensus = plate_chars;
                             for (index, character) in consensus.iter_mut().enumerate() {
-                                if alnum_scores.get(index).copied().unwrap_or(1.0) >= char_threshold {
+                                if alnum_scores.get(index).copied().unwrap_or(1.0) >= char_threshold
+                                {
                                     continue;
                                 }
-                                if let Some((&best, &count)) = state.1[index]
-                                    .iter()
-                                    .max_by_key(|(_, count)| *count)
+                                if let Some((&best, &count)) =
+                                    state.1[index].iter().max_by_key(|(_, count)| *count)
                                 {
                                     if count >= required {
                                         *character = best;
@@ -663,7 +697,8 @@ pub fn start_lpr_system(
                                 .get(&camera_id)
                                 .filter(|(previous, at, _)| {
                                     std::time::Instant::now().duration_since(*at).as_secs()
-                                        < crate::config::u64_var("PLATE_PASS_WINDOW_SECS", 12).max(1)
+                                        < crate::config::u64_var("PLATE_PASS_WINDOW_SECS", 12)
+                                            .max(1)
                                         && plate_distance(previous, &plate) <= 2
                                 })
                                 .map(|(_, _, passage_id)| passage_id)
@@ -693,13 +728,8 @@ pub fn start_lpr_system(
                                     "CONFIRMED".to_string()
                                 },
                             };
-                            let entry = BatchEntry::with_quality(
-                                plate,
-                                confidence,
-                                bbox,
-                                quality,
-                                event,
-                            );
+                            let entry =
+                                BatchEntry::with_quality(plate, confidence, bbox, quality, event);
                             let observed_at = std::time::Instant::now();
                             let batch_key = (camera_id, tracked_box.track_id);
                             let joined = plate_batches
@@ -786,7 +816,8 @@ pub fn start_lpr_system(
                         let mut group: Option<((i64, String), VoteState)> = None;
                         for (k, state) in votes.iter() {
                             if k.0 != camera_id
-                                || now_instant.duration_since(state.first_seen).as_secs() >= vote_window
+                                || now_instant.duration_since(state.first_seen).as_secs()
+                                    >= vote_window
                             {
                                 continue;
                             }
@@ -1195,7 +1226,10 @@ fn send_finalized_batch(
             return true;
         }
     }
-    pass_cache.insert(event.camera_id, (event.plate.clone(), now, event.passage_id.clone()));
+    pass_cache.insert(
+        event.camera_id,
+        (event.plate.clone(), now, event.passage_id.clone()),
+    );
     if result.uncertain {
         event.detection_status = "UNCERTAIN".to_string();
     }

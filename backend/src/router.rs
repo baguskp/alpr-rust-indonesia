@@ -86,6 +86,11 @@ pub fn build_router(state: AppState) -> Router {
         ));
 
     let admin_routes = OpenApiRouter::new()
+        .routes(routes!(handlers::start_backup_export))
+        .routes(routes!(handlers::backup_status))
+        .routes(routes!(handlers::download_backup))
+        .routes(routes!(handlers::validate_backup))
+        .routes(routes!(handlers::restore_configuration))
         .routes(routes!(
             handlers::create_user,
             handlers::delete_user,
@@ -212,7 +217,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/character-annotations/{plate_read_id}/reject",
             post(handlers::reject_character_annotation),
         )
-        .layer(DefaultBodyLimit::max(26 * 1024 * 1024))
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
         .route_layer(middleware::from_fn(auth::admin_middleware))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

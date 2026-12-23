@@ -140,7 +140,15 @@ pub async fn trim_history(days: u64, db: &Pool<Sqlite>, snapshot_dir: &str) {
         .bind(&modifier)
         .execute(db)
         .await;
-    let result: Result<Vec<(Option<String>, Option<String>, Option<String>, Option<String>)>, _> = sqlx::query_as(
+    let result: Result<
+        Vec<(
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )>,
+        _,
+    > = sqlx::query_as(
         r#"
         DELETE FROM plate_reads
         WHERE timestamp < datetime('now', ?1)
@@ -186,7 +194,15 @@ pub async fn trim_unconfirmed(hours: u64, db: &Pool<Sqlite>, snapshot_dir: &str)
     }
 
     let modifier = format!("-{hours} hours");
-    let result: Result<Vec<(Option<String>, Option<String>, Option<String>, Option<String>)>, _> = sqlx::query_as(
+    let result: Result<
+        Vec<(
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )>,
+        _,
+    > = sqlx::query_as(
         r#"
         DELETE FROM plate_reads
         WHERE detection_status = 'UNCONFIRMED'

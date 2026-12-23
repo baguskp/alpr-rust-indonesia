@@ -64,7 +64,11 @@ pub fn iou(a: &BoundingBox, b: &BoundingBox) -> f32 {
 
 /// Non-maximum suppression untuk menggabungkan hasil dari beberapa tile.
 pub fn nms(mut boxes: Vec<BoundingBox>, threshold: f32) -> Vec<BoundingBox> {
-    boxes.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    boxes.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut keep: Vec<BoundingBox> = Vec::new();
     for candidate in boxes {
@@ -313,7 +317,14 @@ mod tiling_tests {
     use super::*;
 
     fn bbox(x1: f32, y1: f32, x2: f32, y2: f32, score: f32) -> BoundingBox {
-        BoundingBox { x1, y1, x2, y2, score, class_id: 0 }
+        BoundingBox {
+            x1,
+            y1,
+            x2,
+            y2,
+            score,
+            class_id: 0,
+        }
     }
 
     #[test]

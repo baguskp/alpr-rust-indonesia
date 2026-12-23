@@ -13,7 +13,8 @@ use crate::{
 };
 
 fn trainer_url() -> String {
-    crate::config::get("OCR_TRAINER_URL").unwrap_or_else(|| "http://host.docker.internal:8890".to_string())
+    crate::config::get("OCR_TRAINER_URL")
+        .unwrap_or_else(|| "http://host.docker.internal:8890".to_string())
 }
 
 fn trainer_token() -> Option<String> {
@@ -32,10 +33,12 @@ async fn call_trainer(method: reqwest::Method, path: &str) -> Result<Value, AppE
     if let Some(t) = trainer_token() {
         req = req.header("X-Trainer-Token", t);
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| AppError::bad_request(format!("Service trainer host tidak bisa dihubungi ({}): {e}", url)))?;
+    let resp = req.send().await.map_err(|e| {
+        AppError::bad_request(format!(
+            "Service trainer host tidak bisa dihubungi ({}): {e}",
+            url
+        ))
+    })?;
     let status = resp.status();
     let text = resp.text().await.unwrap_or_default();
     let body: Value = serde_json::from_str(&text).unwrap_or_else(|_| json!({}));
@@ -63,13 +66,12 @@ pub async fn ocr_train_status(
     State(state): State<AppState>,
     Extension(_user): Extension<User>,
 ) -> Json<Value> {
-    let installed: Option<String> = sqlx::query_scalar(
-        "SELECT value FROM settings WHERE key = 'tune.PLATE_OCR_MODEL'",
-    )
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten();
+    let installed: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'tune.PLATE_OCR_MODEL'")
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten();
 
     match call_trainer(reqwest::Method::GET, "/status").await {
         Ok(mut v) => {
@@ -250,8 +252,14 @@ async fn save_and_activate(
         .map_err(|e| AppError::internal(format!("Gagal simpan dict: {e}")))?;
 
     for (key, value) in [
-        ("tune.PLATE_OCR_MODEL", onnx_path.to_string_lossy().to_string()),
-        ("tune.PLATE_OCR_DICT", dict_path.to_string_lossy().to_string()),
+        (
+            "tune.PLATE_OCR_MODEL",
+            onnx_path.to_string_lossy().to_string(),
+        ),
+        (
+            "tune.PLATE_OCR_DICT",
+            dict_path.to_string_lossy().to_string(),
+        ),
     ] {
         sqlx::query(
             "INSERT INTO settings (key, value) VALUES (?, ?)              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -329,10 +337,12 @@ pub async fn ocr_train_uninstall(
     State(state): State<AppState>,
     Extension(_user): Extension<User>,
 ) -> Result<Json<Value>, AppError> {
-    sqlx::query("DELETE FROM settings WHERE key IN ('tune.PLATE_OCR_MODEL', 'tune.PLATE_OCR_DICT')")
-        .execute(&state.db)
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+    sqlx::query(
+        "DELETE FROM settings WHERE key IN ('tune.PLATE_OCR_MODEL', 'tune.PLATE_OCR_DICT')",
+    )
+    .execute(&state.db)
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
     crate::config::set_override("PLATE_OCR_MODEL", None);
     crate::config::set_override("PLATE_OCR_DICT", None);
     tracing::info!("[OCR-TRAIN] rollback ke model OCR default");
@@ -566,7 +576,9 @@ pub async fn ocr_train_model_download(
     headers.insert(header::CONTENT_TYPE, ctype.parse().unwrap());
     headers.insert(
         header::CONTENT_DISPOSITION,
-        format!("attachment; filename=\"{filename}\"").parse().unwrap(),
+        format!("attachment; filename=\"{filename}\"")
+            .parse()
+            .unwrap(),
     );
     Ok((headers, bytes).into_response())
 }
@@ -654,9 +666,9 @@ pub async fn ocr_train_pack(
     Extension(_user): Extension<User>,
 ) -> Result<Response, AppError> {
     let path = "/app/assets/trainer_pack.zip";
-    let bytes = tokio::fs::read(path)
-        .await
-        .map_err(|_| AppError::not_found("Paket trainer tidak ada di image (/app/assets/trainer_pack.zip)"))?;
+    let bytes = tokio::fs::read(path).await.map_err(|_| {
+        AppError::not_found("Paket trainer tidak ada di image (/app/assets/trainer_pack.zip)")
+    })?;
     let mut headers = HeaderMap::new();
     headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
     headers.insert(
@@ -690,7 +702,13 @@ mod model_catalog_tests {
         let invalid_dict = root.join("invalid_dict");
         let unsafe_id = root.join("not.a.safe-id");
         let unsafe_filename = root.join("unsafe_filename");
-        for dir in [&valid, &missing_dict, &invalid_dict, &unsafe_id, &unsafe_filename] {
+        for dir in [
+            &valid,
+            &missing_dict,
+            &invalid_dict,
+            &unsafe_id,
+            &unsafe_filename,
+        ] {
             fs::create_dir_all(dir).unwrap();
         }
         let model = vec![0; 1_000_000];

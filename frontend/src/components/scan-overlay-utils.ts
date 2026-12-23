@@ -1,4 +1,5 @@
 export const DETECTION_FLASH_MS = 1800;
+export const DETECTION_FADE_MS = 450;
 
 export function isRecentDetection(
   timestamp: string | null | undefined,

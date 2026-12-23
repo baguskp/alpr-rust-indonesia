@@ -5,8 +5,8 @@ use std::sync::{
     atomic::{AtomicU32, AtomicU64, Ordering},
     Arc,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::models::{CameraConfig, Exclusions, Roi, VideoFrame};
@@ -71,10 +71,7 @@ pub async fn validate_rtsp_url(url: String, timeout_secs: u64) -> Result<(), Str
             };
             match msg.view() {
                 gst::MessageView::Error(err) => {
-                    outcome = Err(format!(
-                        "Failed to connect to RTSP stream: {}",
-                        err.error()
-                    ));
+                    outcome = Err(format!("Failed to connect to RTSP stream: {}", err.error()));
                     break;
                 }
                 gst::MessageView::StateChanged(sc) => {
@@ -151,7 +148,11 @@ pub async fn start_rtsp_ingest(
             Ok(p) => p.downcast::<gstreamer::Pipeline>().unwrap(),
             Err(e) => {
                 let detail = e.to_string().replace(&rtsp_url, &redact_url(&rtsp_url));
-                tracing::error!("[CAM {}] Failed to launch pipeline: {}. Retrying in 1s...", camera_id, detail);
+                tracing::error!(
+                    "[CAM {}] Failed to launch pipeline: {}. Retrying in 1s...",
+                    camera_id,
+                    detail
+                );
                 let _ = jpeg_tx.send(None);
                 crate::metrics::on_error(camera_id, "gagal membuat pipeline");
                 let delay = reconnect_delay(attempt);
@@ -165,7 +166,10 @@ pub async fn start_rtsp_ingest(
         };
 
         let rate_limiter = pipeline.by_name("rate_limiter").unwrap();
-        rate_limiter.set_property("max-rate", current_fps.load(Ordering::Relaxed).max(1) as i32);
+        rate_limiter.set_property(
+            "max-rate",
+            current_fps.load(Ordering::Relaxed).max(1) as i32,
+        );
 
         let browser_sink = pipeline.by_name("browser_sink").unwrap();
         let browser_appsink = browser_sink.downcast::<AppSink>().unwrap();
@@ -285,7 +289,11 @@ pub async fn start_rtsp_ingest(
         );
 
         if let Err(err) = pipeline.set_state(gstreamer::State::Playing) {
-            tracing::error!("[CAM {}] Failed to set pipeline to Playing: {}", camera_id, err);
+            tracing::error!(
+                "[CAM {}] Failed to set pipeline to Playing: {}",
+                camera_id,
+                err
+            );
             crate::metrics::on_error(camera_id, &format!("set_state: {err}"));
             stop_pipeline(&pipeline, &jpeg_tx);
             let delay = reconnect_delay(attempt);
@@ -357,7 +365,10 @@ pub async fn start_rtsp_ingest(
             }
         }
 
-        tracing::warn!("[CAM {}] Stream ended/failed or config changed. Cleaning up...", camera_id);
+        tracing::warn!(
+            "[CAM {}] Stream ended/failed or config changed. Cleaning up...",
+            camera_id
+        );
         stop_pipeline(&pipeline, &jpeg_tx);
 
         // Kalau frame sempat mengalir, mulai lagi dengan backoff awal.

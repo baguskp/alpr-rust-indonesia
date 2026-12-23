@@ -68,7 +68,10 @@ pub async fn delete_correction(
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     if res.rows_affected() == 0 {
-        return Err(AppError::not_found(format!("Koreksi {} tidak ditemukan", raw)));
+        return Err(AppError::not_found(format!(
+            "Koreksi {} tidak ditemukan",
+            raw
+        )));
     }
     Ok(Json(serde_json::json!({ "success": true })))
 }
@@ -91,5 +94,7 @@ pub async fn clear_corrections(
         .execute(&state.db)
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
-    Ok(Json(serde_json::json!({ "success": true, "deleted": res.rows_affected() })))
+    Ok(Json(
+        serde_json::json!({ "success": true, "deleted": res.rows_affected() }),
+    ))
 }

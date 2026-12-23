@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
-type Group = { id: number; name: string; slug: string; enabled: boolean };
+type Group = { id: number; name: string; slug: string; enabled: boolean; display_url?: string | null };
 type Camera = { id: number; name: string };
 
 export default function CameraGroupsSettings() {
@@ -14,7 +14,7 @@ export default function CameraGroupsSettings() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [url, setUrl] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
 
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const load = async () => {
@@ -49,11 +49,10 @@ export default function CameraGroupsSettings() {
     setName(''); setSlug(''); await load();
   };
 
-  const copyUrl = async () => {
-    if (!url) return;
-    await navigator.clipboard.writeText(url);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+  const copyUrl = async (value: string) => {
+    await navigator.clipboard.writeText(value);
+    setCopied(value);
+    window.setTimeout(() => setCopied(null), 1500);
   };
 
   const regenerate = async (groupId: number) => {
@@ -63,7 +62,8 @@ export default function CameraGroupsSettings() {
     if (!response.ok) return;
     const result = await response.json();
     setUrl(`${window.location.origin}${result.display_url}`);
-    setCopied(false);
+    setCopied(null);
+    await load();
   };
 
   const toggleCamera = async (groupId: number, cameraId: number) => {
@@ -93,8 +93,8 @@ export default function CameraGroupsSettings() {
       {url && (
         <div className="flex flex-wrap items-center gap-2 rounded bg-muted p-2 text-sm">
           <span className="min-w-0 flex-1 break-all">URL display: {url}</span>
-          <Button size="sm" variant="outline" onClick={() => void copyUrl()}>
-            {copied ? 'Tersalin' : 'Salin URL'}
+          <Button size="sm" variant="outline" onClick={() => void copyUrl(url)}>
+            {copied === url ? 'Tersalin' : 'Salin URL'}
           </Button>
         </div>
       )}
@@ -107,6 +107,16 @@ export default function CameraGroupsSettings() {
                 Buat ulang URL
               </Button>
             </div>
+            {group.display_url ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded bg-muted p-2 text-sm">
+                <span className="min-w-0 flex-1 break-all">URL display: {window.location.origin}{group.display_url}</span>
+                <Button size="sm" variant="outline" onClick={() => void copyUrl(`${window.location.origin}${group.display_url}`)}>
+                  {copied === `${window.location.origin}${group.display_url}` ? 'Tersalin' : 'Salin URL'}
+                </Button>
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-muted-foreground">URL lama tetap valid, tetapi token lama tidak dapat ditampilkan kembali. Buat ulang URL sekali untuk menyimpannya di UI.</p>
+            )}
             <div className="mt-2 flex flex-wrap gap-2">
               {cameras.map((camera) => {
                 const assigned = members[group.id]?.includes(camera.id) ?? false;

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { mergeRealtimePlateEvents, type RealtimePlateEvent } from './live-overlay-utils';
 
 export interface DetectionUpdate {
   camera_id: number;
@@ -10,6 +11,11 @@ export interface DetectionUpdate {
 }
 
 export type DetectionByCamera = Record<number, DetectionUpdate>;
+
+export interface LiveOverlayState {
+  detections: DetectionByCamera;
+  plateEvents: RealtimePlateEvent[];
+}
 
 const STALE_MS = 1500;
 
@@ -27,8 +33,21 @@ function isValidDetection(value: unknown): value is DetectionUpdate {
   );
 }
 
-export function useDetectionOverlay(): DetectionByCamera {
+function isValidPlateEvent(value: unknown): value is RealtimePlateEvent {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Partial<RealtimePlateEvent>;
+  return (
+    typeof item.plate === 'string' &&
+    item.plate.length > 0 &&
+    typeof item.confidence === 'number' &&
+    typeof item.was_allowed === 'boolean' &&
+    typeof item.timestamp === 'string'
+  );
+}
+
+export function useLiveOverlay(): LiveOverlayState {
   const [detections, setDetections] = useState<DetectionByCamera>({});
+  const [plateEvents, setPlateEvents] = useState<RealtimePlateEvent[]>([]);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -46,9 +65,15 @@ export function useDetectionOverlay(): DetectionByCamera {
     socket.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data) as { type?: string; data?: unknown };
-        if (message.type !== 'detection' || !isValidDetection(message.data)) return;
-        const detection = message.data;
-        setDetections((current) => ({ ...current, [detection.camera_id]: detection }));
+        if (message.type === 'detection') {
+          if (!isValidDetection(message.data)) return;
+          const detection = message.data;
+          setDetections((current) => ({ ...current, [detection.camera_id]: detection }));
+          return;
+        }
+        if (isValidPlateEvent(message)) {
+          setPlateEvents((current) => mergeRealtimePlateEvents(current, [message]));
+        }
       } catch {
         // Abaikan payload WebSocket yang bukan format deteksi.
       }
@@ -71,5 +96,9 @@ export function useDetectionOverlay(): DetectionByCamera {
     };
   }, []);
 
-  return detections;
+  return { detections, plateEvents };
+}
+
+export function useDetectionOverlay(): DetectionByCamera {
+  return useLiveOverlay().detections;
 }

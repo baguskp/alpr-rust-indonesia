@@ -101,10 +101,13 @@ services:
       - WEBHOOK_TIMEOUT_SECS=${WEBHOOK_TIMEOUT_SECS:-10}
       - WEBHOOK_RETRY_MAX=${WEBHOOK_RETRY_MAX:-2}
       - WEBHOOK_ALLOW_PRIVATE=${WEBHOOK_ALLOW_PRIVATE:-false}
+      # Read-only host env file used only when creating migration backups.
+      - HOST_ENV_PATH=${HOST_ENV_PATH:-/app/host.env}
     volumes:
       # Persist the SQLite database outside the container
       - backend_data:/app/data
       - backend_snapshots:/app/snapshots
+      - ./.env:/app/host.env:ro
 
   frontend:
     restart: unless-stopped

@@ -807,6 +807,7 @@ mod tests {
     use tokio::sync::{broadcast, mpsc, watch};
 
     use crate::{
+        backup::BackupManager,
         cameras::CameraSupervisor,
         models::{Claims, DetectionUpdate, GroupDisplayUpdate, PipelineConfig, PlateRead},
         router,
@@ -935,6 +936,10 @@ mod tests {
             },
             encryption_key: vec![0; 32],
             snapshot_dir: std::env::temp_dir().to_string_lossy().into_owned(),
+            backup: Arc::new(BackupManager::new(
+                pool.clone(),
+                std::env::temp_dir().to_string_lossy().into_owned(),
+            )),
         };
         let app = router::build_router(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

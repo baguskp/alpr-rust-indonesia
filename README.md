@@ -86,7 +86,7 @@ Aksi HTTP (`Actions`) punya **jenis**:
 
 | Jenis | Kapan dipanggil | Retry | Timeout |
 |---|---|---|---|
-| `webhook` | setiap plat **CONFIRMED** (tidak tergantung allow list), bila saklar webhook ON | ya (5xx/429) | `WEBHOOK_TIMEOUT_SECS` (10 s) |
+| `webhook` | setiap plat yang berhasil masuk History (termasuk `UNCERTAIN`/`UNCONFIRMED` bila disimpan), bila saklar webhook ON | ya (5xx/429) | `WEBHOOK_TIMEOUT_SECS` (10 s) |
 | `gate` | hanya plat di **allow list** + saklar gerbang ON | **tidak** (perintah buka tidak boleh ganda) | `GATE_TIMEOUT_SECS` (3 s) |
 
 Keduanya saklar terpisah di Settings → Processing Engine. Aksi lama (tanpa `kind`) dianggap `gate`.
@@ -97,7 +97,7 @@ jadi tiap titik bisa punya endpoint webhook yang berbeda. Kalau kamera dihapus, 
 berlaku untuk semua kamera (`ON DELETE SET NULL`).
 
 Variabel yang bisa dipakai di **Body Template**: `${LICENCE_PLATE}`, `${CAMERA_ID}`,
-`${CAMERA_NAME}`, `${TIMESTAMP}` (RFC3339 UTC), `${TIMESTAMP_LOCAL}` (mudah dibaca, mis. `15 Des 2026 11.32 WIB`), `${CONFIDENCE}` (0–1, 2 desimal).
+`${CAMERA_NAME}`, `${TIMESTAMP}` (RFC3339 UTC), `${TIMESTAMP_LOCAL}` (mudah dibaca, mis. `15 Des 2026 11.32 WIB`), `${CONFIDENCE}` (0–1, 2 desimal), `${DETECTION_STATUS}`.
 Zona `${TIMESTAMP_LOCAL}` default WIB (UTC+7); ubah lewat env `NOTIFY_TZ_OFFSET_HOURS` (mis. 8) dan `NOTIFY_TZ_LABEL` (mis. `WITA`).
 Semua disisipkan dengan aman untuk JSON (tanda kutip di nama kamera di-escape).
 Tombol **Test** memakai `${CAMERA_NAME}=TEST`, `${CAMERA_ID}=0`.
@@ -325,7 +325,42 @@ Backup otomatis berjalan saat start lalu setiap 24 jam ke `BACKUP_DIR` (`/app/da
   **tanpa file ini kredensial RTSP tidak bisa didekripsi**;
 - disimpan 7 file terakhir, yang lebih lama dihapus otomatis.
 
-Restore (hentikan backend dulu agar tidak ada penulis aktif):
+### Portable VISTA backup
+
+Portable package memakai root `vista-backup-v1/`, manifest, dan SHA-256 checksums.
+Configuration package berisi konfigurasi, keys, model/branding, dan `.env`, tetapi tidak
+berisi history/evidence. Full package juga berisi database dan seluruh snapshots/evidence.
+**Keduanya berisi rahasia** (`.env`, keys, password hashes, dan kredensial RTSP terenkripsi):
+simpan dan kirim hanya melalui kanal tepercaya.
+
+Export/validate memakai CLI host (token admin tidak pernah ditulis ke archive atau log):
+
+```bash
+export VISTA_API_TOKEN='TOKEN_ADMIN'
+python tools/vista_backup.py export --type configuration --api-url http://localhost:8888 --output vista-config.zip
+python tools/vista_backup.py export --type full --api-url http://localhost:8888 --output vista-full.zip
+python tools/vista_backup.py validate vista-config.zip
+```
+
+Configuration restore dapat dilakukan dari UI atau CLI dan selalu membutuhkan konfirmasi
+tepat `RESTORE`. Full restore hanya melalui host CLI karena mengganti Docker volumes dan
+`.env`; CLI membuat safety package, menunggu health/readiness, menjalankan SQLite
+integrity check, lalu melakukan rollback otomatis bila startup gagal:
+
+```bash
+python tools/vista_backup.py restore vista-config.zip --project-dir . --confirm RESTORE
+python tools/vista_backup.py restore vista-full.zip --project-dir . --confirm RESTORE
+```
+
+`docker-compose.yml` memasang `.env` sebagai `/app/host.env:ro` agar backend dapat
+mengekspor package, tanpa akses Docker socket. Lihat [`docs/VISTA_BACKUP_RESTORE.md`](./docs/VISTA_BACKUP_RESTORE.md)
+untuk runbook migrasi dan rollback.
+
+### Recovery SQLite lama (fallback)
+
+Untuk backup SQLite harian lama saja, hentikan backend agar tidak ada penulis aktif.
+Recovery ini tidak menggantikan portable full package karena tidak memulihkan seluruh
+snapshot/evidence atau `.env`:
 
 ```bash
 docker compose stop backend
@@ -347,7 +382,7 @@ dilindungi dari pembersihan berbasis batas ukuran.
 | Kredensial RTSP | dienkripsi AES-256-GCM di DB, diredaksi di log & respons API; `encryption_key.txt` wajib ikut backup |
 | Webhook | hanya `http/https`, host di-resolve dan IP privat/loopback ditolak (SSRF), timeout 10 s, retry 2× untuk 5xx/429 |
 | Gate | saklar **"Buka gerbang otomatis"** (`gate_enabled`), hanya untuk aksi berjenis “gerbang”. Default matikan bila belum dipakai |
-| Webhook | saklar **"Kirim webhook / notifikasi"** (`webhook_enabled`), terpisah dari gerbang; dipanggil untuk setiap plat terkonfirmasi |
+| Webhook | saklar **"Kirim webhook / notifikasi"** (`webhook_enabled`), terpisah dari gerbang; dipanggil segera setelah setiap row masuk History |
 | CORS | default menolak lintas-origin; set `CORS_ALLOWED_ORIGINS` bila perlu |
 
 **Jangan** mengekspos ke internet: port backend `3000` (API admin + Swagger), file `data/anpr.db`,

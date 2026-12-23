@@ -1,4 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Radio, RefreshCw, WifiOff } from 'lucide-react';
+import { formatDisplayClock, getDisplayConnectionState } from './display-header-utils';
+import { getDisplayEventLayout } from './display-event-utils';
+import PlateBadge from './PlateBadge';
 
 interface DisplayEvent {
   id?: number;
@@ -59,12 +63,177 @@ const upsertDisplayEvent = (current: DisplayEvent[], incoming: DisplayEvent) => 
   return [merged, ...current.filter((_, itemIndex) => itemIndex !== index)].slice(0, 40);
 };
 
+function CropFrame({
+  image,
+  imageUrl,
+  compact = false,
+}: {
+  image: string;
+  imageUrl: (filename: string) => string;
+  compact?: boolean;
+}) {
+  const source = imageUrl(image.split('/').pop() ?? image);
+  return (
+    <div className={`relative overflow-hidden rounded-xl border border-slate-700 bg-black ${compact ? 'h-20 sm:h-24' : 'aspect-[3/1] min-h-32'}`}>
+      <img src={source} aria-hidden className="absolute inset-0 h-full w-full scale-110 object-cover opacity-25 blur-xl" />
+      <img
+        className="relative z-10 h-full w-full object-contain"
+        src={source}
+        alt="Crop awal plat"
+      />
+      <span className="absolute bottom-1 left-1/2 z-20 -translate-x-1/2 rounded bg-black/65 px-2 py-0.5 text-[10px] uppercase tracking-wider text-slate-300">
+        {compact ? 'Crop' : 'Crop awal'}
+      </span>
+    </div>
+  );
+}
+
+function StatusPill({ event, processing }: { event: DisplayEvent; processing: boolean }) {
+  return (
+    <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${processing ? 'bg-sky-500/20 text-sky-300' : event.detection_status === 'CONFIRMED' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
+      {processing ? 'Sedang membaca…' : event.detection_status === 'CONFIRMED' ? 'Pembacaan sesuai' : 'Perlu dicek operator'}
+    </span>
+  );
+}
+
+function Suggestions({
+  event,
+  copiedKey,
+  copyPlate,
+  compact = false,
+}: {
+  event: DisplayEvent;
+  copiedKey: string | null;
+  copyPlate: (key: string, plate: string) => Promise<void>;
+  compact?: boolean;
+}) {
+  if (!event.second_opinions?.length) return null;
+  if (compact) {
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <span className="font-semibold text-sky-300">Saran:</span>
+        {event.second_opinions.slice(0, 2).map((suggestion, index) => {
+          const value = suggestion.plate ?? suggestion.raw ?? '?';
+          const key = `suggestion-${event.id ?? event.preview_id ?? 'event'}-${index}`;
+          return (
+            <span key={`${suggestion.model}-${value}-${index}`} className="inline-flex items-center gap-1">
+              <span className="font-mono font-bold text-sky-100">{value}</span>
+              {suggestion.confidence != null && <span className="text-sky-300">{(suggestion.confidence * 100).toLocaleString('id-ID', { maximumFractionDigits: 0 })}%</span>}
+              <button type="button" className="rounded border border-sky-400/40 px-1 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/50" onClick={() => void copyPlate(key, value)}>
+                {copiedKey === key ? 'Tersalin' : 'Salin'}
+              </button>
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-4 rounded-xl border border-sky-400/30 bg-sky-950/30 p-3">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">Saran FastALPR</div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        {event.second_opinions.slice(0, 3).map((suggestion, index) => {
+          const value = suggestion.plate ?? suggestion.raw ?? '?';
+          const key = `suggestion-${event.id ?? event.preview_id ?? 'event'}-${index}`;
+          return (
+            <div key={`${suggestion.model}-${value}-${index}`} className="flex items-center gap-1.5">
+              <span className="text-lg font-black tracking-wider text-white">{value}</span>
+              {suggestion.confidence != null && (
+                <span className="text-xs font-semibold text-sky-200">{(suggestion.confidence * 100).toLocaleString('id-ID', { maximumFractionDigits: 0 })}%</span>
+              )}
+              <button
+                type="button"
+                className="rounded border border-sky-400/40 px-1.5 py-0.5 text-[10px] text-sky-200 hover:bg-sky-900/50"
+                onClick={() => void copyPlate(key, value)}
+              >
+                {copiedKey === key ? 'Tersalin' : 'Salin'}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function DisplayEventCard({
+  event,
+  index,
+  imageUrl,
+  formatDateTime,
+  copiedKey,
+  copyPlate,
+}: {
+  event: DisplayEvent;
+  index: number;
+  imageUrl: (filename: string) => string;
+  formatDateTime: (value: string) => string;
+  copiedKey: string | null;
+  copyPlate: (key: string, plate: string) => Promise<void>;
+}) {
+  const featured = getDisplayEventLayout(index) === 'featured';
+  const processing = event.display_status === 'PROCESSING';
+  const image = event.crop_path;
+  const currentKey = `current-${eventKey(event)}`;
+  const camera = event.camera_name ?? `Kamera ${event.camera_id ?? '-'}`;
+
+  if (featured) {
+    return (
+      <article className="flex flex-col gap-3 rounded-2xl border border-sky-400/30 bg-slate-900 p-3 shadow-lg sm:p-4">
+        <header className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-300">Transaksi terbaru</div>
+            <div className="mt-1 text-sm font-semibold text-slate-200">{camera}</div>
+          </div>
+          <time className="shrink-0 text-right text-xs text-slate-400">{formatDateTime(event.timestamp)}</time>
+        </header>
+        <div className="grid gap-3 md:grid-cols-[minmax(0,1.15fr)_minmax(250px,0.85fr)]">
+          {image ? <CropFrame image={image} imageUrl={imageUrl} /> : <div className="flex min-h-32 items-center justify-center rounded-xl border border-dashed border-slate-700 text-sm text-slate-500">Crop belum tersedia</div>}
+          <div className="flex min-w-0 flex-col rounded-xl border border-slate-700 bg-slate-950/60 p-3 sm:p-4">
+            <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">Bacaan utama</div>
+            <div className="mt-2 flex min-h-16 flex-wrap items-center gap-2">
+              {event.plate ? <PlateBadge plate={event.plate} size="lg" /> : <span className="text-2xl font-black tracking-widest text-slate-300">Membaca…</span>}
+              {event.plate && (
+                <button type="button" className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800" onClick={() => void copyPlate(currentKey, event.plate!)}>
+                  {copiedKey === currentKey ? 'Tersalin' : 'Salin'}
+                </button>
+              )}
+            </div>
+            <div className="mt-3"><StatusPill event={event} processing={processing} /></div>
+            <div className="mt-2 text-sm text-slate-400">Keyakinan: <strong className="text-slate-200">{processing ? 'Menunggu OCR…' : `${(event.confidence * 100).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`}</strong></div>
+            <Suggestions event={event} copiedKey={copiedKey} copyPlate={copyPlate} />
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <article className="rounded-xl border border-slate-800 bg-slate-900/80 p-2.5 sm:p-3">
+      <div className="grid items-center gap-3 sm:grid-cols-[150px_minmax(0,1fr)_auto]">
+        {image ? <CropFrame image={image} imageUrl={imageUrl} compact /> : <div className="flex h-20 items-center justify-center rounded-xl border border-dashed border-slate-700 text-xs text-slate-600">Tanpa crop</div>}
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="truncate font-mono text-xl font-black tracking-widest text-white">{event.plate ?? 'Membaca…'}</span>
+            {event.plate && <button type="button" className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-400 hover:bg-slate-800" onClick={() => void copyPlate(currentKey, event.plate!)}>{copiedKey === currentKey ? 'Tersalin' : 'Salin'}</button>}
+            <StatusPill event={event} processing={processing} />
+          </div>
+          <div className="mt-1 text-xs text-slate-400">{camera} · {formatDateTime(event.timestamp)} · {processing ? 'Menunggu OCR…' : `${(event.confidence * 100).toLocaleString('id-ID', { maximumFractionDigits: 0 })}%`}</div>
+          <Suggestions event={event} copiedKey={copiedKey} copyPlate={copyPlate} compact />
+        </div>
+        <div className="hidden text-right text-xs font-semibold uppercase tracking-wider text-slate-500 sm:block">Riwayat</div>
+      </div>
+    </article>
+  );
+}
+
 export default function CameraGroupDisplay() {
   const slug = window.location.pathname.split('/').filter(Boolean).at(-1) ?? '';
   const token = new URLSearchParams(window.location.search).get('token') ?? '';
   const [group, setGroup] = useState<GroupInfo | null>(null);
   const [events, setEvents] = useState<DisplayEvent[]>([]);
   const [connection, setConnection] = useState('connecting');
+  const [now, setNow] = useState(() => new Date());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const imageUrl = useMemo(() => (filename: string) =>
@@ -74,6 +243,17 @@ export default function CameraGroupDisplay() {
     dateStyle: 'long',
     timeStyle: 'medium',
   }).format(new Date(value));
+  const connectionState = getDisplayConnectionState(connection);
+  const ConnectionIcon = connectionState.tone === 'live'
+    ? Radio
+    : connectionState.tone === 'warning'
+      ? RefreshCw
+      : WifiOff;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const copyPlate = async (key: string, plate: string) => {
     await navigator.clipboard.writeText(plate);
@@ -178,69 +358,43 @@ export default function CameraGroupDisplay() {
   return (
     <main className="min-h-screen bg-slate-950 p-4 text-slate-100 sm:p-8">
       <div className="mx-auto flex max-w-4xl flex-col gap-4">
-        <header className="flex items-center justify-between border-b border-slate-800 pb-4">
-          <div>
+        <header className="flex items-center justify-between gap-4 border-b border-slate-800 pb-4">
+          <div className="min-w-0">
             <p className="text-xs uppercase tracking-widest text-slate-500">ALPR display</p>
-            <h1 className="text-2xl font-bold">{group?.name ?? 'Camera group'}</h1>
+            <h1 className="truncate text-2xl font-bold">{group?.name ?? 'Camera group'}</h1>
           </div>
-          <span className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-400">
-            {connection === 'connected' ? 'Terhubung' : connection === 'reconnecting' ? 'Menghubungkan ulang…' : connection}
-          </span>
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            <time dateTime={now.toISOString()} className="whitespace-nowrap text-xs font-medium text-slate-300">
+              {formatDisplayClock(now)}
+            </time>
+            <span
+              role="status"
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold ${
+                connectionState.tone === 'live'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : connectionState.tone === 'warning'
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    : 'border-red-500/40 bg-red-500/15 text-red-300'
+              }`}
+            >
+              <ConnectionIcon size={14} className={connectionState.tone === 'warning' ? 'animate-spin' : undefined} />
+              {connectionState.label}
+            </span>
+          </div>
         </header>
         <section className="flex flex-col gap-3">
-          {events.map((event) => {
-            const image = event.crop_path;
-            const processing = event.display_status === 'PROCESSING';
-            return (
-              <article key={eventKey(event)} className="flex flex-col gap-4 rounded-2xl border border-slate-800 bg-slate-900 p-4 shadow-lg sm:p-5">
-                {image && (
-                  <div className="w-full">
-                    <img
-                      className="h-44 w-full rounded-xl border border-slate-700 bg-black object-contain sm:h-52"
-                      src={imageUrl(image.split('/').pop() ?? image)}
-                      alt={`Crop awal plat ${event.plate ?? 'yang sedang dibaca'}`}
-                    />
-                    <div className="mt-1 text-center text-[10px] uppercase tracking-wider text-slate-500">Crop awal</div>
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-3">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Bacaan saat ini</div>
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <span className="text-3xl font-black tracking-widest text-white">{event.plate ?? 'Membaca…'}</span>
-                        {event.plate && <button type="button" className="rounded border border-slate-600 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800" onClick={() => { if (event.plate) void copyPlate(`current-${eventKey(event)}`, event.plate); }}>
-                          {copiedKey === `current-${eventKey(event)}` ? 'Tersalin' : 'Salin'}
-                        </button>}
-                      </div>
-                      <div className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-semibold ${processing ? 'bg-sky-500/20 text-sky-300' : event.detection_status === 'CONFIRMED' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'}`}>
-                        {processing ? 'Sedang membaca…' : event.detection_status === 'CONFIRMED' ? 'Pembacaan sesuai' : 'Perlu dicek operator'}
-                      </div>
-                    </div>
-                    {event.second_opinions?.length ? (
-                      <div className="rounded-xl border border-sky-400/30 bg-sky-950/30 p-3">
-                        <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">Saran pembanding</div>
-                        {event.second_opinions.slice(0, 3).map((suggestion, index) => (
-                          <div key={`${suggestion.model}-${suggestion.plate}-${index}`} className="mt-1 flex flex-wrap items-baseline gap-x-3">
-                            <span className="text-2xl font-black tracking-widest text-white">{suggestion.plate ?? suggestion.raw ?? '?'}</span>
-                            <button type="button" className="rounded border border-sky-400/40 px-2 py-1 text-xs text-sky-200 hover:bg-sky-900/50" onClick={() => void copyPlate(`suggestion-${event.id}-${index}`, suggestion.plate ?? suggestion.raw ?? '?')}>
-                              {copiedKey === `suggestion-${event.id}-${index}` ? 'Tersalin' : 'Salin'}
-                            </button>
-                            {suggestion.confidence != null && <span className="text-lg font-semibold text-sky-200">{(suggestion.confidence * 100).toLocaleString('id-ID', { maximumFractionDigits: 0 })}%</span>}
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div className="mt-3 grid gap-1 text-sm text-slate-300 sm:grid-cols-2">
-                    <div>Kamera: <strong>{event.camera_name ?? `Kamera ${event.camera_id ?? '-'}`}</strong></div>
-                    <div className="text-2xl font-bold text-slate-100 sm:text-right">{formatDateTime(event.timestamp)}</div>
-                    <div className="text-sm text-slate-400 sm:col-span-2">Tingkat keyakinan pembacaan: <strong className="text-slate-200">{processing ? 'Menunggu OCR…' : `${(event.confidence * 100).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`}</strong></div>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+          {events.map((event, index) => (
+            <DisplayEventCard
+              key={eventKey(event)}
+              event={event}
+              index={index}
+              imageUrl={imageUrl}
+              formatDateTime={formatDateTime}
+              copiedKey={copiedKey}
+              copyPlate={copyPlate}
+            />
+          ))}
           {events.length === 0 && <div className="rounded-2xl border border-dashed border-slate-800 p-10 text-center text-slate-500">Belum ada transaksi.</div>}
         </section>
       </div>

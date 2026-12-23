@@ -45,8 +45,8 @@ pub async fn get_snapshot(
     Extension(_user): Extension<User>,
     Path(id): Path<String>,
 ) -> Result<Response, AppError> {
-    let safe_filename = crate::validation::validate_snapshot_filename(&id)
-        .map_err(AppError::bad_request)?;
+    let safe_filename =
+        crate::validation::validate_snapshot_filename(&id).map_err(AppError::bad_request)?;
     let filepath = PathBuf::from(&state.snapshot_dir).join(safe_filename);
 
     if !filepath.exists() {
@@ -76,9 +76,21 @@ mod tests {
 
     #[test]
     fn caches_immutable_evidence_but_not_overwritable_previews() {
-        assert_eq!(snapshot_cache_control("S8982US_1797804354852.webp"), "private, max-age=86400");
-        assert_eq!(snapshot_cache_control("S8982US_1797804354852_crop_rectified.webp"), "private, max-age=86400");
-        assert_eq!(snapshot_cache_control("S8982US_1797804354852_gray.webp"), "private, no-store");
-        assert_eq!(snapshot_cache_control("S8982US_1797804354852_rectify_preview.webp"), "private, no-store");
+        assert_eq!(
+            snapshot_cache_control("S8982US_1797804354852.webp"),
+            "private, max-age=86400"
+        );
+        assert_eq!(
+            snapshot_cache_control("S8982US_1797804354852_crop_rectified.webp"),
+            "private, max-age=86400"
+        );
+        assert_eq!(
+            snapshot_cache_control("S8982US_1797804354852_gray.webp"),
+            "private, no-store"
+        );
+        assert_eq!(
+            snapshot_cache_control("S8982US_1797804354852_rectify_preview.webp"),
+            "private, no-store"
+        );
     }
 }

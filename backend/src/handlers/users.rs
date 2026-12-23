@@ -79,7 +79,9 @@ fn login_throttle(state: &AppState, username: &str, failed: bool) -> Result<(), 
         return Ok(());
     }
 
-    let entry = attempts.entry(username.to_string()).or_insert((0, Instant::now()));
+    let entry = attempts
+        .entry(username.to_string())
+        .or_insert((0, Instant::now()));
     if entry.1.elapsed().as_secs() > login_window_secs() {
         *entry = (1, Instant::now());
         return Ok(());
@@ -138,15 +140,14 @@ pub async fn login_user(
     .await
     .map_err(|_| AppError::unauthorized("Invalid credentials"))?;
 
-    let must_change_password: bool = sqlx::query_scalar::<_, bool>(
-        "SELECT must_change_password FROM users WHERE username = ?",
-    )
-    .bind(&payload.username)
-    .fetch_optional(&state.db)
-    .await
-    .ok()
-    .flatten()
-    .unwrap_or(false);
+    let must_change_password: bool =
+        sqlx::query_scalar::<_, bool>("SELECT must_change_password FROM users WHERE username = ?")
+            .bind(&payload.username)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(false);
 
     let success = bcrypt::verify(&payload.password, &hash).unwrap_or(false);
 
@@ -281,14 +282,13 @@ pub async fn change_password(
     let hash = bcrypt::hash(&payload.new_password, bcrypt::DEFAULT_COST)
         .map_err(|e| AppError::internal(e.to_string()))?;
 
-    let result = sqlx::query(
-        "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
-    )
-    .bind(hash)
-    .bind(id)
-    .execute(&state.db)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
+    let result =
+        sqlx::query("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?")
+            .bind(hash)
+            .bind(id)
+            .execute(&state.db)
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
 
     if result.rows_affected() == 0 {
         return Err(AppError::not_found("User not found"));

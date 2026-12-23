@@ -47,7 +47,11 @@ pub async fn websocket_handler(
                 .id,
         ),
         (None, None) => None,
-        _ => return Err(AppError::unauthorized("Parameter display grup tidak lengkap")),
+        _ => {
+            return Err(AppError::unauthorized(
+                "Parameter display grup tidak lengkap",
+            ))
+        }
     };
 
     if let Some(token) = query.token.as_deref() {

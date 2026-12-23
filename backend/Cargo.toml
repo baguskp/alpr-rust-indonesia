@@ -8,7 +8,7 @@ homepage = "https://github.com/ar00n"
 ort = { version = "2.0.0-rc.12", features = ["cuda", "ndarray", "openvino"] }          # ONNX Runtime bindings
 image = "0.25"       # Image loading and preprocessing
 ndarray = "0.17"     # N-dimensional array processing
-axum = { version = "0.8.9", features = ["ws"] }
+axum = { version = "0.8.9", features = ["ws", "multipart"] }
 tokio = { version = "1.53.1", features = ["full"] }
 sqlx = { version = "0.9.0", features = ["chrono", "migrate", "runtime-tokio", "sqlite"] }
 moka = { version = "0.12.15", features = ["future", "sync"] }
@@ -39,6 +39,7 @@ reqwest = { version = "0.13.4", features = ["multipart", "query"] }
 aes-gcm = "0.11.0"
 base64 = "0.23.1"
 sha2 = "0.10.9"
+zip = { version = "3.0.0", default-features = false, features = ["deflate"] }
 futures = "0.3.33"
 csv = "1.4.0"
 fast_image_resize = "6.1.0"

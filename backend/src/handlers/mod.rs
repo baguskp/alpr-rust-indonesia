@@ -1,9 +1,10 @@
 pub mod actions;
-pub mod branding;
 pub mod allow_list;
+pub mod backup;
+pub mod branding;
+pub mod camera_groups;
 pub mod cameras;
 pub mod character_annotations;
-pub mod camera_groups;
 pub mod corrections;
 pub mod diagnostics;
 pub mod display;
@@ -20,11 +21,12 @@ pub mod users;
 pub mod ws;
 
 pub use actions::*;
-pub use branding::*;
 pub use allow_list::*;
+pub use backup::*;
+pub use branding::*;
+pub use camera_groups::*;
 pub use cameras::*;
 pub use character_annotations::*;
-pub use camera_groups::*;
 pub use corrections::*;
 pub use diagnostics::*;
 pub use display::*;

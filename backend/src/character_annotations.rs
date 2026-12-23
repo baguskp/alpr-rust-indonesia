@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const CHARACTER_CLASSES: [&str; 36] = [
-    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F", "G", "H", "I",
+    "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -39,7 +40,10 @@ pub fn normalize_complete_label(value: &str) -> Option<String> {
     (valid == normalized).then_some(valid)
 }
 
-pub fn canonical_crop<'a>(plate_crop: Option<&'a str>, plate_crop_original: Option<&'a str>) -> Option<(&'a str, &'static str)> {
+pub fn canonical_crop<'a>(
+    plate_crop: Option<&'a str>,
+    plate_crop_original: Option<&'a str>,
+) -> Option<(&'a str, &'static str)> {
     plate_crop
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -106,7 +110,8 @@ pub fn geometry_text(boxes: &[CharacterBox]) -> String {
         if let Some(index) = nearest {
             if (item.cy - centers[index]).abs() <= tolerance {
                 rows[index].push(item);
-                centers[index] = rows[index].iter().map(|value| value.cy).sum::<f32>() / rows[index].len() as f32;
+                centers[index] = rows[index].iter().map(|value| value.cy).sum::<f32>()
+                    / rows[index].len() as f32;
                 continue;
             }
         }
@@ -135,7 +140,9 @@ pub fn validate_boxes(
     if require_reviewed && boxes.len() != normalized_label.chars().count() {
         errors.push(format!(
             "expected {} boxes for label {}, got {}",
-            normalized_label.chars().count(), normalized_label, boxes.len()
+            normalized_label.chars().count(),
+            normalized_label,
+            boxes.len()
         ));
     }
     for (index, item) in boxes.iter().enumerate() {
@@ -173,7 +180,8 @@ pub fn validate_boxes(
     if require_reviewed && errors.is_empty() && geometry_text(boxes) != normalized_label {
         errors.push(format!(
             "geometry order {} does not match label {}",
-            geometry_text(boxes), normalized_label
+            geometry_text(boxes),
+            normalized_label
         ));
     }
     if errors.is_empty() {
@@ -195,14 +203,29 @@ mod tests {
     #[test]
     fn class_map_is_digits_then_letters() {
         assert_eq!(CHARACTER_CLASSES.len(), 36);
-        assert_eq!(&CHARACTER_CLASSES[..10], &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
-        assert_eq!(&CHARACTER_CLASSES[10..], &["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"]);
+        assert_eq!(
+            &CHARACTER_CLASSES[..10],
+            &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        );
+        assert_eq!(
+            &CHARACTER_CLASSES[10..],
+            &[
+                "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P",
+                "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"
+            ]
+        );
     }
 
     #[test]
     fn canonical_crop_prefers_rectified_and_falls_back_to_native() {
-        assert_eq!(canonical_crop(Some("rect.webp"), Some("native.webp")), Some(("rect.webp", "rectified")));
-        assert_eq!(canonical_crop(None, Some("native.webp")), Some(("native.webp", "native")));
+        assert_eq!(
+            canonical_crop(Some("rect.webp"), Some("native.webp")),
+            Some(("rect.webp", "rectified"))
+        );
+        assert_eq!(
+            canonical_crop(None, Some("native.webp")),
+            Some(("native.webp", "native"))
+        );
         assert_eq!(canonical_crop(None, None), None);
     }
 
@@ -210,8 +233,12 @@ mod tests {
     fn proposal_boxes_are_unreviewed_and_normalized() {
         let boxes = equal_width_proposal("B1234CD");
         assert_eq!(boxes.len(), 7);
-        assert!(boxes.iter().all(|item| !item.reviewed && item.source == "proposal"));
-        assert!(boxes.iter().all(|item| item.cx >= 0.0 && item.cx <= 1.0 && item.width > 0.0));
+        assert!(boxes
+            .iter()
+            .all(|item| !item.reviewed && item.source == "proposal"));
+        assert!(boxes
+            .iter()
+            .all(|item| item.cx >= 0.0 && item.cx <= 1.0 && item.width > 0.0));
         assert_eq!(geometry_text(&boxes), "B1234CD");
     }
 

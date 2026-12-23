@@ -25,9 +25,7 @@ const MAX_SUBTITLE: usize = 90;
 const MAX_LOGO_BYTES: usize = 512 * 1024;
 
 fn branding_dir() -> PathBuf {
-    PathBuf::from(
-        std::env::var("BRANDING_DIR").unwrap_or_else(|_| "data/branding".to_string()),
-    )
+    PathBuf::from(std::env::var("BRANDING_DIR").unwrap_or_else(|_| "data/branding".to_string()))
 }
 
 async fn read_setting(state: &AppState, key: &str) -> Option<String> {
@@ -100,7 +98,9 @@ async fn current_branding(state: &AppState) -> Branding {
         .unwrap_or_else(|| DEFAULT_SUBTITLE.to_string());
 
     let logo_url = if existing_logo().is_some() {
-        let ver = read_setting(state, KEY_LOGO_VER).await.unwrap_or_else(|| "0".into());
+        let ver = read_setting(state, KEY_LOGO_VER)
+            .await
+            .unwrap_or_else(|| "0".into());
         Some(format!("/api/branding/logo?v={ver}"))
     } else {
         None
@@ -163,7 +163,11 @@ pub async fn update_branding(
     write_setting(
         &state,
         KEY_SUBTITLE,
-        if subtitle.is_empty() { None } else { Some(subtitle) },
+        if subtitle.is_empty() {
+            None
+        } else {
+            Some(subtitle)
+        },
     )
     .await?;
 
@@ -231,7 +235,11 @@ pub async fn upload_logo(
     let ver = chrono::Utc::now().timestamp().to_string();
     write_setting(&state, KEY_LOGO_VER, Some(&ver)).await?;
 
-    tracing::info!("[BRANDING] logo diperbarui ({} KB, {})", bytes.len() / 1024, mime);
+    tracing::info!(
+        "[BRANDING] logo diperbarui ({} KB, {})",
+        bytes.len() / 1024,
+        mime
+    );
     Ok(Json(current_branding(&state).await))
 }
 

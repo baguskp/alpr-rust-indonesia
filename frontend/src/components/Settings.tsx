@@ -6,6 +6,7 @@ import {
   Zap,
   Palette,
   Database,
+  HardDrive,
   Users,
   GraduationCap,
   Tags,
@@ -21,6 +22,7 @@ import CorrectionMemorySettings from './settings/CorrectionMemorySettings';
 import OcrTrainingSettings from './settings/OcrTrainingSettings';
 import BrandingSettings from './settings/BrandingSettings';
 import StorageSettings from './settings/StorageSettings';
+import BackupRestoreSettings from './settings/BackupRestoreSettings';
 import UserManagement from './settings/UserManagement';
 import CameraGroupsSettings from './settings/CameraGroupsSettings';
 import AnomalyCategoriesSettings from './settings/AnomalyCategoriesSettings';
@@ -101,6 +103,13 @@ const SECTIONS: Section[] = [
     hint: 'Retensi snapshot & riwayat',
     icon: Database,
     content: <StorageSettings />,
+  },
+  {
+    id: 'backup-restore',
+    label: 'Backup & Restore',
+    hint: 'Export, validasi, dan pemulihan',
+    icon: HardDrive,
+    content: <BackupRestoreSettings />,
   },
   {
     id: 'pengguna',

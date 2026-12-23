@@ -135,7 +135,9 @@ impl FastAlprClient {
             let Some(normalized) = crate::lpr::plate::normalize_plate(&plate.text) else {
                 counters.normalize_rejected += 1;
                 if counters.rejected_samples.len() < 5 {
-                    counters.rejected_samples.push((plate.text.clone(), plate.confidence));
+                    counters
+                        .rejected_samples
+                        .push((plate.text.clone(), plate.confidence));
                 }
                 tracing::debug!("[FASTALPR] ditolak (bukan plat RI): {:?}", plate.text);
                 continue;
