@@ -50,6 +50,12 @@ pub struct ArchiveEntry {
 }
 
 #[derive(Debug, Clone)]
+pub struct ArchiveFile {
+    pub path: String,
+    pub source: PathBuf,
+}
+
+#[derive(Debug, Clone)]
 pub struct BackupLimits {
     pub max_archive_bytes: u64,
     pub max_entries: usize,
@@ -224,6 +230,73 @@ pub fn write_archive(
     zip.write_all(checksums.as_bytes())?;
     zip.finish()?;
     Ok(())
+}
+
+pub fn write_archive_files(
+    path: &Path,
+    files: &[ArchiveFile],
+    manifest: &BackupManifest,
+) -> Result<(), BackupError> {
+    let mut sorted = files.to_vec();
+    sorted.sort_by(|a, b| a.path.cmp(&b.path));
+    let mut entries = Vec::with_capacity(sorted.len());
+    for file in &sorted {
+        let full_path = format!("{PACKAGE_ROOT}/{}", file.path);
+        validate_member_name(&full_path)?;
+        let metadata = std::fs::metadata(&file.source)?;
+        entries.push(BackupFileEntry {
+            path: full_path,
+            sha256: sha256_file(&file.source)?,
+            bytes: metadata.len(),
+        });
+    }
+
+    let mut manifest = manifest.clone();
+    manifest.files = entries;
+    manifest.file_count = manifest.files.len();
+    manifest.total_bytes = manifest.files.iter().map(|file| file.bytes).sum();
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
+    let checksums = manifest
+        .files
+        .iter()
+        .map(|file| format!("{}  {}\\n", file.sha256, file.path))
+        .collect::<String>();
+
+    let output = File::create(path)?;
+    let mut zip = ZipWriter::new(output);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut buffer = [0u8; 128 * 1024];
+    for (file, _) in sorted.iter().zip(manifest.files.iter()) {
+        zip.start_file(format!("{PACKAGE_ROOT}/{}", file.path), options)?;
+        let mut source = File::open(&file.source)?;
+        loop {
+            let read = source.read(&mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            zip.write_all(&buffer[..read])?;
+        }
+    }
+    zip.start_file(format!("{PACKAGE_ROOT}/manifest.json"), options)?;
+    zip.write_all(&manifest_bytes)?;
+    zip.start_file(format!("{PACKAGE_ROOT}/checksums.sha256"), options)?;
+    zip.write_all(checksums.as_bytes())?;
+    zip.finish()?;
+    Ok(())
+}
+
+pub fn sha256_file(path: &Path) -> Result<String, BackupError> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(encode_hex(&hasher.finalize()))
 }
 
 pub fn validate_archive(

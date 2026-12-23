@@ -336,6 +336,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    let backup = Arc::new(crate::backup::BackupManager::new(
+        db.clone(),
+        snapshot_dir.clone(),
+    ));
     let state = AppState {
         db: db.clone(),
         plate_tx,
@@ -347,6 +351,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         jwt: setup_jwt(),
         encryption_key,
         snapshot_dir: snapshot_dir.clone(),
+        backup,
     };
 
     let app = router::build_router(state);

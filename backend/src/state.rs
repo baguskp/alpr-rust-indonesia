@@ -6,8 +6,8 @@ use jsonwebtoken::{DecodingKey, EncodingKey, Header};
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch};
 
-use crate::cameras::CameraSupervisor;
 use crate::models::{DetectionUpdate, GroupDisplayUpdate, PipelineConfig, PlateRead};
+use crate::{backup::BackupManager, cameras::CameraSupervisor};
 
 #[derive(Clone)]
 pub struct JWT {
@@ -29,4 +29,5 @@ pub struct AppState {
     pub jwt: JWT,
     pub encryption_key: Vec<u8>,
     pub snapshot_dir: String,
+    pub backup: Arc<BackupManager>,
 }
