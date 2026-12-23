@@ -24,6 +24,7 @@ use self::{
 pub struct BackupArtifact {
     pub id: String,
     pub package_type: BackupKind,
+    #[serde(skip_serializing)]
     pub path: String,
     pub bytes: u64,
 }
@@ -184,14 +185,36 @@ impl BackupManager {
         )?;
 
         let mut tx = self.db.begin().await?;
-        config::restore_configuration(&mut tx, &snapshot).await?;
-        tx.commit().await?;
-        replace_directory(&staged_data.join("keys"), &self.data_dir.join("keys"))?;
-        replace_directory(&staged_data.join("models"), &self.data_dir.join("models"))?;
-        replace_directory(
-            &staged_data.join("branding"),
-            &self.data_dir.join("branding"),
-        )?;
+        if let Err(error) = config::restore_configuration(&mut tx, &snapshot).await {
+            let _ = tx.rollback().await;
+            return Err(error);
+        }
+
+        let previous = staging.join("previous");
+        let swaps = match prepare_directory_swaps(
+            &[
+                ("keys", self.data_dir.join("keys")),
+                ("models", self.data_dir.join("models")),
+                ("branding", self.data_dir.join("branding")),
+            ],
+            &staged_data,
+            &previous,
+        ) {
+            Ok(swaps) => swaps,
+            Err(error) => {
+                let _ = tx.rollback().await;
+                return Err(error);
+            }
+        };
+        if let Err(error) = tx.commit().await {
+            rollback_directory_swaps(&swaps);
+            return Err(BackupError::Sqlx(error));
+        }
+        for swap in &swaps {
+            if let Some(previous) = &swap.previous {
+                let _ = fs::remove_dir_all(previous);
+            }
+        }
         let _ = fs::remove_dir_all(staging);
         Ok(())
     }
@@ -298,19 +321,29 @@ impl BackupManager {
             has_env: true,
             files: Vec::new(),
         };
-        write_archive_files(output, &files, &manifest)?;
-        let checked = validate_archive(output, &BackupLimits::default())?;
-        let bytes = fs::metadata(output)?.len();
-        Ok(BackupArtifact {
-            id: output
-                .file_stem()
-                .and_then(|value| value.to_str())
-                .unwrap_or_default()
-                .to_string(),
-            package_type: checked.manifest.package_type,
-            path: output.to_string_lossy().to_string(),
-            bytes,
-        })
+        let part = output.with_extension("zip.part");
+        let _ = fs::remove_file(&part);
+        let result = (|| {
+            write_archive_files(&part, &files, &manifest)?;
+            let checked = validate_archive(&part, &BackupLimits::default())?;
+            let _ = fs::remove_file(output);
+            fs::rename(&part, output)?;
+            let bytes = fs::metadata(output)?.len();
+            Ok(BackupArtifact {
+                id: output
+                    .file_stem()
+                    .and_then(|value| value.to_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                package_type: checked.manifest.package_type,
+                path: output.to_string_lossy().to_string(),
+                bytes,
+            })
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&part);
+        }
+        result
     }
 
     fn set_job_status(
@@ -344,6 +377,12 @@ fn database_path() -> PathBuf {
 }
 
 fn copy_file(source: &Path, destination: &Path) -> Result<(), BackupError> {
+    if fs::symlink_metadata(source)?.file_type().is_symlink() {
+        return Err(BackupError::Invalid(format!(
+            "symlink is not allowed in backup source: {}",
+            source.display()
+        )));
+    }
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -368,6 +407,12 @@ fn copy_tree_optional(source: &Path, destination: &Path) -> Result<(), BackupErr
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let source_path = entry.path();
+        if fs::symlink_metadata(&source_path)?.file_type().is_symlink() {
+            return Err(BackupError::Invalid(format!(
+                "symlink is not allowed in backup source: {}",
+                source_path.display()
+            )));
+        }
         let destination_path = destination.join(entry.file_name());
         if source_path.is_dir() {
             copy_tree_optional(&source_path, &destination_path)?;
@@ -383,6 +428,12 @@ fn collect_files(root: &Path, current: &Path) -> Result<Vec<ArchiveFile>, Backup
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
+        if fs::symlink_metadata(&path)?.file_type().is_symlink() {
+            return Err(BackupError::Invalid(format!(
+                "symlink is not allowed in backup source: {}",
+                path.display()
+            )));
+        }
         if path.is_dir() {
             files.extend(collect_files(root, &path)?);
         } else if path.is_file() {
@@ -421,17 +472,54 @@ fn extract_directory_members(
     Ok(())
 }
 
-fn replace_directory(source: &Path, destination: &Path) -> Result<(), BackupError> {
-    if destination.exists() {
-        fs::remove_dir_all(destination)?;
-    }
-    if source.is_dir() {
-        if let Some(parent) = destination.parent() {
-            fs::create_dir_all(parent)?;
+struct DirectorySwap {
+    destination: PathBuf,
+    previous: Option<PathBuf>,
+}
+
+fn prepare_directory_swaps(
+    directories: &[(&str, PathBuf)],
+    staged_data: &Path,
+    previous_root: &Path,
+) -> Result<Vec<DirectorySwap>, BackupError> {
+    fs::create_dir_all(previous_root)?;
+    let mut swaps = Vec::with_capacity(directories.len());
+    for (name, destination) in directories {
+        let source = staged_data.join(name);
+        let previous = previous_root.join(name);
+        if destination.exists() {
+            if let Err(error) = fs::rename(destination, &previous) {
+                rollback_directory_swaps(&swaps);
+                return Err(error.into());
+            }
         }
-        fs::rename(source, destination)?;
+        if source.is_dir() {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            if let Err(error) = fs::rename(&source, destination) {
+                if previous.is_dir() {
+                    let _ = fs::rename(&previous, destination);
+                }
+                rollback_directory_swaps(&swaps);
+                return Err(error.into());
+            }
+        }
+        swaps.push(DirectorySwap {
+            destination: destination.clone(),
+            previous: previous.is_dir().then_some(previous),
+        });
     }
-    Ok(())
+    Ok(swaps)
+}
+
+fn rollback_directory_swaps(swaps: &[DirectorySwap]) {
+    for swap in swaps.iter().rev() {
+        let _ = fs::remove_dir_all(&swap.destination);
+        if let Some(previous) = &swap.previous {
+            let _ = fs::rename(previous, &swap.destination);
+        }
+    }
 }
 
 fn list_artifacts(directory: &Path) -> Vec<BackupArtifact> {
@@ -474,5 +562,21 @@ mod tests {
         let files = collect_files(&root, &root).unwrap();
         assert_eq!(files[0].path, "data/models/model.onnx");
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn artifact_serialization_does_not_expose_internal_path() {
+        let artifact = BackupArtifact {
+            id: "backup-1".into(),
+            package_type: BackupKind::Full,
+            path: "/app/data/backups/backup-1.zip".into(),
+            bytes: 10,
+        };
+        let value = serde_json::to_value(artifact).unwrap();
+        assert!(value.get("path").is_none());
+        assert_eq!(
+            value.get("id").and_then(|item| item.as_str()),
+            Some("backup-1")
+        );
     }
 }

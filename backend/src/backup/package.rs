@@ -369,6 +369,14 @@ pub fn validate_archive(
     if manifest.file_count != manifest.files.len() {
         return Err(BackupError::Invalid("manifest file count mismatch".into()));
     }
+    let declared_total = manifest
+        .files
+        .iter()
+        .try_fold(0u64, |total, file| total.checked_add(file.bytes))
+        .ok_or_else(|| BackupError::Invalid("manifest byte count overflow".into()))?;
+    if declared_total != manifest.total_bytes {
+        return Err(BackupError::Invalid("manifest byte count mismatch".into()));
+    }
 
     let expected: HashMap<&str, &str> = checksums
         .lines()
