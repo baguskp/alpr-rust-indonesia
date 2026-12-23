@@ -814,6 +814,10 @@ pub fn start_lpr_system(
                                         entry,
                                         observed_at,
                                         Duration::from_secs(idle_secs),
+                                        Duration::from_secs(
+                                            crate::config::u64_var("PLATE_BATCH_MAX_SECS", 10)
+                                                .clamp(5, 120),
+                                        ),
                                     ),
                                 );
                             }
@@ -1099,16 +1103,34 @@ pub fn start_lpr_system(
                         );
                         crate::metrics::on_persist(event_for_db.camera_id, read.is_some());
 
-                        if let Some(plate_read) = read {
+                        if let Some(plate_read) = read.as_ref() {
                             // Publish the History/display result before optional group bookkeeping
                             // so the operator is not blocked by group membership queries.
-                            let initial_read = history_read_before_enrichment(&plate_read);
+                            let initial_read = history_read_before_enrichment(plate_read);
                             publish_read_updates(
                                 &initial_read,
                                 event_for_db.display_preview_id.clone(),
                                 &plate_tx_clone,
                                 &display_tx_clone,
                             );
+                        }
+                        // WEBHOOK: only confirmed plates, after crop persistence; keep the
+                        // existing behavior even when the History insert failed. Fired before
+                        // optional enrichment so notifications are not delayed by rectification.
+                        if webhook_enabled && event_for_db.detection_status == "CONFIRMED" {
+                            let _ = gate::trigger_webhook(
+                                &db_for_db,
+                                &encryption_key_for_webhook,
+                                &event_for_db.plate,
+                                event_for_db.camera_id,
+                                event_for_db.confidence,
+                                &event_for_db.detection_status,
+                                crop_path_for_webhook.as_deref(),
+                                &snapshot_dir,
+                            )
+                            .await;
+                        }
+                        if let Some(plate_read) = read {
                             if let Err(error) = crate::display_groups::record_group_display_events(
                                 &db_for_db,
                                 &plate_read,
@@ -1233,21 +1255,6 @@ pub fn start_lpr_system(
                                     }
                                 }
                             }
-                        }
-                        // WEBHOOK: only confirmed plates, after crop persistence; keep the
-                        // existing behavior even when the History insert failed.
-                        if webhook_enabled && event_for_db.detection_status == "CONFIRMED" {
-                            let _ = gate::trigger_webhook(
-                                &db_for_db,
-                                &encryption_key_for_webhook,
-                                &event_for_db.plate,
-                                event_for_db.camera_id,
-                                event_for_db.confidence,
-                                &event_for_db.detection_status,
-                                crop_path_for_webhook.as_deref(),
-                                &snapshot_dir,
-                            )
-                            .await;
                         }
                     });
 

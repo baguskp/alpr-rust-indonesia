@@ -56,21 +56,31 @@ pub struct BatchResult<T> {
 
 pub struct PlateBatch<T> {
     entries: Vec<BatchEntry<T>>,
+    first_seen: Instant,
     last_seen: Instant,
     idle_timeout: Duration,
+    max_age: Duration,
 }
 
 impl<T> PlateBatch<T> {
-    pub fn new(first: BatchEntry<T>, at: Instant, idle_timeout: Duration) -> Self {
+    pub fn new(
+        first: BatchEntry<T>,
+        at: Instant,
+        idle_timeout: Duration,
+        max_age: Duration,
+    ) -> Self {
         Self {
             entries: vec![first],
+            first_seen: at,
             last_seen: at,
             idle_timeout,
+            max_age,
         }
     }
 
     pub fn is_due(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.last_seen) >= self.idle_timeout
+            || now.saturating_duration_since(self.first_seen) >= self.max_age
     }
 
     /// Add an observation when it still belongs to the same physical vehicle.
@@ -83,6 +93,7 @@ impl<T> PlateBatch<T> {
             return false;
         };
         if at.saturating_duration_since(self.last_seen) > self.idle_timeout
+            || at.saturating_duration_since(self.first_seen) >= self.max_age
             || !same_track(last.bbox, entry.bbox)
         {
             return false;
@@ -213,6 +224,7 @@ mod tests {
             BatchEntry::new("L8250DU", 0.90, BBox::new(956.0, 513.0, 1035.0, 548.0), 1),
             at,
             Duration::from_secs(20),
+            Duration::from_secs(120),
         );
 
         assert!(batch.try_add(
@@ -238,6 +250,7 @@ mod tests {
             BatchEntry::new("L8250DU", 0.95, BBox::new(956.0, 513.0, 1035.0, 548.0), 1),
             at,
             Duration::from_secs(20),
+            Duration::from_secs(120),
         );
 
         assert!(batch.try_add(
@@ -262,6 +275,7 @@ mod tests {
             BatchEntry::with_quality("B1234CD", 0.80, BBox::new(10.0, 10.0, 50.0, 25.0), 0.20, 1),
             at,
             Duration::from_secs(20),
+            Duration::from_secs(120),
         );
         assert!(batch.try_add(
             BatchEntry::with_quality("B1234CD", 0.70, BBox::new(11.0, 10.0, 51.0, 25.0), 0.95, 2,),
@@ -278,11 +292,48 @@ mod tests {
             BatchEntry::new("L8250DU", 0.90, BBox::new(956.0, 513.0, 1035.0, 548.0), 1),
             at,
             Duration::from_secs(20),
+            Duration::from_secs(120),
         );
 
         assert!(!batch.try_add(
             BatchEntry::new("B1234CD", 0.95, BBox::new(1400.0, 700.0, 1490.0, 740.0), 2),
             at + Duration::from_secs(2),
+        ));
+    }
+
+    #[test]
+    fn closes_at_max_age_even_when_observations_keep_arriving() {
+        let at = Instant::now();
+        let bbox = BBox::new(956.0, 513.0, 1035.0, 548.0);
+        let mut batch = PlateBatch::new(
+            BatchEntry::new("L8250DU", 0.90, bbox, 1),
+            at,
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+
+        assert!(batch.try_add(
+            BatchEntry::new("L8250DU", 0.91, bbox, 2),
+            at + Duration::from_secs(8),
+        ));
+        assert!(!batch.is_due(at + Duration::from_secs(9)));
+        assert!(batch.is_due(at + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn rejects_observation_after_max_age() {
+        let at = Instant::now();
+        let bbox = BBox::new(956.0, 513.0, 1035.0, 548.0);
+        let mut batch = PlateBatch::new(
+            BatchEntry::new("L8250DU", 0.90, bbox, 1),
+            at,
+            Duration::from_secs(5),
+            Duration::from_secs(10),
+        );
+
+        assert!(!batch.try_add(
+            BatchEntry::new("L8250DU", 0.91, bbox, 2),
+            at + Duration::from_secs(10),
         ));
     }
 }
