@@ -126,6 +126,8 @@ pub struct VerifyPlatePayload {
     pub correct: bool,
     #[schema(example = "B1234XYZ")]
     pub corrected_plate: Option<String>,
+    /// Kategori ketidaksesuaian yang dipilih bersama hasil review.
+    pub anomaly_category_ids: Option<Vec<i64>>,
     /// Setel "unverifiable" bila foto terlalu blur untuk dinilai.
     pub verification_status: Option<String>,
 }

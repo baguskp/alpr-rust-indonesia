@@ -8,17 +8,27 @@ const MAX_ZOOM = 32;
 export default function PerspectiveCropEditor({
   imageUrl,
   initialPoints = [[5, 8], [95, 8], [95, 92], [5, 92]],
-  busy,
+  points,
+  onPointsChange,
+  busy = false,
   onApply,
   onCancel,
 }: {
   imageUrl: string;
   initialPoints?: PerspectivePoint[];
-  busy: boolean;
-  onApply: (points: PerspectivePoint[]) => void;
-  onCancel: () => void;
+  points?: PerspectivePoint[];
+  onPointsChange?: (points: PerspectivePoint[]) => void;
+  busy?: boolean;
+  onApply?: (points: PerspectivePoint[]) => void;
+  onCancel?: () => void;
 }) {
-  const [points, setPoints] = useState<PerspectivePoint[]>(initialPoints);
+  const [internalPoints, setInternalPoints] = useState<PerspectivePoint[]>(initialPoints);
+  const controlled = points !== undefined && onPointsChange !== undefined;
+  const currentPoints = controlled ? points : internalPoints;
+  const updatePoints = (next: PerspectivePoint[]) => {
+    if (onPointsChange) onPointsChange(next);
+    else setInternalPoints(next);
+  };
   const [dragging, setDragging] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -32,7 +42,7 @@ export default function PerspectiveCropEditor({
       Math.max(0, Math.min(99.9, ((event.clientX - rect.left) / rect.width) * 100)),
       Math.max(0, Math.min(99.9, ((event.clientY - rect.top) / rect.height) * 100)),
     ];
-    setPoints((previous) => previous.map((item, index) => (index === dragging ? point : item)));
+    updatePoints(currentPoints.map((item, index) => (index === dragging ? point : item)));
   };
 
   const changeZoom = (factor: number) => {
@@ -43,7 +53,7 @@ export default function PerspectiveCropEditor({
   };
 
   return (
-    <div className="space-y-2 rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-2">
+    <div className={`gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/5 p-2 ${controlled ? 'flex min-h-0 flex-1 flex-col' : 'space-y-2'}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[11px] text-muted-foreground">
           Atur 4 titik ke sudut plat: kiri atas, kanan atas, kanan bawah, kiri bawah. Zoom
@@ -82,7 +92,7 @@ export default function PerspectiveCropEditor({
         </div>
       </div>
       <div
-        className="h-[420px] max-h-[60vh] w-full touch-none select-none overflow-auto rounded bg-slate-950"
+        className={`w-full touch-none select-none overflow-auto rounded bg-slate-950 ${controlled ? 'min-h-[200px] flex-1' : 'h-[420px] max-h-[60vh]'}`}
         onPointerMove={(event) => {
           if (panRef.current) {
             event.currentTarget.scrollLeft =
@@ -126,14 +136,14 @@ export default function PerspectiveCropEditor({
             preserveAspectRatio="none"
           >
             <polygon
-              points={points.map(([x, y]) => `${x},${y}`).join(' ')}
+              points={currentPoints.map(([x, y]) => `${x},${y}`).join(' ')}
               fill="rgba(34,211,238,.16)"
               stroke="#22d3ee"
               strokeWidth="2"
               vectorEffect="non-scaling-stroke"
             />
           </svg>
-          {points.map(([x, y], index) => (
+          {currentPoints.map(([x, y], index) => (
             <button
               key={index}
               type="button"
@@ -150,14 +160,16 @@ export default function PerspectiveCropEditor({
           ))}
         </div>
       </div>
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" className="h-8 text-xs" onClick={onCancel} disabled={busy}>
-          Batal
-        </Button>
-        <Button type="button" size="sm" className="h-8 text-xs" onClick={() => onApply(points)} disabled={busy}>
-          {busy ? 'Memproses…' : 'Terapkan hasil'}
-        </Button>
-      </div>
+      {onApply && (
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" size="sm" className="h-8 text-xs" onClick={onCancel} disabled={busy}>
+            Batal
+          </Button>
+          <Button type="button" size="sm" className="h-8 text-xs" onClick={() => onApply(currentPoints)} disabled={busy}>
+            {busy ? 'Memproses…' : 'Terapkan hasil'}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

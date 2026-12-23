@@ -459,7 +459,7 @@ pub struct PaginationParams {
     pub min_confidence: Option<f64>,
     /// Batas confidence maksimum (0..1 atau persen), inklusif.
     pub max_confidence: Option<f64>,
-    /// Filter kategori anomali.
+    /// Filter kategori ketidaksesuaian; nilai 0 berarti semua record bertanda.
     pub anomaly_category_id: Option<i64>,
     /// Pengurutan: time_desc, time_asc, confidence_desc, confidence_asc.
     pub sort: Option<String>,
@@ -541,6 +541,11 @@ pub async fn get_history_handler(
         .filter(|v| v.is_finite() && *v >= 0.0)
         .map(|v| if v > 1.0 { v / 100.0 } else { v })
         .map(|v| v.min(1.0));
+    let anomaly_only = if params.anomaly_category_id == Some(0) {
+        1_i64
+    } else {
+        0_i64
+    };
     let anomaly_category_id = params.anomaly_category_id.filter(|id| *id > 0);
 
     let total: i64 = sqlx::query_scalar::<_, i64>(
@@ -564,6 +569,10 @@ pub async fn get_history_handler(
                 SELECT 1 FROM plate_read_anomalies a
                 WHERE a.plate_read_id = plate_reads.id AND a.category_id = ?8
           ))
+          AND (?9 = 0 OR EXISTS (
+                SELECT 1 FROM plate_read_anomalies a
+                WHERE a.plate_read_id = plate_reads.id
+          ))
         "#,
     )
     .bind(&search_pattern)
@@ -574,6 +583,7 @@ pub async fn get_history_handler(
     .bind(min_conf)
     .bind(max_conf)
     .bind(anomaly_category_id)
+    .bind(anomaly_only)
     .fetch_one(&state.db)
     .await
     .map_err(|e| AppError::internal(format!("Failed to load history count: {e}")))?;
@@ -602,6 +612,10 @@ pub async fn get_history_handler(
           AND (? IS NULL OR EXISTS (
                 SELECT 1 FROM plate_read_anomalies a
                 WHERE a.plate_read_id = plate_reads.id AND a.category_id = ?
+          ))
+          AND (? = 0 OR EXISTS (
+                SELECT 1 FROM plate_read_anomalies a
+                WHERE a.plate_read_id = plate_reads.id
           ))
         "#,
     );
@@ -632,6 +646,7 @@ pub async fn get_history_handler(
         .bind(max_conf)
         .bind(anomaly_category_id)
         .bind(anomaly_category_id)
+        .bind(anomaly_only)
         .bind(limit)
         .bind(offset)
         .fetch_all(&state.db)
@@ -1127,6 +1142,15 @@ pub async fn verify_plate(
         .execute(&mut *tx)
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
+    }
+
+    if let Some(category_ids) = payload.anomaly_category_ids.as_deref() {
+        crate::handlers::history_anomalies::replace_anomaly_marks_in_transaction(
+            &mut tx,
+            id,
+            category_ids,
+        )
+        .await?;
     }
 
     tx.commit()

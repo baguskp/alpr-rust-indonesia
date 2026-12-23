@@ -75,7 +75,12 @@ export default function App() {
       from: dateFrom || undefined,
       to: dateTo || undefined,
       status: statusFilter || undefined,
-      anomaly_category_id: anomalyCategoryFilter ? Number(anomalyCategoryFilter) : undefined,
+      anomaly_category_id:
+        anomalyCategoryFilter === 'all'
+          ? 0
+          : anomalyCategoryFilter
+            ? Number(anomalyCategoryFilter)
+            : undefined,
       min_confidence:
         minConfidence !== '' && !Number.isNaN(Number(minConfidence))
           ? Number(minConfidence) / 100

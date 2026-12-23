@@ -177,23 +177,19 @@ async fn categories_for_history(
     .map_err(|error| AppError::internal(error.to_string()))
 }
 
-async fn replace_anomaly_marks(
-    pool: &SqlitePool,
+pub(crate) async fn replace_anomaly_marks_in_transaction(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     plate_read_id: i64,
     category_ids: &[i64],
-) -> Result<Vec<AnomalyCategory>, AppError> {
+) -> Result<(), AppError> {
     if category_ids.len() > 100 {
         return Err(AppError::bad_request(
             "Terlalu banyak kategori ketidaksesuaian",
         ));
     }
-    let mut transaction = pool
-        .begin()
-        .await
-        .map_err(|error| AppError::internal(error.to_string()))?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM plate_reads WHERE id = ?)")
         .bind(plate_read_id)
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut **transaction)
         .await
         .map_err(|error| AppError::internal(error.to_string()))?;
     if !exists {
@@ -203,7 +199,7 @@ async fn replace_anomaly_marks(
     let current_ids: std::collections::BTreeSet<i64> =
         sqlx::query_scalar("SELECT category_id FROM plate_read_anomalies WHERE plate_read_id = ?")
             .bind(plate_read_id)
-            .fetch_all(&mut *transaction)
+            .fetch_all(&mut **transaction)
             .await
             .map_err(|error| AppError::internal(error.to_string()))?
             .into_iter()
@@ -220,7 +216,7 @@ async fn replace_anomaly_marks(
         separated.push_unseparated(")");
         let found: Vec<(i64, bool)> = query
             .build_query_as()
-            .fetch_all(&mut *transaction)
+            .fetch_all(&mut **transaction)
             .await
             .map_err(|error| AppError::internal(error.to_string()))?;
         if found.len() != requested_ids.len()
@@ -236,17 +232,30 @@ async fn replace_anomaly_marks(
 
     sqlx::query("DELETE FROM plate_read_anomalies WHERE plate_read_id = ?")
         .bind(plate_read_id)
-        .execute(&mut *transaction)
+        .execute(&mut **transaction)
         .await
         .map_err(|error| AppError::internal(error.to_string()))?;
     for category_id in requested_ids {
         sqlx::query("INSERT INTO plate_read_anomalies (plate_read_id, category_id) VALUES (?, ?)")
             .bind(plate_read_id)
             .bind(category_id)
-            .execute(&mut *transaction)
+            .execute(&mut **transaction)
             .await
             .map_err(|error| AppError::internal(error.to_string()))?;
     }
+    Ok(())
+}
+
+async fn replace_anomaly_marks(
+    pool: &SqlitePool,
+    plate_read_id: i64,
+    category_ids: &[i64],
+) -> Result<Vec<AnomalyCategory>, AppError> {
+    let mut transaction = pool
+        .begin()
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    replace_anomaly_marks_in_transaction(&mut transaction, plate_read_id, category_ids).await?;
     transaction
         .commit()
         .await
@@ -472,6 +481,71 @@ fn push_report_escaped(output: &mut String, text: &str) -> Result<(), AppError> 
     Ok(())
 }
 
+const REPORT_IMAGE_MAX_EDGE: u32 = 1024;
+
+fn compress_report_image(bytes: &[u8]) -> Option<Vec<u8>> {
+    let source = image::load_from_memory(bytes).ok()?;
+    let resized = if source.width() > REPORT_IMAGE_MAX_EDGE || source.height() > REPORT_IMAGE_MAX_EDGE {
+        source.resize(
+            REPORT_IMAGE_MAX_EDGE,
+            REPORT_IMAGE_MAX_EDGE,
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        return None;
+    };
+    webp::Encoder::from_image(&resized)
+        .ok()
+        .map(|encoder| encoder.encode(78.0).to_vec())
+}
+
+fn report_timestamp_utc(value: &str) -> String {
+    let value = value.trim();
+    if value.to_ascii_uppercase().ends_with("UTC") {
+        value.to_string()
+    } else {
+        format!("{value} UTC")
+    }
+}
+
+fn report_filter_summary(
+    filters: &AnomalyReportFilters,
+    camera_name: Option<&str>,
+    category_name: Option<&str>,
+) -> String {
+    let mut parts = Vec::new();
+    if let Some(from) = filters.from.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parts.push(format!("Dari {from}"));
+    }
+    if let Some(to) = filters.to.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parts.push(format!("sampai {to}"));
+    }
+    if let Some(camera_id) = filters.camera_id {
+        parts.push(format!(
+            "Kamera: {}",
+            camera_name
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("#{camera_id}"))
+        ));
+    }
+    if let Some(category_id) = filters.category_id {
+        parts.push(format!(
+            "Kategori: {}",
+            category_name
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("#{category_id}"))
+        ));
+    }
+    if let Some(plate) = filters.plate.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        parts.push(format!("Plat memuat \"{plate}\""));
+    }
+    if parts.is_empty() {
+        "Semua periode, kamera, kategori, dan plat".to_string()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 async fn report_image_data_uri(
     snapshot_dir: &str,
     filename: Option<&str>,
@@ -511,6 +585,7 @@ async fn report_image_data_uri(
     let Ok(bytes) = tokio::fs::read(path).await else {
         return Ok(None);
     };
+    let bytes = compress_report_image(&bytes).unwrap_or(bytes);
     let encoded_len = bytes
         .len()
         .saturating_add(2)
@@ -554,16 +629,22 @@ async fn render_anomaly_report(
     records: &[AnomalyReportRecord],
     categories: &std::collections::HashMap<i64, Vec<AnomalyCategory>>,
     snapshot_dir: &str,
+    filter_summary: &str,
 ) -> Result<String, AppError> {
     let mut html = String::new();
     push_report_text(
         &mut html,
-        "<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Laporan Ketidaksesuaian</title><style>body{font:15px Arial,sans-serif;color:#17202a;margin:24px}h1{margin-bottom:4px}.muted{color:#667085}.record{border:1px solid #ccd2d8;border-radius:8px;padding:14px;margin:16px 0;break-inside:avoid}.tags{display:flex;gap:6px;flex-wrap:wrap}.tag{background:#edf2f7;border-radius:999px;padding:4px 9px}.photos{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-top:12px}figure{margin:0}figcaption{font-size:12px;color:#667085;margin-bottom:5px}img{max-width:100%;max-height:480px;object-fit:contain;border:1px solid #d0d5dd}.missing{border:1px dashed #98a2b3;padding:32px;text-align:center;color:#667085}@media(max-width:700px){.photos{grid-template-columns:1fr}}@media print{body{margin:10mm}.record{break-inside:avoid}button{display:none}}</style></head><body><h1>Laporan Ketidaksesuaian</h1><p class=\"muted\">Dibuat: ",
+        "<!doctype html><html lang=\"id\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Laporan Ketidaksesuaian</title><style>*{box-sizing:border-box}@page{size:A4;margin:12mm}body{font:13px Arial,sans-serif;color:#17202a;margin:24px}h1{margin:0 0 4px;font-size:22px}.muted{color:#667085}.summary{margin:10px 0 14px;padding:10px 12px;border:1px solid #d0d5dd;border-radius:8px;background:#f8fafc;font-size:12px;line-height:1.55}.summary p{margin:0}.record{border:1px solid #ccd2d8;border-radius:8px;padding:12px;margin:12px 0;break-inside:avoid;page-break-inside:avoid}.record h2{margin:0 0 4px;font-size:18px}.record .time{margin:0;color:#475467;font-size:12px}.tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.tag{background:#edf2f7;border-radius:999px;padding:3px 8px;font-size:11px}.photos{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:10px;margin-top:8px;align-items:start}figure{margin:0;min-width:0}figcaption{font-size:11px;color:#667085;margin-bottom:4px}img{display:block;max-width:100%;max-height:300px;width:auto;height:auto;object-fit:contain;border:1px solid #d0d5dd;border-radius:4px}.missing{border:1px dashed #98a2b3;padding:24px;text-align:center;color:#667085}.record p{margin:4px 0}@media(max-width:700px){.photos{grid-template-columns:1fr}}@media print{html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{margin:0;font-size:11px}h1{font-size:18px}.summary{margin:8px 0 10px;padding:8px 10px}.record{margin:8px 0;padding:8px;border-radius:6px}.record h2{font-size:15px}.photos{gap:8px}img{max-height:62mm}.tag{font-size:10px;padding:2px 7px}.missing{padding:14px}}</style></head><body><h1>Laporan Ketidaksesuaian</h1><div class=\"summary\"><p>Dibuat: ",
     )?;
-    push_report_escaped(&mut html, &chrono::Utc::now().to_rfc3339())?;
+    push_report_escaped(
+        &mut html,
+        &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+    )?;
     push_report_text(&mut html, "</p><p>Total record: ")?;
     push_report_text(&mut html, &records.len().to_string())?;
-    push_report_text(&mut html, "</p>")?;
+    push_report_text(&mut html, "</p><p>Filter: ")?;
+    push_report_escaped(&mut html, filter_summary)?;
+    push_report_text(&mut html, "</p></div>")?;
     if records.is_empty() {
         push_report_text(
             &mut html,
@@ -573,8 +654,8 @@ async fn render_anomaly_report(
     for record in records {
         push_report_text(&mut html, "<section class=\"record\"><h2>")?;
         push_report_escaped(&mut html, &record.plate)?;
-        push_report_text(&mut html, "</h2><p>")?;
-        push_report_escaped(&mut html, &record.timestamp)?;
+        push_report_text(&mut html, "</h2><p class=\"time\">")?;
+        push_report_escaped(&mut html, &report_timestamp_utc(&record.timestamp))?;
         push_report_text(&mut html, " · ")?;
         push_report_escaped(
             &mut html,
@@ -670,7 +751,31 @@ pub async fn download_anomaly_report(
                 is_active,
             });
     }
-    let html = render_anomaly_report(&records, &categories, &state.snapshot_dir).await?;
+    let camera_label: Option<String> = if let Some(camera_id) = filters.camera_id {
+        sqlx::query_scalar("SELECT name FROM cameras WHERE id = ?")
+            .bind(camera_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|error| AppError::internal(error.to_string()))?
+    } else {
+        None
+    };
+    let category_label: Option<String> = if let Some(category_id) = filters.category_id {
+        sqlx::query_scalar("SELECT name FROM history_anomaly_categories WHERE id = ?")
+            .bind(category_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|error| AppError::internal(error.to_string()))?
+    } else {
+        None
+    };
+    let filter_summary = report_filter_summary(
+        &filters,
+        camera_label.as_deref(),
+        category_label.as_deref(),
+    );
+    let html = render_anomaly_report(&records, &categories, &state.snapshot_dir, &filter_summary)
+        .await?;
     Ok((
         [
             (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -1124,6 +1229,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn history_all_anomalies_filter_excludes_unmarked_records() {
+        let app = test_app().await;
+        let category = create_category_id(&app, "Lampu").await;
+        let marked = insert_history_read(&app, "B1234XYZ", None, None, None).await;
+        let unmarked = insert_history_read(&app, "D5678ABC", None, None, None).await;
+        sqlx::query(
+            "INSERT INTO plate_read_anomalies (plate_read_id, category_id) VALUES (?, ?)",
+        )
+        .bind(marked)
+        .bind(category)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+
+        let response = app
+            .request("GET", "/api/history?anomaly_category_id=0", None)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let history = response_json(response).await;
+        assert_eq!(history["total"], 1);
+        assert_eq!(history["items"][0]["id"], marked);
+        assert_ne!(history["items"][0]["id"], unmarked);
+        app.server.abort();
+    }
+
+    #[tokio::test]
+    async fn verify_save_replaces_anomaly_marks_with_verification() {
+        let app = test_app().await;
+        let category = create_category_id(&app, "Lampu").await;
+        let read_id = insert_history_read(&app, "B1234XYZ", None, None, None).await;
+
+        let response = app
+            .request(
+                "PATCH",
+                &format!("/api/history/{read_id}/verify"),
+                Some(serde_json::json!({
+                    "correct": false,
+                    "corrected_plate": "B1235XYZ",
+                    "anomaly_category_ids": [category]
+                })),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let saved = response_json(response).await;
+        assert_eq!(saved["verification_status"], "CORRECTED");
+        assert_eq!(saved["corrected_plate"], "B1235XYZ");
+
+        let marked: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM plate_read_anomalies WHERE plate_read_id = ? AND category_id = ?",
+        )
+        .bind(read_id)
+        .bind(category)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(marked, 1);
+        app.server.abort();
+    }
+
+    #[tokio::test]
+    async fn verify_save_can_mark_unverifiable_with_anomaly_marks() {
+        let app = test_app().await;
+        let category = create_category_id(&app, "Foto buram").await;
+        let read_id = insert_history_read(&app, "B1234XYZ", None, None, None).await;
+
+        let response = app
+            .request(
+                "PATCH",
+                &format!("/api/history/{read_id}/verify"),
+                Some(serde_json::json!({
+                    "correct": false,
+                    "corrected_plate": null,
+                    "verification_status": "unverifiable",
+                    "anomaly_category_ids": [category]
+                })),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let saved = response_json(response).await;
+        assert_eq!(saved["verification_status"], "UNVERIFIABLE");
+        assert!(saved["is_correct"].is_null());
+
+        let marked: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM plate_read_anomalies WHERE plate_read_id = ? AND category_id = ?",
+        )
+        .bind(read_id)
+        .bind(category)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(marked, 1);
+        app.server.abort();
+    }
+
+    #[tokio::test]
     async fn anomaly_report_summary_uses_all_report_filters_and_only_marked_records() {
         let app = test_app().await;
         let category = create_category_id(&app, "Lampu").await;
@@ -1253,6 +1453,7 @@ mod tests {
         assert!(html.contains("ZnVsbCBmcmFtZSBieXRlcw=="));
         assert!(html.contains("cHJlZmVycmVkIGNyb3AgYnl0ZXM="));
         assert!(html.contains("ZmFsbGJhY2sgY3JvcCBieXRlcw=="));
+        assert!(html.contains("Filter: Kategori: &lt;script&gt;x&lt;/script&gt;"));
         for filename in [first_frame, first_crop, second_original] {
             let _ = std::fs::remove_file(std::env::temp_dir().join(filename));
         }
@@ -1364,5 +1565,21 @@ mod tests {
         assert!(response.text().await.unwrap().contains("persempit filter"));
         let _ = std::fs::remove_file(path);
         app.server.abort();
+    }
+
+    #[test]
+    fn report_image_compression_caps_large_images() {
+        let source = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            1800,
+            1200,
+            image::Rgb([120, 130, 140]),
+        ));
+        let bytes = webp::Encoder::from_image(&source)
+            .unwrap()
+            .encode(90.0)
+            .to_vec();
+        let compressed = super::compress_report_image(&bytes).unwrap();
+        let decoded = image::load_from_memory(&compressed).unwrap();
+        assert!(decoded.width() <= 1280 && decoded.height() <= 1280);
     }
 }

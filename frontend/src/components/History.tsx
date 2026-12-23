@@ -30,7 +30,7 @@ import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
 import HistoryAnomalyTags, { type AnomalyCategory, type HistoryAnomalyCategory } from './HistoryAnomalyTags';
 import AnomalyReportDialog from './AnomalyReportDialog';
-import { Check, X, Download, CheckCircle2, XCircle } from 'lucide-react';
+import { Download, CheckCircle2, XCircle } from 'lucide-react';
 
 type PlateReadWithCamera = PlateRead & {
   camera_id?: number | null;
@@ -79,19 +79,16 @@ function RawText({ raw, scoresJson }: { raw: string; scoresJson?: string | null 
   );
 }
 
-async function verifyPlate(id: number, correct: boolean, corrected?: string) {
-  await AXIOS_INSTANCE.patch(`/api/history/${id}/verify`, {
-    correct,
-    corrected_plate: corrected ?? null,
-  });
-}
-
 function VerifyCell({
   plate,
   onDone,
+  categories,
+  categoriesLoading,
 }: {
   plate: PlateReadWithCamera;
   onDone?: () => void;
+  categories: AnomalyCategory[];
+  categoriesLoading: boolean;
 }) {
   const verificationStatus = plate.verification_status?.toUpperCase();
   const verified = plate.is_correct !== null && plate.is_correct !== undefined;
@@ -101,7 +98,6 @@ function VerifyCell({
     Boolean(plate.corrected_plate) &&
     !plate.corrected_plate?.includes('?')
   );
-  const [busy, setBusy] = useState(false);
   const [correctOpen, setCorrectOpen] = useState(false);
 
   if (verified || verificationStatus === 'UNVERIFIABLE') {
@@ -144,41 +140,19 @@ function VerifyCell({
           className="h-7 px-2 text-[11px]"
           onClick={() => setCorrectOpen(true)}
         >
-          Koreksi ulang
+          Periksa ulang
         </Button>
         <PlateCorrectDialog
           plate={plate}
           open={correctOpen}
           onOpenChange={setCorrectOpen}
           onDone={onDone}
+          categories={categories}
+          categoriesLoading={categoriesLoading}
         />
       </div>
     );
   }
-
-  const markCorrect = async () => {
-    setBusy(true);
-    try {
-      await verifyPlate(plate.id as number, true);
-      onDone?.();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const markUnverifiable = async () => {
-    setBusy(true);
-    try {
-      await AXIOS_INSTANCE.patch(`/api/history/${plate.id}/verify`, {
-        correct: false,
-        corrected_plate: null,
-        verification_status: 'unverifiable',
-      });
-      onDone?.();
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <>
@@ -190,30 +164,10 @@ function VerifyCell({
           <Button
             variant="outline"
             size="sm"
-            className="h-7 gap-1 px-2 text-[11px] text-emerald-600"
-            disabled={busy}
-            onClick={markCorrect}
-          >
-            <Check size={12} /> Benar
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1 px-2 text-[11px] text-destructive"
-            disabled={busy}
+            className="h-7 px-2 text-[11px]"
             onClick={() => setCorrectOpen(true)}
           >
-            <X size={12} /> Koreksi
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1 px-2 text-[11px] text-muted-foreground"
-            disabled={busy}
-            onClick={markUnverifiable}
-            title="Simpan, tetapi keluarkan dari daftar yang menunggu verifikasi"
-          >
-            <Archive size={12} /> Tidak dapat diverifikasi
+            Periksa
           </Button>
         </div>
       </div>
@@ -222,6 +176,8 @@ function VerifyCell({
         open={correctOpen}
         onOpenChange={setCorrectOpen}
         onDone={onDone}
+        categories={categories}
+        categoriesLoading={categoriesLoading}
       />
     </>
   );
@@ -364,6 +320,7 @@ export default function History({
   onReload,
 }: HistoryProps) {
   const [searchInput, setSearchInput] = useState(search);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
   const [zipError, setZipError] = useState<string | null>(null);
   const [cropExportBusy, setCropExportBusy] = useState(false);
@@ -560,6 +517,21 @@ export default function History({
       setZipBusy(false);
     }
   };
+  const exportDatasetCsv = () => {
+    const token = localStorage.getItem('token');
+    fetch('/api/history/dataset', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then((r) => r.blob())
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'plate-dataset.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+  };
   const exportCropCorrections = async () => {
     setCropExportBusy(true);
     setCropExportError(null);
@@ -596,18 +568,95 @@ export default function History({
   const confidenceRangeInvalid = minConfidence !== '' && maxConfidence !== ''
     && Number(minConfidence) > Number(maxConfidence);
 
+  const activeFilters: { key: string; label: string; clear: () => void }[] = [];
+  if (search) {
+    activeFilters.push({
+      key: 'search',
+      label: `Plat: ${search}`,
+      clear: () => {
+        setSearchInput('');
+        onSearchChange('');
+      },
+    });
+  }
+  if (cameraFilter) {
+    activeFilters.push({
+      key: 'camera',
+      label: `Kamera: ${cameraName(Number(cameraFilter))}`,
+      clear: () => onCameraFilterChange?.(''),
+    });
+  }
+  if (statusFilter) {
+    const statusLabels: Record<string, string> = {
+      unverified: 'Belum diverifikasi',
+      verified: 'Sudah benar',
+      corrected: 'Sudah dikoreksi',
+      uncertain: 'Masih ragu (?)',
+      unverifiable: 'Tidak dapat diverifikasi',
+    };
+    activeFilters.push({
+      key: 'status',
+      label: `Status: ${statusLabels[statusFilter] ?? statusFilter}`,
+      clear: () => onStatusFilterChange?.(''),
+    });
+  }
+  if (anomalyCategoryFilter) {
+    const categoryLabel = anomalyCategoryFilter === 'all'
+      ? 'Semua ketidaksesuaian'
+      : anomalyCategories.find((category) => String(category.id) === anomalyCategoryFilter)?.name ?? `Kategori #${anomalyCategoryFilter}`;
+    activeFilters.push({
+      key: 'anomaly',
+      label: `Ketidaksesuaian: ${categoryLabel}`,
+      clear: () => onAnomalyCategoryFilterChange?.(''),
+    });
+  }
+  if (minConfidence !== '' || maxConfidence !== '') {
+    activeFilters.push({
+      key: 'confidence',
+      label: `Confidence: ${minConfidence || '0'}–${maxConfidence || '100'}%`,
+      clear: () => {
+        onMinConfidenceChange?.('');
+        onMaxConfidenceChange?.('');
+      },
+    });
+  }
+  if (dateFrom || dateTo) {
+    activeFilters.push({
+      key: 'date',
+      label: `Tanggal: ${dateFrom || '…'} s.d. ${dateTo || '…'}`,
+      clear: () => {
+        onDateFromChange?.('');
+        onDateToChange?.('');
+      },
+    });
+  }
+
+  const resetFilters = () => {
+    setSearchInput('');
+    onSearchChange('');
+    onCameraFilterChange?.('');
+    onStatusFilterChange?.('');
+    onAnomalyCategoryFilterChange?.('');
+    onMinConfidenceChange?.('');
+    onMaxConfidenceChange?.('');
+    onDateFromChange?.('');
+    onDateToChange?.('');
+    onSortChange?.('time_desc');
+    setFiltersOpen(false);
+  };
+
   const similarSuggestions = [...new Map(
     Object.values(bulkSimilar).flat().map((item) => [item.id, item]),
   ).values()].filter((item) => !selectedIds.has(item.id));
 
   return (
     <Card>
-      <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 space-y-0">
+      <CardHeader className="flex flex-col gap-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle className="flex items-center gap-2">
           Scan History
           {isFetching && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Memuat halaman" />}
         </CardTitle>
-        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -626,151 +675,183 @@ export default function History({
             <Search className="h-4 w-4" />
             Cari kelompok mirip
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            onClick={() => {
-              const token = localStorage.getItem('token');
-              fetch('/api/history/dataset', {
-                headers: token ? { Authorization: `Bearer ${token}` } : {},
-              })
-                .then((r) => r.blob())
-                .then((blob) => {
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = 'plate-dataset.csv';
-                  a.click();
-                  URL.revokeObjectURL(url);
-                });
-            }}
-          >
-            <Download className="h-4 w-4" />
-            Export CSV
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            disabled={zipBusy}
-            onClick={exportZip}
-            title="ZIP: CSV + semua gambar crop, mengikuti filter yang aktif"
-          >
-            {zipBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            Export ZIP (CSV+gambar)
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            disabled={cropExportBusy}
-            onClick={() => void exportCropCorrections()}
-            title="ZIP provenance koreksi crop + full frame untuk data belajar crop"
-          >
-            {cropExportBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-            Export koreksi crop
-          </Button>
-          <select
-            value={sort}
-            onChange={(e) => onSortChange?.(e.target.value)}
-            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
-            title="Urutan history"
-          >
-            <option value="time_desc">Terbaru</option>
-            <option value="time_asc">Terlama</option>
-            <option value="confidence_desc">Confidence tertinggi</option>
-            <option value="confidence_asc">Confidence terendah</option>
-          </select>
-          <select
-            value={cameraFilter}
-            onChange={(e) => onCameraFilterChange?.(e.target.value)}
-            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
-          >
-            <option value="">Semua kamera</option>
-            {(cameras ?? []).map((c) => (
-              <option key={c.id} value={String(c.id)}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-          <select
-            value={anomalyCategoryFilter}
-            onChange={(e) => onAnomalyCategoryFilterChange?.(e.target.value)}
-            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
-            title="Filter ketidaksesuaian"
-          >
-            <option value="">Semua ketidaksesuaian</option>
-            {anomalyCategories.map((category) => (
-              <option key={category.id} value={String(category.id)}>
-                {category.name}{category.is_active ? '' : ' (nonaktif)'}
-              </option>
-            ))}
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => onStatusFilterChange?.(e.target.value)}
-            className="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
-            title="Filter status verifikasi"
-          >
-            <option value="">Semua status</option>
-            <option value="unverified">Belum diverifikasi</option>
-            <option value="verified">Sudah benar</option>
-            <option value="corrected">Sudah dikoreksi</option>
-            <option value="uncertain">Masih ragu (?)</option>
-            <option value="unverifiable">Tidak dapat diverifikasi</option>
-          </select>
-          <div className="flex items-center gap-1" title="Filter rentang confidence (%)">
-            <Input
-              type="number"
-              min={0}
-              max={100}
-              step={5}
-              value={minConfidence}
-              onChange={(e) => onMinConfidenceChange?.(e.target.value)}
-              placeholder="Min %"
-              aria-label="Confidence minimum persen"
-              className="h-9 w-24"
-            />
-            <span className="text-xs text-muted-foreground">–</span>
-            <Input
-              type="number"
-              min={0}
-              max={100}
-              step={5}
-              value={maxConfidence}
-              onChange={(e) => onMaxConfidenceChange?.(e.target.value)}
-              placeholder="Max %"
-              aria-label="Confidence maksimum persen"
-              className="h-9 w-24"
-            />
-          </div>
-          <Input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => onDateFromChange?.(e.target.value)}
-            className="w-full sm:w-36"
-            title="Dari tanggal"
-          />
-          <Input
-            type="date"
-            value={dateTo}
-            onChange={(e) => onDateToChange?.(e.target.value)}
-            className="w-full sm:w-36"
-            title="Sampai tanggal"
-          />
-          <div className="relative w-full sm:w-56">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search license plate..."
-            className="pl-9"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-          />
-          </div>
+          <details className="relative">
+            <summary className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm font-medium hover:bg-accent">
+              <Download className="h-4 w-4" /> Export ▾
+            </summary>
+            <div className="absolute right-0 z-20 mt-1 w-64 rounded-md border bg-background p-1 shadow-md">
+              <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-muted" onClick={exportDatasetCsv}>
+                <Download className="h-4 w-4" /> Export CSV
+              </button>
+              <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-muted" disabled={zipBusy} onClick={() => void exportZip()} title="ZIP: CSV + semua gambar crop, mengikuti filter yang aktif">
+                {zipBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                Export ZIP (CSV+gambar)
+              </button>
+              <button type="button" className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-muted" disabled={cropExportBusy} onClick={() => void exportCropCorrections()} title="ZIP provenance koreksi crop + full frame untuk data belajar crop">
+                {cropExportBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                Export koreksi crop
+              </button>
+            </div>
+          </details>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        <div className="rounded-lg border bg-muted/20 p-3">
+          <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto] md:items-end">
+            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Cari plat
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Cari plat..."
+                  className="h-9 pl-9"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                />
+              </div>
+            </label>
+            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Kamera
+              <select
+                value={cameraFilter}
+                onChange={(e) => onCameraFilterChange?.(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm font-normal text-foreground"
+              >
+                <option value="">Semua kamera</option>
+                {(cameras ?? []).map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Status verifikasi
+              <select
+                value={statusFilter}
+                onChange={(e) => onStatusFilterChange?.(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm font-normal text-foreground"
+              >
+                <option value="">Semua status</option>
+                <option value="unverified">Belum diverifikasi</option>
+                <option value="verified">Sudah benar</option>
+                <option value="corrected">Sudah dikoreksi</option>
+                <option value="uncertain">Masih ragu (?)</option>
+                <option value="unverifiable">Tidak dapat diverifikasi</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Ketidaksesuaian
+              <select
+                value={anomalyCategoryFilter}
+                onChange={(e) => onAnomalyCategoryFilterChange?.(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm font-normal text-foreground"
+              >
+                <option value="">Semua data</option>
+                <option value="all">Semua ketidaksesuaian</option>
+                {anomalyCategories.map((category) => (
+                  <option key={category.id} value={String(category.id)}>
+                    {category.name}{category.is_active ? '' : ' (nonaktif)'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 gap-1 md:hidden"
+              onClick={() => setFiltersOpen((value) => !value)}
+            >
+              {filtersOpen ? 'Tutup filter' : `Filter${activeFilters.length ? ` (${activeFilters.length})` : ''}`}
+            </Button>
+          </div>
+          <div className={`${filtersOpen ? 'grid' : 'hidden'} mt-3 gap-3 md:grid md:grid-cols-4 md:items-end`}>
+            <div className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Confidence (%)
+              <div className="flex items-center gap-1">
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={minConfidence}
+                  onChange={(e) => onMinConfidenceChange?.(e.target.value)}
+                  placeholder="Min"
+                  aria-label="Confidence minimum persen"
+                  className="h-9 w-full"
+                />
+                <span className="text-xs">–</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={maxConfidence}
+                  onChange={(e) => onMaxConfidenceChange?.(e.target.value)}
+                  placeholder="Max"
+                  aria-label="Confidence maksimum persen"
+                  className="h-9 w-full"
+                />
+              </div>
+            </div>
+            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Dari tanggal
+              <Input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => onDateFromChange?.(e.target.value)}
+                className="h-9 w-full"
+              />
+            </label>
+            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Sampai tanggal
+              <Input
+                type="date"
+                value={dateTo}
+                onChange={(e) => onDateToChange?.(e.target.value)}
+                className="h-9 w-full"
+              />
+            </label>
+            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              Urutkan
+              <select
+                value={sort}
+                onChange={(e) => onSortChange?.(e.target.value)}
+                className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm font-normal text-foreground"
+              >
+                <option value="time_desc">Terbaru</option>
+                <option value="time_asc">Terlama</option>
+                <option value="confidence_desc">Confidence tertinggi</option>
+                <option value="confidence_asc">Confidence terendah</option>
+              </select>
+            </label>
+          </div>
+          {activeFilters.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t pt-3">
+              <span className="text-[11px] font-medium text-muted-foreground">Filter aktif:</span>
+              {activeFilters.map((filter) => (
+                <button
+                  key={filter.key}
+                  type="button"
+                  onClick={filter.clear}
+                  className="inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
+                  title={`Hapus filter ${filter.key}`}
+                >
+                  {filter.label} <span aria-hidden="true">×</span>
+                </button>
+              ))}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 px-2 text-[11px]"
+                onClick={resetFilters}
+              >
+                Reset semua
+              </Button>
+            </div>
+          )}
+        </div>
         {confidenceRangeInvalid && <p role="alert" className="text-xs text-destructive">Confidence minimum tidak boleh lebih besar dari maksimum.</p>}
         {anomalyCategoriesError && <p role="alert" className="text-xs text-destructive">Kategori ketidaksesuaian gagal dimuat: {anomalyCategoriesError}</p>}
         {zipError && <p className="text-xs text-destructive">Export ZIP gagal: {zipError}</p>}
@@ -844,7 +925,12 @@ export default function History({
                     {new Date(p.timestamp).toLocaleString()}
                   </p>
                   <div className="pt-1">
-                    <VerifyCell plate={p as PlateReadWithCamera} onDone={onReload} />
+                    <VerifyCell
+                      plate={p as PlateReadWithCamera}
+                      onDone={onReload}
+                      categories={anomalyCategories}
+                      categoriesLoading={anomalyCategoriesLoading}
+                    />
                   </div>
                   <HistoryAnomalyTags
                     plateReadId={p.id as number}
@@ -953,7 +1039,12 @@ export default function History({
                       {new Date(p.timestamp).toLocaleString()}
                     </TableCell>
                     <TableCell>
-                      <VerifyCell plate={p as PlateReadWithCamera} onDone={onReload} />
+                      <VerifyCell
+                        plate={p as PlateReadWithCamera}
+                        onDone={onReload}
+                        categories={anomalyCategories}
+                        categoriesLoading={anomalyCategoriesLoading}
+                      />
                     </TableCell>
                     <TableCell>
                       <HistoryAnomalyTags
@@ -1129,7 +1220,11 @@ export default function History({
           from={dateFrom || undefined}
           to={dateTo || undefined}
           cameraId={cameraFilter ? Number(cameraFilter) : undefined}
-          categoryId={anomalyCategoryFilter ? Number(anomalyCategoryFilter) : undefined}
+          categoryId={
+            anomalyCategoryFilter && anomalyCategoryFilter !== 'all'
+              ? Number(anomalyCategoryFilter)
+              : undefined
+          }
           plate={search}
         />
 

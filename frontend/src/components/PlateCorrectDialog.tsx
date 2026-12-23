@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Loader2, Check, X, PencilLine, RotateCcw, Bot, WandSparkles } from 'lucide-react';
+import { Loader2, Eye, Save, PencilLine, RotateCcw, Bot, WandSparkles } from 'lucide-react';
 
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -16,9 +15,11 @@ import { useGetSnapshot } from '@/lib/rust_api/schema';
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
 import { replaceCorrectionChar } from '@/lib/plate-correction-utils';
+import { resolvePlateReview, type PlateReviewResult } from '@/lib/plate-review-utils';
 import PerspectiveCropEditor, { type PerspectivePoint } from './PerspectiveCropEditor';
 import ZoomableImage from './ZoomableImage';
 import { clampRectifyPoints } from './perspective-rectify-utils';
+import type { AnomalyCategory, HistoryAnomalyCategory } from './HistoryAnomalyTags';
 
 export interface CorrectablePlate {
   id?: number | null;
@@ -29,6 +30,9 @@ export interface CorrectablePlate {
   plate_crop?: string | null;
   plate_crop_original?: string | null;
   snapshot_image?: string | null;
+  is_correct?: boolean | null;
+  corrected_plate?: string | null;
+  anomaly_categories?: HistoryAnomalyCategory[];
 }
 
 /** Split layout RI (prefix huruf, blok angka, suffix huruf) — sama dengan backend. */
@@ -55,6 +59,12 @@ function layoutOf(text: string): { p: number; d: number; s: number } | null {
     }
   }
   return null;
+}
+
+function defaultCropPoints(source: 'original' | 'full_frame'): PerspectivePoint[] {
+  return source === 'full_frame'
+    ? [[38, 32], [62, 32], [62, 58], [38, 58]]
+    : [[5, 8], [95, 8], [95, 92], [5, 92]];
 }
 
 function formatSpaced(chars: string[]): { text: string; layout: ReturnType<typeof layoutOf> } {
@@ -92,15 +102,22 @@ export default function PlateCorrectDialog({
   open,
   onOpenChange,
   onDone,
+  categories = [],
+  categoriesLoading = false,
 }: {
   plate: CorrectablePlate | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDone?: () => void;
+  categories?: AnomalyCategory[];
+  categoriesLoading?: boolean;
 }) {
   const [chars, setChars] = useState<string[]>([]);
-  const [busy, setBusy] = useState<'correct' | 'verify' | null>(null);
+  const [busy, setBusy] = useState<'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedAnomalyIds, setSelectedAnomalyIds] = useState<number[]>([]);
+  const [decision, setDecision] = useState<'correct' | 'revise' | 'unverifiable'>('correct');
+  const [review, setReview] = useState<PlateReviewResult | null>(null);
   const [secondOpinion, setSecondOpinion] = useState<{
     model: string;
     suggestions: { plate: string; raw: string; confidence: number }[];
@@ -118,6 +135,7 @@ export default function PlateCorrectDialog({
   const [derivedBusy, setDerivedBusy] = useState<'gray' | 'rectify' | 'esrgan' | null>(null);
   const [manualEditor, setManualEditor] = useState(false);
   const [manualSource, setManualSource] = useState<'original' | 'full_frame'>('original');
+  const [manualPoints, setManualPoints] = useState<PerspectivePoint[]>(defaultCropPoints('original'));
   const [showRectifyPoints, setShowRectifyPoints] = useState(false);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
 
@@ -128,11 +146,15 @@ export default function PlateCorrectDialog({
       .replace(/[^A-Z0-9?]/g, '')
       .split('');
     setChars(initial);
+    setSelectedAnomalyIds((plate.anomaly_categories ?? []).map((category) => category.id));
+    setDecision(plate.is_correct === false && plate.corrected_plate ? 'revise' : 'correct');
+    setReview(null);
     setError(null);
     setBusy(null);
     setDerivedBusy(null);
     setManualEditor(false);
     setManualSource('original');
+    setManualPoints(defaultCropPoints('original'));
     setShowRectifyPoints(false);
     setImageSize(null);
     setDerivedImage((previous) => {
@@ -284,34 +306,57 @@ export default function PlateCorrectDialog({
 
   const { text: spaced, layout } = useMemo(() => formatSpaced(chars), [chars]);
   const valid = Boolean(layout) && chars.some((c) => c !== '?');
+  const editing = decision === 'revise';
+  const unverifiable = decision === 'unverifiable';
+
+  const chooseDecision = (next: 'correct' | 'revise' | 'unverifiable') => {
+    setReview(null);
+    setError(null);
+    setDecision(next);
+    if (next === 'correct') setChars(original);
+  };
 
   const setCharAt = (i: number, value: string) => {
+    setReview(null);
     setChars((prev) => replaceCorrectionChar(prev, i, value));
   };
 
   const onTextChange = (value: string) => {
+    setReview(null);
     setChars(value.toUpperCase().replace(/[^A-Z0-9?]/g, '').split(''));
   };
 
-  const save = async (mode: 'correct' | 'verify') => {
-    if (!plate?.id) return;
-    setError(null);
-    if (mode === 'correct' && !valid) {
+  const reviewChanges = () => {
+    if (decision === 'revise' && !valid) {
       setError(
         "Plat harus berbentuk: 1–2 huruf + 1–4 angka + 1–3 huruf (boleh '?' untuk yang tidak yakin)",
       );
       return;
     }
-    setBusy(mode);
+    setError(null);
+    setReview(resolvePlateReview({
+      unverifiable,
+      original: original.join(''),
+      edited: decision === 'correct' ? original.join('') : chars.join(''),
+      formatted: spaced,
+    }));
+  };
+
+  const save = async () => {
+    if (!plate?.id || !review) return;
+    setBusy('save');
+    setError(null);
     try {
       await AXIOS_INSTANCE.patch(`/api/history/${plate.id}/verify`, {
-        correct: mode === 'verify',
-        corrected_plate: mode === 'correct' ? spaced : null,
+        correct: review.status === 'verified',
+        corrected_plate: review.correctedPlate,
+        verification_status: review.status === 'unverifiable' ? 'unverifiable' : null,
+        anomaly_category_ids: [...new Set(selectedAnomalyIds)].sort((a, b) => a - b),
       });
       onDone?.();
       onOpenChange(false);
     } catch (err) {
-      setError(getErrorMessage(err) || 'Gagal menyimpan koreksi');
+      setError(getErrorMessage(err) || 'Gagal menyimpan review');
     } finally {
       setBusy(null);
     }
@@ -332,6 +377,7 @@ export default function PlateCorrectDialog({
         value={chars[i] ?? ''}
         onChange={(e) => setCharAt(i, e.target.value)}
         maxLength={1}
+        disabled={busy !== null}
         aria-label={`Karakter ke-${i + 1}`}
         title={
           typeof scores[i] === 'number'
@@ -366,42 +412,97 @@ export default function PlateCorrectDialog({
       ]
     : [group(0, chars.length)];
 
+  const selectedAnomalyNames = categories
+    .filter((category) => selectedAnomalyIds.includes(category.id))
+    .map((category) => category.name);
+  const reviewTitle =
+    review?.status === 'verified'
+      ? 'Benar'
+      : review?.status === 'corrected'
+        ? 'Revisi'
+        : 'Tidak dapat diverifikasi';
+
   return (
     <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
-      <DialogContent className="sm:max-w-4xl max-h-[92vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="flex h-[92dvh] max-h-[92dvh] w-[calc(100%-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:h-[min(90vh,860px)] sm:w-full sm:max-w-4xl">
+        <DialogHeader className="shrink-0 border-b px-4 py-3 pr-10">
           <DialogTitle className="flex items-center gap-2">
-            <PencilLine className="h-4 w-4" /> Koreksi plat
+            <PencilLine className="h-4 w-4" /> Verifikasi plat
           </DialogTitle>
-          <DialogDescription>
-            Periksa gambar plat, betulkan per bagian (huruf kiri / angka tengah / huruf kanan).
-            Setiap koreksi juga dipakai untuk belajar OCR berikutnya.
+          <DialogDescription className="hidden text-xs sm:block">
+            Tentukan hasil pemeriksaan, perbaiki teks bila perlu, lalu periksa sebelum menyimpan.
+            Perubahan plat juga dipakai untuk belajar OCR berikutnya.
           </DialogDescription>
         </DialogHeader>
 
-        <div className={plate?.snapshot_image ? 'grid gap-3 md:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] md:items-start' : 'space-y-3'}>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
           {plate?.snapshot_image && (
-            <div className="rounded-lg border bg-slate-950 p-2">
-              <p className="mb-1 text-[11px] text-slate-400">Full frame</p>
-              {fullFrameUrl ? (
-                <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-[70vh]" />
+            <aside className="flex max-h-[26vh] shrink-0 flex-col border-b bg-slate-950/95 p-2 md:max-h-none md:w-[45%] md:border-b-0 md:border-r md:p-3">
+              <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-800 bg-slate-950 p-1.5">
+                <p className="mb-1 text-[11px] text-slate-400">Full frame</p>
+                {fullFrameUrl ? (
+                  <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-[20vh] md:max-h-[64vh]" />
+                ) : (
+                  <div className="flex min-h-24 items-center justify-center text-xs text-slate-500">Memuat gambar…</div>
+                )}
+              </div>
+            </aside>
+          )}
+          <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+          {manualEditor ? (
+            <div className="flex h-full min-h-0 flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-2 text-[11px]">
+                <span className="text-muted-foreground">Sumber 4 titik:</span>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="radio"
+                    name="manual-crop-source"
+                    checked={manualSource === 'original'}
+                    onChange={() => {
+                      setManualSource('original');
+                      setManualPoints(defaultCropPoints('original'));
+                    }}
+                  />
+                  Crop asli Rust
+                </label>
+                <label className={`flex items-center gap-1.5 ${fullFrameUrl ? 'cursor-pointer' : 'opacity-50'}`}>
+                  <input
+                    type="radio"
+                    name="manual-crop-source"
+                    checked={manualSource === 'full_frame'}
+                    disabled={!fullFrameUrl}
+                    onChange={() => {
+                      setManualSource('full_frame');
+                      setManualPoints(defaultCropPoints('full_frame'));
+                    }}
+                  />
+                  Full frame (bisa untuk crop yang terpotong)
+                </label>
+              </div>
+              {(manualSource === 'full_frame' ? fullFrameUrl : imageUrl) ? (
+                <PerspectiveCropEditor
+                  key={manualSource}
+                  imageUrl={(manualSource === 'full_frame' ? fullFrameUrl : imageUrl) as string}
+                  points={manualPoints}
+                  onPointsChange={setManualPoints}
+                />
               ) : (
-                <div className="flex min-h-24 items-center justify-center text-xs text-slate-500">Memuat gambar…</div>
+                <p className="text-xs text-muted-foreground">Sumber gambar belum tersedia.</p>
               )}
             </div>
-          )}
+          ) : (
           <div className="space-y-3">
           <div className="space-y-2">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border bg-slate-950 p-2">
                 <p className="mb-1 text-[11px] text-slate-400">Crop asli Rust</p>
-                <div className="flex min-h-24 items-center justify-center overflow-hidden">
+                <div className="flex min-h-16 items-center justify-center overflow-hidden">
                   {imageUrl ? (
                     <div className="relative inline-block max-w-full">
                       <img
                         src={imageUrl}
                         alt="Crop plat asli Rust"
-                        className="block max-h-44 w-auto max-w-full rounded object-contain"
+                        className="block max-h-24 w-auto max-w-full rounded object-contain sm:max-h-32"
                         onLoad={(event) => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
                       />
                       {showRectifyPoints && derivedImage?.points?.length === 4 && imageSize && (
@@ -415,97 +516,63 @@ export default function PlateCorrectDialog({
               </div>
               <div className="rounded-lg border bg-slate-950 p-2">
                 <p className="mb-1 text-[11px] text-slate-400">Crop rectified</p>
-                <div className="flex min-h-24 items-center justify-center overflow-hidden">
-                  {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-44 w-auto max-w-full rounded object-contain" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
+                <div className="flex min-h-16 items-center justify-center overflow-hidden">
+                  {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-24 w-auto max-w-full rounded object-contain sm:max-h-32" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1 text-xs"
-                disabled={!plate?.id || derivedBusy !== null}
-                onClick={() => generateDerivedImage('gray')}
-              >
-                {derivedBusy === 'gray' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
-                Gray / bersihkan
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1 text-xs"
-                disabled={!plate?.id || derivedBusy !== null}
-                onClick={() => generateDerivedImage('esrgan')}
-              >
-                {derivedBusy === 'esrgan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
-                ESRGAN / perjelas
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1 text-xs"
-                disabled={!plate?.id || derivedBusy !== null}
-                onClick={() => generateDerivedImage('rectify')}
-              >
-                {derivedBusy === 'rectify' && !manualEditor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
-                Otomatis flatkan
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1 text-xs"
-                disabled={!plate?.id || derivedBusy !== null}
-                onClick={() => setManualEditor(true)}
-              >
-                <WandSparkles className="h-3.5 w-3.5" />
-                Atur 4 titik
-              </Button>
-            </div>
-            {manualEditor && (
-              <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-2 text-[11px]">
-                <span className="text-muted-foreground">Sumber 4 titik:</span>
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="manual-crop-source"
-                    checked={manualSource === 'original'}
-                    onChange={() => setManualSource('original')}
-                  />
-                  Crop asli Rust
-                </label>
-                <label className={`flex items-center gap-1.5 ${fullFrameUrl ? 'cursor-pointer' : 'opacity-50'}`}>
-                  <input
-                    type="radio"
-                    name="manual-crop-source"
-                    checked={manualSource === 'full_frame'}
-                    disabled={!fullFrameUrl}
-                    onChange={() => setManualSource('full_frame')}
-                  />
-                  Full frame (bisa untuk crop yang terpotong)
-                </label>
+            <div className="rounded-md border bg-muted/20 p-2">
+              <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">Perbaiki crop</p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1 text-xs"
+                  disabled={!plate?.id || derivedBusy !== null}
+                  onClick={() => generateDerivedImage('gray')}
+                >
+                  {derivedBusy === 'gray' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                  Gray / bersihkan
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1 text-xs"
+                  disabled={!plate?.id || derivedBusy !== null}
+                  onClick={() => generateDerivedImage('esrgan')}
+                >
+                  {derivedBusy === 'esrgan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                  ESRGAN / perjelas
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1 text-xs"
+                  disabled={!plate?.id || derivedBusy !== null}
+                  onClick={() => generateDerivedImage('rectify')}
+                >
+                  {derivedBusy === 'rectify' && !manualEditor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                  Otomatis flatkan
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1 text-xs"
+                  disabled={!plate?.id || derivedBusy !== null}
+                  onClick={() => {
+                    setManualPoints(defaultCropPoints(manualSource));
+                    setManualEditor(true);
+                  }}
+                >
+                  <WandSparkles className="h-3.5 w-3.5" />
+                  Atur 4 titik
+                </Button>
               </div>
-            )}
-            {manualEditor && (manualSource === 'full_frame' ? fullFrameUrl : imageUrl) && (
-              <PerspectiveCropEditor
-                key={manualSource}
-                imageUrl={(manualSource === 'full_frame' ? fullFrameUrl : imageUrl) as string}
-                initialPoints={manualSource === 'full_frame'
-                  ? [[38, 32], [62, 32], [62, 58], [38, 58]]
-                  : [[5, 8], [95, 8], [95, 92], [5, 92]]}
-                busy={derivedBusy === 'rectify'}
-                onCancel={() => setManualEditor(false)}
-                onApply={(points) => {
-                  generateDerivedImage('rectify', points, manualSource).then((success) => {
-                    if (success) setManualEditor(false);
-                  });
-                }}
-              />
-            )}
+            </div>
             {derivedImage?.points?.length === 4 && (
               <Button
                 type="button"
@@ -541,156 +608,284 @@ export default function PlateCorrectDialog({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>
-              OCR:{' '}
-              <span className="font-mono font-semibold text-foreground">
-                {plate?.plate_raw || plate?.plate}
-              </span>
-            </span>
-            {typeof plate?.confidence === 'number' && (
-              <Badge variant="secondary" className="text-[10px]">
-                yakin {(plate.confidence * 100).toFixed(0)}%
-              </Badge>
-            )}
-            <span className="text-[11px]">huruf/angka merah = OCR kurang yakin</span>
-          </div>
-
-          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-cyan-700 dark:text-cyan-300">
-              <Bot className="h-4 w-4" /> Saran model lain (FastALPR)
-            </div>
-            {secondOpinionLoading ? (
-              <p className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Memeriksa crop dengan model pembanding…
-              </p>
-            ) : secondOpinionError ? (
-              <p className="mt-2 text-xs text-muted-foreground">{secondOpinionError}</p>
-            ) : secondOpinion?.suggestions.length ? (
-              <div className="mt-2 space-y-2">
-                {secondOpinion.suggestions.slice(0, 2).map((suggestion, index) => (
-                  <div key={`${suggestion.plate}-${index}`} className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background/70 px-2 py-1.5">
-                    <span className="font-mono text-sm font-bold">{suggestion.plate}</span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {(suggestion.confidence * 100).toFixed(0)}%
-                    </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 px-2 text-[11px]"
-                      onClick={() => onTextChange(suggestion.plate)}
-                    >
-                      Gunakan saran
-                    </Button>
-                  </div>
-                ))}
-                <p className="text-[11px] text-muted-foreground">Saran tidak disimpan otomatis. Periksa kembali sebelum menyimpan.</p>
-              </div>
-            ) : (
-              <p className="mt-2 text-xs text-muted-foreground">Model pembanding tidak menemukan plat.</p>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
+          <div className="rounded-lg border bg-muted/20 p-2.5 sm:p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-medium text-muted-foreground">Per bagian (klik & ubah)</p>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-8 gap-1 px-2 text-xs"
-                onClick={() => setChars(original)}
-                disabled={busy !== null}
-                title="Kembalikan hasil OCR awal"
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> Kembalikan OCR
-              </Button>
-            </div>
-            <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-3">
-              {chars.length === 0 ? (
-                <span className="text-xs text-muted-foreground">(kosong)</span>
-              ) : (
-                tiles
+              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                Bacaan OCR
+              </p>
+              {typeof plate?.confidence === 'number' && (
+                <Badge variant="secondary" className="text-xs">
+                  yakin {(plate.confidence * 100).toFixed(0)}%
+                </Badge>
               )}
             </div>
+            <p className="mt-1 font-mono text-2xl font-bold tracking-wider sm:text-3xl">
+              {formatSpaced(original).text || plate?.plate || '—'}
+            </p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Pastikan bacaan di atas sebelum memilih Benar.
+            </p>
           </div>
+
+          <div>
+            <p className="mb-1.5 text-xs font-semibold">Hasil pemeriksaan</p>
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                ['correct', 'Benar', 'Bacaan sesuai gambar'],
+                ['revise', 'Revisi', 'Ubah teks plat'],
+                ['unverifiable', 'Tidak dapat diverifikasi', 'Gambar tidak cukup jelas'],
+              ] as const).map(([value, title, hint]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={decision === value}
+                  disabled={busy !== null}
+                  onClick={() => chooseDecision(value)}
+                  className={`rounded-lg border p-2 text-left transition-colors sm:p-2.5 ${
+                    decision === value
+                      ? value === 'correct'
+                        ? 'border-emerald-500 bg-emerald-500/10'
+                        : value === 'revise'
+                          ? 'border-sky-500 bg-sky-500/10'
+                          : 'border-muted-foreground/50 bg-muted/50'
+                      : 'border-border bg-muted/20 hover:bg-muted/40'
+                  }`}
+                >
+                  <span className="block text-[11px] font-semibold sm:text-xs">{title}</span>
+                  <span className="mt-0.5 hidden text-[11px] text-muted-foreground sm:block">{hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {(secondOpinionLoading || secondOpinionError || Boolean(secondOpinion?.suggestions.length)) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/5 px-2.5 py-2 text-[11px]">
+              <Bot className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-300" />
+              {secondOpinionLoading ? (
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Loader2 className="h-3 w-3 animate-spin" /> Memeriksa saran model…
+                </span>
+              ) : secondOpinionError ? (
+                <span className="text-muted-foreground">{secondOpinionError}</span>
+              ) : (
+                <>
+                  <span className="font-semibold text-cyan-700 dark:text-cyan-300">Saran FastALPR:</span>
+                  {secondOpinion?.suggestions.slice(0, 2).map((suggestion, index) => (
+                    <button
+                      key={`${suggestion.plate}-${index}`}
+                      type="button"
+                      className="rounded-full border bg-background px-2 py-0.5 font-mono text-[11px] font-semibold hover:bg-muted"
+                      title="Gunakan saran ini dan buka editor revisi"
+                      onClick={() => {
+                        setDecision('revise');
+                        onTextChange(suggestion.plate);
+                      }}
+                    >
+                      {suggestion.plate} · {(suggestion.confidence * 100).toFixed(0)}%
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+
+          {editing ? (
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-muted-foreground">Per bagian (klik & ubah)</p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 gap-1 px-2 text-xs"
+                    onClick={() => {
+                      setReview(null);
+                      setChars(original);
+                    }}
+                    disabled={busy !== null}
+                    title="Kembalikan hasil OCR awal"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" /> Kembalikan OCR
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-muted/30 p-3">
+                  {chars.length === 0 ? (
+                    <span className="text-xs text-muted-foreground">(kosong)</span>
+                  ) : (
+                    tiles
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-muted-foreground">
+                  Teks lengkap (bisa juga diketik / untuk menambah–menghapus karakter)
+                </p>
+                <Input
+                  value={chars.join('')}
+                  onChange={(e) => onTextChange(e.target.value)}
+                  placeholder="mis. B1234XYZ atau B299?SGW"
+                  className="font-mono uppercase"
+                  disabled={busy !== null}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Kosongkan kotak = <code className="rounded bg-muted px-1">?</code>. Gunakan Teks lengkap untuk menambah/menghapus karakter.
+                </p>
+              </div>
+              {!valid && chars.length > 0 && (
+                <p className="text-xs text-destructive">
+                  Harus berbentuk 1–2 huruf + 1–4 angka + 1–3 huruf (angka tengah tidak diawali
+                  0; boleh '?' untuk yang tidak yakin)
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {unverifiable
+                ? 'Teks plat tidak diubah dan tidak dipakai untuk menentukan benar/revisi.'
+                : 'Bacaan OCR dianggap benar. Pilih Revisi bila ada teks yang perlu diperbaiki.'}
+            </p>
+          )}
 
           <div className="space-y-1.5">
-            <p className="text-xs font-medium text-muted-foreground">
-              Teks lengkap (bisa juga diketik / untuk menambah–menghapus karakter)
-            </p>
-            <Input
-              value={chars.join('')}
-              onChange={(e) => onTextChange(e.target.value)}
-              placeholder="mis. B1234XYZ atau B299?SGW"
-              className="font-mono uppercase"
-              autoComplete="off"
-              spellCheck={false}
-            />
-            <p className="text-[11px] text-muted-foreground">
-              Mengosongkan kotak per bagian menjadi <code className="rounded bg-muted px-1">?</code> agar jumlah posisi tetap. Untuk menambah atau menghapus posisi, ubah Teks lengkap. Pakai <code className="rounded bg-muted px-1">?</code> untuk huruf/angka yang tidak
-              yakin (mis. <span className="font-mono">L 809? UCE</span>). Koreksi berpola{' '}
-              <code className="rounded bg-muted px-1">?</code> tetap disimpan &amp; dilindungi dari
-              pembersihan, tetapi tidak dipakai untuk kamus belajar OCR / dataset latih.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
-            <div>
-              <p className="text-[11px] text-muted-foreground">Hasil tersimpan sebagai</p>
-              <p className="font-mono text-2xl font-bold tracking-wider">{spaced || '—'}</p>
-            </div>
-            {!valid && chars.length > 0 && (
-              <p className="text-xs text-destructive">
-                Harus berbentuk 1–2 huruf + 1–4 angka + 1–3 huruf (angka tengah tidak diawali
-                0; boleh '?' untuk yang tidak yakin)
-              </p>
+            <p className="text-xs font-semibold">Ketidaksesuaian (opsional)</p>
+            {categoriesLoading ? (
+              <p className="text-[11px] text-muted-foreground">Memuat kategori…</p>
+            ) : categories.length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {categories
+                  .filter((category) => category.is_active || selectedAnomalyIds.includes(category.id))
+                  .map((category) => (
+                    <label
+                      key={category.id}
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-1 text-[11px] ${
+                        selectedAnomalyIds.includes(category.id)
+                          ? 'border-primary bg-primary/10 font-medium'
+                          : 'bg-background hover:bg-muted/60'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5"
+                        checked={selectedAnomalyIds.includes(category.id)}
+                        onChange={(event) => {
+                          setReview(null);
+                          setSelectedAnomalyIds((previous) => event.target.checked
+                            ? [...new Set([...previous, category.id])]
+                            : previous.filter((id) => id !== category.id));
+                        }}
+                        disabled={busy !== null}
+                      />
+                      {category.name}{!category.is_active ? ' · nonaktif' : ''}
+                    </label>
+                  ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">Belum ada kategori.</p>
             )}
           </div>
 
           {error && <p className="text-xs text-destructive">{error}</p>}
           </div>
+          )}
+          </div>
         </div>
 
-        <DialogFooter className="gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={busy !== null}
-            onClick={() => onOpenChange(false)}
-          >
-            Batal
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="gap-1 text-emerald-600"
-            disabled={busy !== null}
-            onClick={() => save('verify')}
-            title="Plat OCR sudah benar, tidak perlu koreksi"
-          >
-            {busy === 'verify' ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+        <div className="flex shrink-0 flex-col gap-2 border-t bg-muted/50 p-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1 text-xs">
+            {manualEditor ? (
+              <>
+                <p className="font-medium">Atur 4 titik</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Geser keempat titik ke sudut plat, lalu klik Terapkan hasil.
+                </p>
+              </>
+            ) : review ? (
+              <>
+                <p className="truncate font-semibold">
+                  Akan disimpan: {reviewTitle}
+                  {review.status === 'corrected' && review.correctedPlate ? (
+                    <span className="ml-1 font-mono">{review.correctedPlate}</span>
+                  ) : null}
+                </p>
+                <p className="truncate text-[11px] text-muted-foreground">
+                  Ketidaksesuaian: {selectedAnomalyNames.length ? selectedAnomalyNames.join(', ') : 'tidak ada'}
+                </p>
+              </>
             ) : (
-              <Check className="h-4 w-4" />
+              <>
+                <p className="font-medium">Belum diperiksa</p>
+                <p className="text-[11px] text-muted-foreground">Pilih hasil di atas, lalu klik Periksa.</p>
+              </>
             )}
-            Tandai Benar
-          </Button>
-          <Button
-            type="button"
-            className="gap-1"
-            disabled={busy !== null || !valid}
-            onClick={() => save('correct')}
-          >
-            {busy === 'correct' ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {manualEditor ? (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={derivedBusy === 'rectify'}
+                  onClick={() => setManualEditor(false)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  className="gap-1"
+                  disabled={derivedBusy === 'rectify' || !(manualSource === 'full_frame' ? fullFrameUrl : imageUrl)}
+                  onClick={() => {
+                    generateDerivedImage('rectify', manualPoints, manualSource).then((success) => {
+                      if (success) setManualEditor(false);
+                    });
+                  }}
+                >
+                  {derivedBusy === 'rectify' ? <Loader2 className="h-4 w-4 animate-spin" /> : <WandSparkles className="h-4 w-4" />}
+                  Terapkan hasil
+                </Button>
+              </>
             ) : (
-              <X className="h-4 w-4" />
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy !== null}
+                  onClick={() => onOpenChange(false)}
+                >
+                  Batal
+                </Button>
+                {review ? (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy !== null}
+                      onClick={() => setReview(null)}
+                    >
+                      Ubah
+                    </Button>
+                    <Button type="button" className="gap-1" disabled={busy !== null} onClick={() => void save()}>
+                      {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                      Simpan
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    className="gap-1"
+                    disabled={busy !== null || (editing && !valid)}
+                    onClick={reviewChanges}
+                  >
+                    <Eye className="h-4 w-4" /> Periksa
+                  </Button>
+                )}
+              </>
             )}
-            Simpan Koreksi
-          </Button>
-        </DialogFooter>
+          </div>
+        </div>
       </DialogContent>
     </Dialog>
   );
