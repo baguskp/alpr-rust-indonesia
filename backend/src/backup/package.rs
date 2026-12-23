@@ -383,6 +383,21 @@ pub fn validate_archive(
     if expected.len() != manifest.files.len() {
         return Err(BackupError::Invalid("checksum entry count mismatch".into()));
     }
+    let mut expected_members = manifest
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect::<HashSet<_>>();
+    expected_members.insert(manifest_name.as_str());
+    expected_members.insert(checksums_name.as_str());
+    if names
+        .iter()
+        .any(|name| !expected_members.contains(name.as_str()))
+    {
+        return Err(BackupError::Invalid(
+            "archive contains an unmanifested member".into(),
+        ));
+    }
 
     for file_entry in &manifest.files {
         if !names.iter().any(|name| name == &file_entry.path) {
