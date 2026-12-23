@@ -15,8 +15,8 @@ use tokio::sync::Notify;
 use self::{
     config::export_configuration,
     package::{
-        validate_archive, write_archive_files, ArchiveFile, BackupError, BackupKind, BackupLimits,
-        BackupManifest, PACKAGE_ROOT,
+        read_archive_member, validate_archive, write_archive_files, ArchiveFile, BackupError,
+        BackupKind, BackupLimits, BackupManifest, PACKAGE_ROOT,
     },
 };
 
@@ -122,6 +122,13 @@ impl BackupManager {
         }
     }
 
+    pub fn upload_path(&self, id: &str) -> PathBuf {
+        self.backup_dir
+            .join("staging")
+            .join("uploads")
+            .join(format!("{id}.zip"))
+    }
+
     pub fn archive_path(&self, id: &str) -> Option<PathBuf> {
         let job_path = self
             .jobs
@@ -134,6 +141,59 @@ impl BackupManager {
             let path = self.backup_dir.join("portable").join(format!("{id}.zip"));
             path.is_file().then_some(path)
         })
+    }
+
+    pub async fn restore_configuration_archive(
+        &self,
+        archive_path: &Path,
+    ) -> Result<(), BackupError> {
+        let checked = validate_archive(archive_path, &BackupLimits::default())?;
+        if checked.manifest.package_type != BackupKind::Configuration {
+            return Err(BackupError::Invalid(
+                "only configuration packages can be restored through the API".into(),
+            ));
+        }
+        config::assert_clean_target(&self.db).await?;
+        let snapshot: config::ConfigurationSnapshot = serde_json::from_slice(
+            &read_archive_member(archive_path, &format!("{PACKAGE_ROOT}/config/config.json"))?,
+        )?;
+        let staging = self.backup_dir.join("staging").join(format!(
+            "restore-{}-{}",
+            Utc::now().format("%Y%m%d-%H%M%S%3f"),
+            std::process::id()
+        ));
+        let staged_data = staging.join("data");
+        fs::create_dir_all(&staged_data)?;
+        extract_directory_members(
+            archive_path,
+            &checked,
+            "data/keys",
+            &staged_data.join("keys"),
+        )?;
+        extract_directory_members(
+            archive_path,
+            &checked,
+            "data/models",
+            &staged_data.join("models"),
+        )?;
+        extract_directory_members(
+            archive_path,
+            &checked,
+            "data/branding",
+            &staged_data.join("branding"),
+        )?;
+
+        let mut tx = self.db.begin().await?;
+        config::restore_configuration(&mut tx, &snapshot).await?;
+        tx.commit().await?;
+        replace_directory(&staged_data.join("keys"), &self.data_dir.join("keys"))?;
+        replace_directory(&staged_data.join("models"), &self.data_dir.join("models"))?;
+        replace_directory(
+            &staged_data.join("branding"),
+            &self.data_dir.join("branding"),
+        )?;
+        let _ = fs::remove_dir_all(staging);
+        Ok(())
     }
 
     pub async fn create_safety_backup(&self) -> Result<BackupArtifact, BackupError> {
@@ -338,6 +398,40 @@ fn collect_files(root: &Path, current: &Path) -> Result<Vec<ArchiveFile>, Backup
         }
     }
     Ok(files)
+}
+
+fn extract_directory_members(
+    archive_path: &Path,
+    checked: &package::ValidatedArchive,
+    prefix: &str,
+    destination: &Path,
+) -> Result<(), BackupError> {
+    for file in &checked.files {
+        let relative = file
+            .path
+            .strip_prefix(&format!("{PACKAGE_ROOT}/{prefix}/"))
+            .ok_or_else(|| BackupError::Invalid("invalid archive directory member".into()));
+        let Ok(relative) = relative else { continue };
+        let target = destination.join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&target, read_archive_member(archive_path, &file.path)?)?;
+    }
+    Ok(())
+}
+
+fn replace_directory(source: &Path, destination: &Path) -> Result<(), BackupError> {
+    if destination.exists() {
+        fs::remove_dir_all(destination)?;
+    }
+    if source.is_dir() {
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::rename(source, destination)?;
+    }
+    Ok(())
 }
 
 fn list_artifacts(directory: &Path) -> Vec<BackupArtifact> {

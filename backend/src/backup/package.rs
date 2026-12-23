@@ -15,7 +15,7 @@ use zip::{
 
 pub const PACKAGE_ROOT: &str = "vista-backup-v1";
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum BackupKind {
     Configuration,
@@ -283,6 +283,18 @@ pub fn write_archive_files(
     zip.write_all(checksums.as_bytes())?;
     zip.finish()?;
     Ok(())
+}
+
+pub fn read_archive_member(path: &Path, name: &str) -> Result<Vec<u8>, BackupError> {
+    validate_member_name(name)?;
+    let file = File::open(path)?;
+    let mut archive = ZipArchive::new(file)?;
+    let mut member = archive
+        .by_name(name)
+        .map_err(|_| BackupError::Invalid(format!("archive member missing: {name}")))?;
+    let mut bytes = Vec::new();
+    member.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, BackupError> {
