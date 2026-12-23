@@ -815,7 +815,7 @@ pub fn start_lpr_system(
                                         observed_at,
                                         Duration::from_secs(idle_secs),
                                         Duration::from_secs(
-                                            crate::config::u64_var("PLATE_BATCH_MAX_SECS", 10)
+                                            crate::config::u64_var("PLATE_BATCH_MAX_SECS", 30)
                                                 .clamp(5, 120),
                                         ),
                                     ),
