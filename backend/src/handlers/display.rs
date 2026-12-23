@@ -45,6 +45,25 @@ pub struct DisplayGroupResponse {
     pub websocket_path: String,
 }
 
+#[cfg(test)]
+mod tests {
+    use super::display_event_is_visible;
+
+    #[test]
+    fn corrected_history_events_are_not_displayable() {
+        assert!(!display_event_is_visible(Some("CORRECTED")));
+        assert!(!display_event_is_visible(Some("corrected")));
+        assert!(display_event_is_visible(None));
+        assert!(display_event_is_visible(Some("VERIFIED")));
+    }
+}
+
+fn display_event_is_visible(verification_status: Option<&str>) -> bool {
+    verification_status
+        .map(|status| !status.eq_ignore_ascii_case("CORRECTED"))
+        .unwrap_or(true)
+}
+
 async fn authorize_group(
     state: &AppState,
     slug: &str,
@@ -96,8 +115,8 @@ pub async fn get_display_events(
 ) -> Result<Json<Vec<DisplayEvent>>, AppError> {
     let group = authorize_group(&state, &slug, &query.token).await?;
     let limit = i64::from(query.limit.unwrap_or(40).clamp(1, 100));
-    let rows: Vec<(i64, Option<i64>, String, f64, String, Option<i64>, Option<String>, Option<String>, Option<String>, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT ge.id, ge.plate_read_id, ge.plate, ge.confidence, ge.detection_status, ge.camera_id, c.name, COALESCE(pr.plate_crop_original, ge.crop_path, pr.plate_crop), pr.snapshot_image, ge.occurred_at FROM group_display_events ge LEFT JOIN cameras c ON c.id = ge.camera_id LEFT JOIN plate_reads pr ON pr.id = ge.plate_read_id WHERE ge.group_id = ? ORDER BY ge.id DESC LIMIT ?",
+    let rows: Vec<(i64, Option<i64>, String, f64, String, Option<i64>, Option<String>, Option<String>, Option<String>, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT ge.id, ge.plate_read_id, ge.plate, ge.confidence, ge.detection_status, ge.camera_id, c.name, COALESCE(pr.plate_crop_original, ge.crop_path, pr.plate_crop), pr.snapshot_image, pr.verification_status, ge.occurred_at FROM group_display_events ge LEFT JOIN cameras c ON c.id = ge.camera_id LEFT JOIN plate_reads pr ON pr.id = ge.plate_read_id WHERE ge.group_id = ? ORDER BY ge.id DESC LIMIT ?",
     )
     .bind(group.id)
     .bind(limit.saturating_mul(4))
@@ -117,9 +136,13 @@ pub async fn get_display_events(
         camera_name,
         crop_path,
         snapshot_path,
+        verification_status,
         timestamp,
     ) in rows
     {
+        if !display_event_is_visible(verification_status.as_deref()) {
+            continue;
+        }
         if recent.iter().any(|(seen, at)| {
             seen == &plate && timestamp.signed_duration_since(*at).abs() <= Duration::seconds(30)
         }) {

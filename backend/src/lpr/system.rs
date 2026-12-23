@@ -26,9 +26,16 @@ struct VoteState {
 #[derive(Clone)]
 struct PreviewSlot {
     id: String,
-    crop_path: String,
     bbox: (f32, f32, f32, f32),
     last_seen: std::time::Instant,
+}
+
+struct PreviewRequest {
+    preview_id: String,
+    camera_id: i64,
+    bbox: (f32, f32, f32, f32),
+    frame: VideoFrame,
+    timestamp: chrono::DateTime<chrono::Utc>,
 }
 
 fn preview_bbox_matches(left: (f32, f32, f32, f32), right: (f32, f32, f32, f32)) -> bool {
@@ -61,11 +68,10 @@ fn maybe_create_preview(
     camera_id: i64,
     bbox: (f32, f32, f32, f32),
     frame: &VideoFrame,
-    snapshot_dir: &str,
     display_tx: &broadcast::Sender<GroupDisplayUpdate>,
     preview_slots: &mut std::collections::HashMap<i64, Vec<PreviewSlot>>,
-    runtime: &tokio::runtime::Handle,
-) -> Option<(String, String)> {
+    preview_tx: &mpsc::Sender<PreviewRequest>,
+) -> Option<String> {
     if display_tx.receiver_count() == 0 {
         return None;
     }
@@ -77,24 +83,140 @@ fn maybe_create_preview(
         .find(|slot| preview_bbox_matches(slot.bbox, bbox))
     {
         slot.last_seen = now;
-        return Some((slot.id.clone(), slot.crop_path.clone()));
+        return Some(slot.id.clone());
     }
 
     let id = preview_id(camera_id, bbox, frame.captured_at.timestamp_millis());
-    let crop_path = runtime.block_on(snapshot::save_crop(frame, bbox, &id, snapshot_dir))?;
-    let _ = display_tx.send(GroupDisplayUpdate::Preview {
-        preview_id: id.clone(),
-        camera_id,
-        crop_path: crop_path.clone(),
-        timestamp: frame.captured_at,
-    });
+    preview_tx
+        .try_send(PreviewRequest {
+            preview_id: id.clone(),
+            camera_id,
+            bbox,
+            frame: frame.clone(),
+            timestamp: frame.captured_at,
+        })
+        .ok()?;
     slots.push(PreviewSlot {
         id: id.clone(),
-        crop_path: crop_path.clone(),
         bbox,
         last_seen: now,
     });
-    Some((id, crop_path))
+    Some(id)
+}
+
+fn spawn_preview_worker(
+    mut preview_rx: mpsc::Receiver<PreviewRequest>,
+    display_tx: broadcast::Sender<GroupDisplayUpdate>,
+    snapshot_dir: String,
+    mut shutdown_rx: broadcast::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut tasks = JoinSet::new();
+        loop {
+            tokio::select! {
+                Some(request) = preview_rx.recv() => {
+                    let PreviewRequest { preview_id, camera_id, bbox, frame, timestamp } = request;
+                    let display_tx = display_tx.clone();
+                    let snapshot_dir = snapshot_dir.clone();
+                    tasks.spawn(async move {
+                        if let Some(crop_path) = snapshot::save_crop(
+                            &frame,
+                            bbox,
+                            &preview_id,
+                            &snapshot_dir,
+                        )
+                        .await
+                        {
+                            let _ = display_tx.send(GroupDisplayUpdate::Preview {
+                                preview_id,
+                                camera_id,
+                                crop_path,
+                                timestamp,
+                            });
+                        }
+                    });
+                }
+                _ = shutdown_rx.recv() => break,
+                else => break,
+            }
+        }
+        while tasks.join_next().await.is_some() {}
+    })
+}
+
+fn enqueue_correction_hit(tx: &mpsc::Sender<String>, raw: String) -> bool {
+    tx.try_send(raw).is_ok()
+}
+
+fn spawn_correction_writer(
+    mut rx: mpsc::Receiver<String>,
+    db: Pool<Sqlite>,
+    mut shutdown_rx: broadcast::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                Some(raw) = rx.recv() => {
+                    if let Err(error) = sqlx::query(
+                        "UPDATE plate_corrections SET hits = hits + 1 WHERE raw = ?",
+                    )
+                    .bind(raw)
+                    .execute(&db)
+                    .await
+                    {
+                        tracing::debug!("[LPR] gagal menyimpan hit correction: {:?}", error);
+                    }
+                }
+                _ = shutdown_rx.recv() => break,
+                else => break,
+            }
+        }
+    })
+}
+
+async fn persist_event_crop(event: &PlateEvent, snapshot_dir: &str) -> Option<String> {
+    // The display preview may be reused from an earlier frame; evidence must use this event's frame.
+    snapshot::save_crop(&event.frame, event.bbox, &event.plate, snapshot_dir).await
+}
+
+async fn persist_primary_files(
+    event: &PlateEvent,
+    snapshot_dir: &str,
+) -> (Option<String>, Option<String>) {
+    tokio::join!(
+        snapshot::save(&event.frame, &event.plate, snapshot_dir),
+        persist_event_crop(event, snapshot_dir),
+    )
+}
+
+fn history_read_before_enrichment(read: &PlateRead) -> PlateRead {
+    let mut initial = read.clone();
+    initial.plate_crop = read
+        .plate_crop_original
+        .clone()
+        .or_else(|| read.plate_crop.clone());
+    initial.plate_crop_enhanced = None;
+    initial
+}
+
+fn publish_read_updates(
+    read: &PlateRead,
+    preview_id: Option<String>,
+    plate_tx: &broadcast::Sender<PlateRead>,
+    display_tx: &broadcast::Sender<GroupDisplayUpdate>,
+) {
+    let _ = plate_tx.send(read.clone());
+    let Some(id) = read.id else { return };
+    let _ = display_tx.send(GroupDisplayUpdate::Result {
+        preview_id,
+        id,
+        plate: read.plate.clone(),
+        confidence: read.confidence,
+        detection_status: read.detection_status.clone(),
+        camera_id: read.camera_id,
+        crop_path: read.plate_crop_original.clone(),
+        timestamp: read.timestamp,
+    });
 }
 
 pub fn start_lpr_system(
@@ -116,6 +238,16 @@ pub fn start_lpr_system(
     local_model_id: String,
 ) -> tokio::task::JoinHandle<()> {
     let (event_tx, mut event_rx) = mpsc::channel::<PlateEvent>(100);
+    let (preview_tx, preview_rx) = mpsc::channel::<PreviewRequest>(32);
+    let (correction_tx, correction_rx) = mpsc::channel::<String>(256);
+    let _preview_worker = spawn_preview_worker(
+        preview_rx,
+        display_tx.clone(),
+        snapshot_dir.clone(),
+        shutdown_rx.resubscribe(),
+    );
+    let _correction_worker =
+        spawn_correction_writer(correction_rx, db_pool.clone(), shutdown_rx.resubscribe());
 
     // ---------------------------------------------------------
     // WORKER 1: Dedicated Inference Thread (Blocking)
@@ -123,7 +255,6 @@ pub fn start_lpr_system(
     let mut shutdown_rx_w1 = shutdown_rx.resubscribe();
     let config_rx_w1 = config_rx.clone();
     let db_pool_corr = db_pool.clone();
-    let snapshot_dir_w1 = snapshot_dir.clone();
     let display_tx_w1 = display_tx.clone();
 
     tokio::task::spawn_blocking(move || {
@@ -275,6 +406,8 @@ pub fn start_lpr_system(
             let mut rgb = map.as_slice().to_vec();
             drop(map);
             excludes.apply(&mut rgb, frame.width, frame.height);
+            crate::metrics::on_preprocess(camera_id, started.elapsed().as_millis() as u64);
+            let recognition_started = std::time::Instant::now();
 
             // Pilih mesin per frame: pilihan kamera, kalau kosong ikut setelan global.
             let global_engine =
@@ -315,40 +448,12 @@ pub fn start_lpr_system(
                                     camera_id,
                                     bbox_tuple,
                                     &frame,
-                                    &snapshot_dir_w1,
                                     &display_tx_w1,
                                     &mut preview_slots,
-                                    &rt,
+                                    &preview_tx,
                                 );
                                 counters.ocr_attempted += 1;
-                                // OCR kembali memakai crop asli; rectified tetap dibuat untuk evidence.
-                                let evidence_crop = if crate::config::bool_var(
-                                    "RECTIFY_ENABLED",
-                                    true,
-                                ) {
-                                    crate::metrics::on_rectify_attempt(camera_id);
-                                    match rt.block_on(snapshot::rectify_image_for_ocr(&crop)) {
-                                        Ok(rectified) => {
-                                            crate::metrics::on_rectify_success(camera_id);
-                                            rectified
-                                        }
-                                        Err(error) => {
-                                            let message = error.to_string();
-                                            if message.contains("timeout") {
-                                                crate::metrics::on_rectify_timeout(camera_id);
-                                            } else {
-                                                crate::metrics::on_rectify_rejected(camera_id);
-                                            }
-                                            tracing::debug!(
-                                                "[RECTIFY] FastALPR evidence fallback ke crop asli: {:?}",
-                                                error
-                                            );
-                                            crop.clone()
-                                        }
-                                    }
-                                } else {
-                                    crop.clone()
-                                };
+                                // OCR memakai crop asli; evidence rectification ditunda sampai persistence.
                                 let Some(jpeg) = crate::lpr::fastalpr::image_to_jpeg(&crop, 90)
                                 else {
                                     failure = Some("gagal encode crop plat -> JPEG".to_string());
@@ -357,14 +462,9 @@ pub fn start_lpr_system(
                                 match rt.block_on(fast_client.recognize(jpeg)) {
                                     Ok(Some(mut candidate)) => {
                                         counters.ocr_ok += 1;
-                                        candidate.rectified_crop =
-                                            webp::Encoder::from_image(&evidence_crop)
-                                                .ok()
-                                                .map(|encoder| encoder.encode(90.0).to_vec());
                                         candidate.bbox = bbox;
-                                        if let Some((preview_id, crop_path)) = preview {
+                                        if let Some(preview_id) = preview {
                                             candidate.display_preview_id = Some(preview_id);
-                                            candidate.display_preview_crop = Some(crop_path);
                                         }
                                         candidates.push(candidate);
                                     }
@@ -458,48 +558,17 @@ pub fn start_lpr_system(
                                     camera_id,
                                     bbox_tuple,
                                     &frame,
-                                    &snapshot_dir_w1,
                                     &display_tx_w1,
                                     &mut preview_slots,
-                                    &rt,
+                                    &preview_tx,
                                 );
+                                // OCR tetap memakai crop asli; rectified evidence dibuat oleh
+                                // persistence task setelah History memiliki crop sumber.
                                 let mut candidate =
-                                    if crate::config::bool_var("RECTIFY_ENABLED", true) {
-                                        crate::metrics::on_rectify_attempt(camera_id);
-                                        let evidence_crop = match rt
-                                            .block_on(snapshot::rectify_image_for_ocr(&crop))
-                                        {
-                                            Ok(rectified) => {
-                                                crate::metrics::on_rectify_success(camera_id);
-                                                rectified
-                                            }
-                                            Err(error) => {
-                                                let message = error.to_string();
-                                                if message.contains("timeout") {
-                                                    crate::metrics::on_rectify_timeout(camera_id);
-                                                } else {
-                                                    crate::metrics::on_rectify_rejected(camera_id);
-                                                }
-                                                tracing::debug!(
-                                                "[RECTIFY] evidence fallback ke crop asli: {:?}",
-                                                error
-                                            );
-                                                crop.clone()
-                                            }
-                                        };
-                                        local_engine.recognize_crop_with_evidence(
-                                            &crop,
-                                            &evidence_crop,
-                                            bbox,
-                                            &mut counters,
-                                        )
-                                    } else {
-                                        local_engine.recognize_crop(&crop, bbox, &mut counters)
-                                    };
+                                    local_engine.recognize_crop(&crop, bbox, &mut counters);
                                 if let Some(candidate) = candidate.as_mut() {
-                                    if let Some((preview_id, crop_path)) = preview {
+                                    if let Some(preview_id) = preview {
                                         candidate.display_preview_id = Some(preview_id);
-                                        candidate.display_preview_crop = Some(crop_path);
                                     }
                                 }
                                 if let Some(candidate) = candidate {
@@ -511,6 +580,10 @@ pub fn start_lpr_system(
                     }
                 };
 
+            crate::metrics::on_recognition(
+                camera_id,
+                recognition_started.elapsed().as_millis() as u64,
+            );
             let processing_latency_ms = started.elapsed().as_millis() as u64;
             crate::metrics::on_processed(camera_id, queue_latency_ms, processing_latency_ms);
 
@@ -570,23 +643,23 @@ pub fn start_lpr_system(
                         });
                         // Kamus koreksi: bacaan yang pernah dikoreksi manusia langsung
                         // dibetulkan (Settings > Pembelajaran dari Koreksi).
-                        let mut plate = match crate::lpr::plate::apply_correction(
-                            &corrections,
-                            &raw_plate,
-                        ) {
-                            Some(fixed) => {
-                                tracing::info!("[LPR] kamus koreksi: {} -> {}", raw_plate, fixed);
-                                let _ = rt.block_on(
-                                    sqlx::query(
-                                        "UPDATE plate_corrections SET hits = hits + 1 WHERE raw = ?",
-                                    )
-                                    .bind(&raw_plate)
-                                    .execute(&db_pool_corr),
-                                );
-                                fixed
-                            }
-                            None => raw_plate,
-                        };
+                        let mut plate =
+                            match crate::lpr::plate::apply_correction(&corrections, &raw_plate) {
+                                Some(fixed) => {
+                                    tracing::info!(
+                                        "[LPR] kamus koreksi: {} -> {}",
+                                        raw_plate,
+                                        fixed
+                                    );
+                                    if !enqueue_correction_hit(&correction_tx, raw_plate.clone()) {
+                                        tracing::debug!(
+                                        "[LPR] antrean hit correction penuh; statistik dilewati"
+                                    );
+                                    }
+                                    fixed
+                                }
+                                None => raw_plate,
+                            };
                         // Gunakan pembacaan berulang dari track yang sama sebelum menandai
                         // karakter sebagai '?'. Ini hanya memulihkan karakter yang konsisten;
                         // operator tetap menjadi sumber kebenaran final.
@@ -713,7 +786,6 @@ pub fn start_lpr_system(
                                 confidence,
                                 rectified_crop: candidate.rectified_crop.clone(),
                                 display_preview_id: candidate.display_preview_id.clone(),
-                                display_preview_crop: candidate.display_preview_crop.clone(),
                                 bbox: (bbox.x1, bbox.y1, bbox.x2, bbox.y2),
                                 frame: frame.clone(),
                                 captured_at: frame.captured_at,
@@ -788,7 +860,6 @@ pub fn start_lpr_system(
                             confidence,
                             rectified_crop: candidate.rectified_crop.clone(),
                             display_preview_id: candidate.display_preview_id.clone(),
-                            display_preview_crop: candidate.display_preview_crop.clone(),
                             bbox: (
                                 candidate.bbox.x1,
                                 candidate.bbox.y1,
@@ -1008,82 +1079,39 @@ pub fn start_lpr_system(
 
                     // Branch A: Persistence Task
                     tasks.spawn(async move {
+                        let persistence_started = std::time::Instant::now();
                         // Full-frame disimpan untuk semua status sebagai bukti transaksi;
                         // file yang belum terverifikasi tetap ikut auto-trim.
-                        let snapshot_path =
-                            snapshot::save(&event_for_db.frame, &event_for_db.plate, &snapshot_dir).await;
-                        let original_crop_path = match event_for_db.display_preview_crop.clone() {
-                            Some(path) => Some(path),
-                            None => snapshot::save_crop(
-                                &event_for_db.frame,
-                                event_for_db.bbox,
-                                &event_for_db.plate,
-                                &snapshot_dir,
-                            )
-                            .await,
-                        };
-                        let rectified_crop_path = if crate::config::bool_var("RECTIFY_ENABLED", true) {
-                            if let Some(bytes) = event_for_db.rectified_crop.as_deref() {
-                                snapshot::save_rectified_bytes(
-                                    original_crop_path.as_deref(),
-                                    bytes,
-                                    &snapshot_dir,
-                                )
-                                .await
-                            } else {
-                                crate::metrics::on_rectify_attempt(event_for_db.camera_id);
-                                match snapshot::rectify_crop_on_demand(
-                                    original_crop_path.as_deref(),
-                                    &snapshot_dir,
-                                    None,
-                                )
-                                .await
-                                {
-                                    Ok(result) => {
-                                        crate::metrics::on_rectify_success(event_for_db.camera_id);
-                                        Some(result.filename)
-                                    }
-                                    Err(error) => {
-                                        let message = error.to_string();
-                                        if message.contains("timeout") {
-                                            crate::metrics::on_rectify_timeout(event_for_db.camera_id);
-                                        } else {
-                                            crate::metrics::on_rectify_rejected(event_for_db.camera_id);
-                                        }
-                                        tracing::debug!("[RECTIFY] fallback ke crop asli: {:?}", error);
-                                        None
-                                    }
-                                }
-                            }
-                        } else {
-                            None
-                        };
-                        let crop_path = rectified_crop_path
-                            .clone()
-                            .or_else(|| original_crop_path.clone());
-                        let upscale_min_conf =
-                            crate::config::f32_var("UPSCALE_MIN_CONFIDENCE", 0.85).clamp(0.0, 1.0);
-                        let enhanced_crop_path = if event_for_db.confidence >= upscale_min_conf {
-                            snapshot::upscale_crop(crop_path.as_deref(), &snapshot_dir).await
-                        } else {
-                            None
-                        };
-                        // Action memakai crop asli hasil Rust; rectified tetap untuk History/display.
+                        let (snapshot_path, original_crop_path) =
+                            persist_primary_files(&event_for_db, &snapshot_dir).await;
+                        // Insert and publish the History row from immutable primary evidence first.
+                        // Optional rectification/upscale enriches the same row afterward.
                         let crop_path_for_webhook = original_crop_path.clone();
-                        let crop_path_for_opinion = crop_path.clone();
-
                         let read = db::log_read(
                             &event_for_db,
                             snapshot_path,
-                            crop_path,
-                            original_crop_path,
-                            enhanced_crop_path,
+                            original_crop_path.clone(),
+                            original_crop_path.clone(),
+                            None,
                             &db_for_db,
                         )
                         .await;
+                        crate::metrics::on_persistence(
+                            event_for_db.camera_id,
+                            persistence_started.elapsed().as_millis() as u64,
+                        );
                         crate::metrics::on_persist(event_for_db.camera_id, read.is_some());
 
                         if let Some(plate_read) = read {
+                            // Publish the History/display result before optional group bookkeeping
+                            // so the operator is not blocked by group membership queries.
+                            let initial_read = history_read_before_enrichment(&plate_read);
+                            publish_read_updates(
+                                &initial_read,
+                                event_for_db.display_preview_id.clone(),
+                                &plate_tx_clone,
+                                &display_tx_clone,
+                            );
                             if let Err(error) = crate::display_groups::record_group_display_events(
                                 &db_for_db,
                                 &plate_read,
@@ -1092,18 +1120,85 @@ pub fn start_lpr_system(
                             {
                                 tracing::warn!("[DISPLAY] gagal menyimpan event grup: {:?}", error);
                             }
+
+                            let rectified_crop_path =
+                                if crate::config::bool_var("RECTIFY_ENABLED", true) {
+                                    if let Some(bytes) = event_for_db.rectified_crop.as_deref() {
+                                        snapshot::save_rectified_bytes(
+                                            plate_read.plate_crop_original.as_deref(),
+                                            bytes,
+                                            &snapshot_dir,
+                                        )
+                                        .await
+                                    } else {
+                                        crate::metrics::on_rectify_attempt(event_for_db.camera_id);
+                                        match snapshot::rectify_crop_on_demand(
+                                            plate_read.plate_crop_original.as_deref(),
+                                            &snapshot_dir,
+                                            None,
+                                        )
+                                        .await
+                                        {
+                                            Ok(result) => {
+                                                crate::metrics::on_rectify_success(
+                                                    event_for_db.camera_id,
+                                                );
+                                                Some(result.filename)
+                                            }
+                                            Err(error) => {
+                                                let message = error.to_string();
+                                                if message.contains("timeout") {
+                                                    crate::metrics::on_rectify_timeout(
+                                                        event_for_db.camera_id,
+                                                    );
+                                                } else {
+                                                    crate::metrics::on_rectify_rejected(
+                                                        event_for_db.camera_id,
+                                                    );
+                                                }
+                                                tracing::debug!(
+                                                    "[RECTIFY] fallback ke crop asli: {:?}",
+                                                    error
+                                                );
+                                                None
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    None
+                                };
+                            let crop_path = rectified_crop_path
+                                .clone()
+                                .or_else(|| plate_read.plate_crop_original.clone());
+                            let upscale_min_conf = crate::config::f32_var(
+                                "UPSCALE_MIN_CONFIDENCE",
+                                0.85,
+                            )
+                            .clamp(0.0, 1.0);
+                            let enhanced_crop_path =
+                                if event_for_db.confidence >= upscale_min_conf {
+                                    snapshot::upscale_crop(crop_path.as_deref(), &snapshot_dir).await
+                                } else {
+                                    None
+                                };
                             if let Some(read_id) = plate_read.id {
-                                let _ = display_tx_clone.send(GroupDisplayUpdate::Result {
-                                    preview_id: event_for_db.display_preview_id.clone(),
-                                    id: read_id,
-                                    plate: plate_read.plate.clone(),
-                                    confidence: plate_read.confidence,
-                                    detection_status: plate_read.detection_status.clone(),
-                                    camera_id: plate_read.camera_id,
-                                    crop_path: plate_read.plate_crop_original.clone(),
-                                    timestamp: plate_read.timestamp,
-                                });
+                                if let Err(error) = sqlx::query(
+                                    "UPDATE plate_reads SET plate_crop = ?, plate_crop_enhanced = ? WHERE id = ? AND (plate_crop IS NULL OR plate_crop = plate_crop_original)",
+                                )
+                                .bind(crop_path.as_deref())
+                                .bind(enhanced_crop_path.as_deref())
+                                .bind(read_id)
+                                .execute(&db_for_db)
+                                .await
+                                {
+                                    tracing::warn!(
+                                        plate_read_id = read_id,
+                                        "[HISTORY] gagal memperkaya crop: {:?}",
+                                        error
+                                    );
+                                }
                             }
+                            let crop_path_for_opinion = crop_path.clone();
                             if crate::config::bool_var("SECOND_OPINION_ENABLED", true)
                                 && event_for_db.engine.eq_ignore_ascii_case("rust")
                             {
@@ -1134,7 +1229,6 @@ pub fn start_lpr_system(
                                     }
                                 }
                             }
-                            let _ = plate_tx_clone.send(plate_read);
                         }
                         // WEBHOOK: only confirmed plates, after crop persistence; keep the
                         // existing behavior even when the History insert failed.
@@ -1276,8 +1370,17 @@ fn flush_due_batches(
 
 #[cfg(test)]
 mod dedupe_tests {
-    use super::{is_better_vote, preview_bbox_matches};
-    use crate::lpr::plate::plate_distance;
+    use super::{
+        enqueue_correction_hit, history_read_before_enrichment, is_better_vote,
+        maybe_create_preview, persist_event_crop, persist_primary_files, preview_bbox_matches,
+        publish_read_updates,
+    };
+    use crate::{
+        lpr::plate::plate_distance,
+        models::{GroupDisplayUpdate, PlateEvent, PlateRead, VideoFrame},
+    };
+    use chrono::Utc;
+    use tokio::sync::{broadcast, mpsc};
 
     #[test]
     fn best_vote_prefers_quality_before_confidence() {
@@ -1301,6 +1404,84 @@ mod dedupe_tests {
         assert_eq!(plate_distance("W3007CH", "W3007CH"), 0);
     }
 
+    fn sample_plate_read() -> PlateRead {
+        PlateRead {
+            id: Some(17),
+            plate: "B1234XYZ".to_string(),
+            confidence: 0.91,
+            snapshot_image: Some("snapshot.webp".to_string()),
+            was_allowed: false,
+            timestamp: Utc::now(),
+            camera_id: Some(39),
+            plate_raw: Some("B1234XYZ".to_string()),
+            raw_scores: None,
+            plate_crop: Some("crop.webp".to_string()),
+            plate_crop_original: Some("original.webp".to_string()),
+            plate_crop_enhanced: Some("enhanced.webp".to_string()),
+            is_correct: None,
+            corrected_plate: None,
+            verification_status: None,
+            verified_at: None,
+            detection_status: "CONFIRMED".to_string(),
+            captured_at: None,
+            processed_at: None,
+            created_at: None,
+            processing_latency_ms: Some(70),
+            queue_latency_ms: Some(0),
+            engine: Some("rust".to_string()),
+            ocr_model: Some("rust:model.onnx".to_string()),
+            bbox: Some("1,2,3,4".to_string()),
+            source_timestamp: None,
+            anomaly_categories: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn history_read_before_enrichment_uses_original_crop() {
+        let read = sample_plate_read();
+        let initial = history_read_before_enrichment(&read);
+
+        assert_eq!(initial.plate_crop.as_deref(), Some("original.webp"));
+        assert_eq!(
+            initial.plate_crop_original.as_deref(),
+            Some("original.webp")
+        );
+        assert_eq!(initial.plate_crop_enhanced, None);
+    }
+
+    #[test]
+    fn publish_read_updates_broadcasts_history_and_display_result() {
+        let (plate_tx, _) = broadcast::channel(2);
+        let (display_tx, _) = broadcast::channel(2);
+        let mut plate_rx = plate_tx.subscribe();
+        let mut display_rx = display_tx.subscribe();
+        let read = sample_plate_read();
+
+        publish_read_updates(
+            &read,
+            Some("preview-39".to_string()),
+            &plate_tx,
+            &display_tx,
+        );
+
+        assert_eq!(plate_rx.try_recv().unwrap().id, Some(17));
+        match display_rx.try_recv().unwrap() {
+            GroupDisplayUpdate::Result {
+                preview_id,
+                id,
+                plate,
+                crop_path,
+                ..
+            } => {
+                assert_eq!(preview_id.as_deref(), Some("preview-39"));
+                assert_eq!(id, 17);
+                assert_eq!(plate, "B1234XYZ");
+                assert_eq!(crop_path.as_deref(), Some("original.webp"));
+            }
+            GroupDisplayUpdate::Preview { .. } => panic!("expected display result"),
+        }
+    }
+
     #[test]
     fn overlapping_detection_reuses_preview_but_separate_detection_does_not() {
         assert!(preview_bbox_matches(
@@ -1311,5 +1492,142 @@ mod dedupe_tests {
             (10.0, 10.0, 110.0, 50.0),
             (180.0, 10.0, 280.0, 50.0),
         ));
+    }
+
+    #[test]
+    fn preview_queue_rejects_new_work_without_blocking_when_full() {
+        gstreamer::init().ok();
+        let (display_tx, _) = broadcast::channel(2);
+        let _display_rx = display_tx.subscribe();
+        let (preview_tx, mut preview_rx) = mpsc::channel(1);
+        let mut slots = std::collections::HashMap::new();
+        let frame = VideoFrame {
+            buffer: gstreamer::Buffer::from_mut_slice(vec![255; 12]),
+            width: 2,
+            height: 2,
+            enqueued_at: std::time::Instant::now(),
+            captured_at: Utc::now(),
+        };
+
+        let first = maybe_create_preview(
+            1,
+            (0.0, 0.0, 1.0, 1.0),
+            &frame,
+            &display_tx,
+            &mut slots,
+            &preview_tx,
+        )
+        .expect("first preview should be queued");
+        let second = maybe_create_preview(
+            1,
+            (10.0, 10.0, 20.0, 20.0),
+            &frame,
+            &display_tx,
+            &mut slots,
+            &preview_tx,
+        );
+
+        assert!(second.is_none());
+        assert_eq!(preview_rx.try_recv().unwrap().preview_id, first);
+    }
+
+    #[test]
+    fn correction_hit_enqueue_drops_without_blocking_when_full() {
+        let (tx, mut rx) = mpsc::channel(1);
+        assert!(enqueue_correction_hit(&tx, "B1234XYZ".to_string()));
+        assert!(!enqueue_correction_hit(&tx, "B1234XYZ".to_string()));
+        assert_eq!(rx.try_recv().unwrap(), "B1234XYZ");
+    }
+
+    #[tokio::test]
+    async fn primary_evidence_files_are_persisted_together() {
+        gstreamer::init().ok();
+        let directory = std::env::temp_dir().join(format!(
+            "vista-primary-evidence-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        let frame = VideoFrame {
+            buffer: gstreamer::Buffer::from_mut_slice(vec![255; 12]),
+            width: 2,
+            height: 2,
+            enqueued_at: std::time::Instant::now(),
+            captured_at: Utc::now(),
+        };
+        let event = PlateEvent {
+            camera_id: 1,
+            passage_id: "passage".to_string(),
+            track_id: 1,
+            plate: "B1234XYZ".to_string(),
+            raw_text: "B1234XYZ".to_string(),
+            raw_scores: vec![],
+            confidence: 0.9,
+            rectified_crop: None,
+            display_preview_id: None,
+            bbox: (0.0, 0.0, 1.0, 1.0),
+            frame,
+            captured_at: Utc::now(),
+            processed_at: Utc::now(),
+            queue_latency_ms: 0,
+            processing_latency_ms: 0,
+            engine: "rust".to_string(),
+            ocr_model: None,
+            detection_status: "CONFIRMED".to_string(),
+        };
+
+        let (snapshot, crop) = persist_primary_files(&event, directory.to_str().unwrap()).await;
+        assert!(directory.join(snapshot.unwrap()).exists());
+        assert!(directory.join(crop.unwrap()).exists());
+        let _ = tokio::fs::remove_dir_all(directory).await;
+    }
+
+    #[tokio::test]
+    async fn persisted_crop_uses_the_event_frame_not_cached_display_preview() {
+        gstreamer::init().ok();
+        let directory = std::env::temp_dir().join(format!(
+            "vista-persisted-crop-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        let frame = VideoFrame {
+            buffer: gstreamer::Buffer::from_mut_slice(vec![255; 12]),
+            width: 2,
+            height: 2,
+            enqueued_at: std::time::Instant::now(),
+            captured_at: Utc::now(),
+        };
+        let event = PlateEvent {
+            camera_id: 1,
+            passage_id: "passage".to_string(),
+            track_id: 1,
+            plate: "B1234XYZ".to_string(),
+            raw_text: "B1234XYZ".to_string(),
+            raw_scores: vec![],
+            confidence: 0.9,
+            rectified_crop: None,
+            display_preview_id: Some("preview".to_string()),
+            bbox: (0.0, 0.0, 1.0, 1.0),
+            frame,
+            captured_at: Utc::now(),
+            processed_at: Utc::now(),
+            queue_latency_ms: 0,
+            processing_latency_ms: 0,
+            engine: "rust".to_string(),
+            ocr_model: None,
+            detection_status: "CONFIRMED".to_string(),
+        };
+
+        let crop = persist_event_crop(&event, directory.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_ne!(crop, "cached-preview.webp");
+        assert!(directory.join(crop).exists());
+        let _ = tokio::fs::remove_dir_all(directory).await;
     }
 }

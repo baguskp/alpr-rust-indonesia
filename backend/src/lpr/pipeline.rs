@@ -19,9 +19,8 @@ pub struct PlateCandidate {
     pub quality: f32,
     /// Rectified crop used for OCR, encoded as WebP for persistence reuse.
     pub rectified_crop: Option<Vec<u8>>,
-    /// Transient group-display preview identity and native crop path.
+    /// Transient group-display preview identity.
     pub display_preview_id: Option<String>,
-    pub display_preview_crop: Option<String>,
     pub bbox: BoundingBox,
 }
 
@@ -91,10 +90,69 @@ pub struct LprPipeline {
     tile_overlap: f32,
 }
 
+fn candidate_from_ocr_result(
+    text: String,
+    scores: Vec<f32>,
+    ocr_crop: &DynamicImage,
+    bbox: BoundingBox,
+    counters: &mut crate::metrics::EngineCounters,
+) -> Option<PlateCandidate> {
+    let confidence = if scores.is_empty() {
+        0.0
+    } else {
+        scores.iter().sum::<f32>() / scores.len() as f32
+    };
+    match normalize_plate(&text) {
+        Some(plate) => Some(PlateCandidate {
+            plate,
+            raw: text,
+            raw_scores: scores,
+            confidence,
+            quality: crop_quality(ocr_crop, bbox.score),
+            // Evidence rectification is persisted asynchronously after the original crop exists.
+            rectified_crop: None,
+            display_preview_id: None,
+            bbox,
+        }),
+        None => {
+            counters.normalize_rejected += 1;
+            if counters.rejected_samples.len() < 5 {
+                counters.rejected_samples.push((text.clone(), confidence));
+            }
+            tracing::debug!("[LPR] OCR ditolak (bukan pola plat RI): {:?}", text);
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::crop_quality;
+    use super::{candidate_from_ocr_result, crop_quality};
+    use crate::lpr::detection::BoundingBox;
+    use crate::metrics::EngineCounters;
     use image::{DynamicImage, Rgb, RgbImage};
+
+    #[test]
+    fn candidate_does_not_carry_eager_rectified_evidence() {
+        let mut counters = EngineCounters::default();
+        let candidate = candidate_from_ocr_result(
+            "B1234XYZ".to_string(),
+            vec![0.9; 8],
+            &DynamicImage::new_rgb8(80, 30),
+            BoundingBox {
+                x1: 10.0,
+                y1: 10.0,
+                x2: 90.0,
+                y2: 40.0,
+                score: 0.9,
+                class_id: 0,
+            },
+            &mut counters,
+        )
+        .expect("valid OCR text should create a candidate");
+
+        assert!(candidate.rectified_crop.is_none());
+    }
 
     #[test]
     fn bundled_baseline_models_pass_contract_validation_and_warm_up() {
@@ -265,7 +323,7 @@ impl LprPipeline {
     pub fn recognize_crop_with_evidence(
         &mut self,
         ocr_crop: &DynamicImage,
-        evidence_crop: &DynamicImage,
+        _evidence_crop: &DynamicImage,
         bbox: BoundingBox,
         counters: &mut crate::metrics::EngineCounters,
     ) -> Option<PlateCandidate> {
@@ -278,34 +336,7 @@ impl LprPipeline {
             return None;
         }
         counters.ocr_ok += 1;
-        let confidence = if scores.is_empty() {
-            0.0
-        } else {
-            scores.iter().sum::<f32>() / scores.len() as f32
-        };
-        match normalize_plate(&text) {
-            Some(plate) => Some(PlateCandidate {
-                plate,
-                raw: text,
-                raw_scores: scores,
-                confidence,
-                quality: crop_quality(ocr_crop, bbox.score),
-                rectified_crop: webp::Encoder::from_image(evidence_crop)
-                    .ok()
-                    .map(|encoder| encoder.encode(90.0).to_vec()),
-                display_preview_id: None,
-                display_preview_crop: None,
-                bbox,
-            }),
-            None => {
-                counters.normalize_rejected += 1;
-                if counters.rejected_samples.len() < 5 {
-                    counters.rejected_samples.push((text.clone(), confidence));
-                }
-                tracing::debug!("[LPR] OCR ditolak (bukan pola plat RI): {:?}", text);
-                None
-            }
-        }
+        candidate_from_ocr_result(text, scores, ocr_crop, bbox, counters)
     }
 
     /// Deteksi plat lalu OCR, dengan preprocessing crop sebelum OCR.

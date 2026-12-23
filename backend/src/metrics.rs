@@ -117,6 +117,9 @@ pub struct CameraMetrics {
     inference_marks: RwLock<VecDeque<u64>>,
     latency_ms: RwLock<VecDeque<u32>>,
     queue_latency_ms: RwLock<VecDeque<u32>>,
+    preprocess_latency_ms: RwLock<VecDeque<u32>>,
+    recognition_latency_ms: RwLock<VecDeque<u32>>,
+    persistence_latency_ms: RwLock<VecDeque<u32>>,
     last_error: RwLock<Option<(u64, String)>>,
     engine_model: RwLock<HashMap<String, Arc<EngineModelMetrics>>>,
 }
@@ -183,6 +186,27 @@ pub fn on_processed(camera_id: i64, queue_latency_ms: u64, processing_latency_ms
     );
     push_capped(&metrics.inference_marks, now_secs());
     bump(&INFERENCES);
+}
+
+pub fn on_preprocess(camera_id: i64, latency_ms: u64) {
+    push_capped(
+        &camera(camera_id).preprocess_latency_ms,
+        latency_ms.min(u32::MAX as u64) as u32,
+    );
+}
+
+pub fn on_recognition(camera_id: i64, latency_ms: u64) {
+    push_capped(
+        &camera(camera_id).recognition_latency_ms,
+        latency_ms.min(u32::MAX as u64) as u32,
+    );
+}
+
+pub fn on_persistence(camera_id: i64, latency_ms: u64) {
+    push_capped(
+        &camera(camera_id).persistence_latency_ms,
+        latency_ms.min(u32::MAX as u64) as u32,
+    );
 }
 
 pub fn on_candidates(
@@ -537,6 +561,12 @@ pub fn camera_json(id: i64, metrics: &CameraMetrics) -> Value {
     let dropped = metrics.frames_dropped.load(Ordering::Relaxed);
     let (avg_ms, p95_ms, max_ms) = latency_stats(&metrics.latency_ms);
     let (queue_avg, queue_p95, queue_max) = latency_stats(&metrics.queue_latency_ms);
+    let (preprocess_avg, preprocess_p95, preprocess_max) =
+        latency_stats(&metrics.preprocess_latency_ms);
+    let (recognition_avg, recognition_p95, recognition_max) =
+        latency_stats(&metrics.recognition_latency_ms);
+    let (persistence_avg, persistence_p95, persistence_max) =
+        latency_stats(&metrics.persistence_latency_ms);
     let size = metrics.frame_size.load(Ordering::Relaxed);
     let (frame_width, frame_height) = ((size >> 32) as u32, (size & 0xffff_ffff) as u32);
 
@@ -582,6 +612,11 @@ pub fn camera_json(id: i64, metrics: &CameraMetrics) -> Value {
         "consecutive_failures": metrics.consecutive_failures.load(Ordering::Relaxed),
         "latency_ms": { "avg": round2(avg_ms), "p95": p95_ms, "max": max_ms },
         "queue_latency_ms": { "avg": round2(queue_avg), "p95": queue_p95, "max": queue_max },
+        "stage_latency_ms": {
+            "preprocess": { "avg": round2(preprocess_avg), "p95": preprocess_p95, "max": preprocess_max },
+            "recognition": { "avg": round2(recognition_avg), "p95": recognition_p95, "max": recognition_max },
+            "persistence": { "avg": round2(persistence_avg), "p95": persistence_p95, "max": persistence_max }
+        },
         "last_frame_at": opt_ts(metrics.last_frame_at.load(Ordering::Relaxed)),
         "last_inference_at": opt_ts(metrics.last_inference_at.load(Ordering::Relaxed)),
         "last_plate_at": opt_ts(metrics.last_plate_at.load(Ordering::Relaxed)),
@@ -767,6 +802,21 @@ mod tests {
         assert_eq!(json["rectify_timeout"], 1);
         assert_eq!(json["uncertain_reads"], 4);
         assert_eq!(json["queue_depth"], 5);
+    }
+
+    #[test]
+    fn exposes_stage_latency_metrics() {
+        let id = 9106;
+        forget(id);
+        on_preprocess(id, 3);
+        on_recognition(id, 12);
+        on_persistence(id, 25);
+
+        let json = camera_json(id, &camera(id));
+        assert_eq!(json["stage_latency_ms"]["preprocess"]["avg"], 3.0);
+        assert_eq!(json["stage_latency_ms"]["recognition"]["p95"], 12);
+        assert_eq!(json["stage_latency_ms"]["persistence"]["max"], 25);
+        forget(id);
     }
 
     #[test]

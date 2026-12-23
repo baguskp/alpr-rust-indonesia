@@ -553,9 +553,8 @@ pub struct PlateEvent {
     pub confidence: f32,
     /// Rectified crop from the OCR pass, reused when persisting evidence.
     pub rectified_crop: Option<Vec<u8>>,
-    /// Transient group-display preview identity and native crop path.
+    /// Transient group-display preview identity.
     pub display_preview_id: Option<String>,
-    pub display_preview_crop: Option<String>,
     pub bbox: (f32, f32, f32, f32),
     pub frame: VideoFrame,
     /// Waktu frame diterima server (UTC).

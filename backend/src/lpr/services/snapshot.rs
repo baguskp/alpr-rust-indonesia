@@ -195,48 +195,6 @@ impl std::fmt::Display for RectifyFailure {
     }
 }
 
-/// Rectify crop di memori sebelum OCR. Tidak menulis file dan gagal dengan aman.
-pub async fn rectify_image_for_ocr(image: &DynamicImage) -> Result<DynamicImage, RectifyFailure> {
-    let encoded = Encoder::from_image(image)
-        .map_err(|error| RectifyFailure::Service(error.to_string()))?
-        .encode(90.0);
-    let timeout_secs = crate::config::u64_var("RECTIFY_TIMEOUT_SECS", 2).clamp(1, 15);
-    let url =
-        std::env::var("RECTIFY_URL").unwrap_or_else(|_| "http://alpr-ocr:8000/rectify".to_string());
-    let response = tokio::time::timeout(
-        Duration::from_secs(timeout_secs),
-        reqwest::Client::new()
-            .post(url)
-            .header(reqwest::header::CONTENT_TYPE, "image/webp")
-            .body(encoded.as_ref().to_vec())
-            .send(),
-    )
-    .await
-    .map_err(|_| RectifyFailure::Service("timeout sidecar rectify OCR".to_string()))?
-    .map_err(|error| RectifyFailure::Service(error.to_string()))?;
-    if response.status() == reqwest::StatusCode::UNPROCESSABLE_ENTITY {
-        return Err(RectifyFailure::Geometry(
-            "geometri plat tidak yakin".to_string(),
-        ));
-    }
-    if !response.status().is_success() {
-        return Err(RectifyFailure::Service(format!(
-            "sidecar rectify {}",
-            response.status()
-        )));
-    }
-    let output = response
-        .bytes()
-        .await
-        .map_err(|error| RectifyFailure::Service(error.to_string()))?;
-    if output.is_empty() || output.len() > 8 * 1024 * 1024 {
-        return Err(RectifyFailure::Service(
-            "respons rectify OCR tidak valid".to_string(),
-        ));
-    }
-    image::load_from_memory(&output).map_err(|error| RectifyFailure::Service(error.to_string()))
-}
-
 /// Simpan hasil rectification yang sudah dipakai OCR tanpa memanggil sidecar lagi.
 pub async fn save_rectified_bytes(
     crop_path: Option<&str>,
