@@ -107,3 +107,21 @@ Keep the resulting checkpoint/ONNX outside `backend/models` and outside producti
 - End-to-end is full-frame with the current camera ROI and reports detector coverage separately. It is not independent box evaluation.
 - Compare runs only when sample manifest, preprocessing/tuning, provider, and model hashes match. Preserve the JSONL and reports with the exact artifacts used.
 - No production model file, database, or snapshot is to be changed by this workflow. No deployment or push is part of the benchmark.
+
+## Rejected experiments (2026-12-23)
+
+Same 665-sample manifest, CPU-only, read-only dataset; predictions and reports kept in Temp.
+
+| Experiment | OCR exact | E2E exact | Best-box mean IoU | Decision |
+|---|---:|---:|---:|---|
+| Baseline profile A | 18.5% | 15.8% | 0.917 | Reference |
+| `PLATE_TILE_GRID=2` (2x2 ROI tiles) | 18.5% | 12.5% | 0.815 | Rejected: lower E2E exact and worse box alignment |
+| OCR on rectified crop (profile A) | 20.0% | n/a | n/a | Rejected for production OCR |
+| Baseline with deployed `PP-OCRv4_history_corrected.onnx` | 72.9% | n/a | n/a | Reference |
+| OCR on rectified crop with deployed OCR | 54.9% | n/a | n/a | Rejected: fine-tuned OCR expects the Rust crop framing |
+
+Notes:
+
+- Tiling is already implemented in `LprPipeline::detect_any`; it only needs `PLATE_TILE_GRID`. It was not enabled.
+- Rectified-crop OCR was tested by rebuilding a manifest whose frame is the rectified crop; 459/665 samples produced a quadrilateral with the production evidence crop framing and the rest fell back to the original crop.
+- Rectification helps only the bundled PP-OCRv6 crop model and hurts the deployed history-corrected model (25 fixed vs 138 broken reads). OCR continues to read the Rust crop.
