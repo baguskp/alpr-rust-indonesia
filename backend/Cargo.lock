@@ -118,6 +118,7 @@ dependencies = [
  "utoipa-axum",
  "utoipa-swagger-ui",
  "webp",
+ "zip",
 ]
 
 [[package]]

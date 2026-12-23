@@ -1,5 +1,6 @@
 mod actions;
 mod auth;
+mod backup;
 mod camera_auth;
 mod cameras;
 mod character_annotations;
