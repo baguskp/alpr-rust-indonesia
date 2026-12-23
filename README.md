@@ -356,7 +356,11 @@ python tools/vista_backup.py restore vista-full.zip --project-dir . --confirm RE
 mengekspor package, tanpa akses Docker socket. Lihat [`docs/VISTA_BACKUP_RESTORE.md`](./docs/VISTA_BACKUP_RESTORE.md)
 untuk runbook migrasi dan rollback.
 
-Restore (hentikan backend dulu agar tidak ada penulis aktif):
+### Recovery SQLite lama (fallback)
+
+Untuk backup SQLite harian lama saja, hentikan backend agar tidak ada penulis aktif.
+Recovery ini tidak menggantikan portable full package karena tidak memulihkan seluruh
+snapshot/evidence atau `.env`:
 
 ```bash
 docker compose stop backend
