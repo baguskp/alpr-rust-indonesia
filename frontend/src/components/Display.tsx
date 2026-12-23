@@ -200,7 +200,6 @@ function DisplayTile({
             }
             plate={liveDetection?.plate ?? plates[0]?.plate}
             bbox={liveDetection?.bbox}
-            trackId={liveDetection?.track_id}
           />
         )}
 

@@ -9,13 +9,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useGetSnapshot } from '@/lib/rust_api/schema';
+import PlateBadge from './PlateBadge';
 
 function useSnapshot(snapshotImage: string) {
   const { data: image, isLoading } = useGetSnapshot(snapshotImage);
   return { image, isLoading };
 }
 
-export default function SnapshotImage({ snapshotImage, contain = false, compact = false }: { snapshotImage?: string | null; contain?: boolean; compact?: boolean }) {
+export default function SnapshotImage({ snapshotImage, contain = false, compact = false, plate }: { snapshotImage?: string | null; contain?: boolean; compact?: boolean; plate?: string | null }) {
   const { image, isLoading } = useSnapshot(snapshotImage ?? '');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -116,7 +117,12 @@ export default function SnapshotImage({ snapshotImage, contain = false, compact 
       </button>
 
       <Dialog open={previewOpen} onOpenChange={(open) => { setPreviewOpen(open); setPreviewZoom(1); }}>
-        <DialogContent className="max-h-[calc(100vh-2rem)] max-w-[calc(100%-1rem)] gap-2 overflow-hidden border-white/10 bg-black/95 p-2 text-white sm:max-w-5xl sm:p-3">
+        <DialogContent className="relative max-h-[calc(100vh-2rem)] max-w-[calc(100%-1rem)] gap-2 overflow-hidden border-white/10 bg-black/95 p-2 text-white sm:max-w-5xl sm:p-3">
+          {plate && (
+            <div className="pointer-events-none absolute right-3 top-12 z-10">
+              <PlateBadge plate={plate} size="lg" />
+            </div>
+          )}
           <DialogHeader className="sr-only">
             <DialogTitle>Foto kendaraan</DialogTitle>
             <DialogDescription>Pratinjau foto kendaraan dari History.</DialogDescription>

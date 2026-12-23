@@ -22,13 +22,11 @@ export default function ScanOverlay({
   detectionKey,
   plate,
   bbox,
-  trackId,
 }: {
   roi?: string | null;
   detectionKey?: string | null;
   plate?: string | null;
   bbox?: [number, number, number, number];
-  trackId?: number;
 }) {
   const [detected, setDetected] = useState(false);
 
@@ -54,21 +52,9 @@ export default function ScanOverlay({
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
       {boxStyle && (
-        <div className="absolute rounded border-2 border-cyan-300 shadow-[0_0_14px_3px_rgba(103,232,249,0.8)] transition-all duration-150" style={boxStyle}>
-          <span className="absolute -top-5 left-0 rounded bg-cyan-300 px-1.5 py-0.5 text-[9px] font-bold text-slate-950">
-            {plate ?? 'PLAT'} · #{trackId ?? '—'}
-          </span>
-        </div>
+        <div className="absolute rounded border-2 border-cyan-300 shadow-[0_0_14px_3px_rgba(103,232,249,0.8)] transition-all duration-150" style={boxStyle} />
       )}
-      <div
-        className={`absolute rounded-md border border-emerald-300/50 ${detected ? 'scan-detected' : ''}`}
-        style={roiStyle(roi)}
-      >
-        <div className="scan-beam absolute left-0 right-0 top-0 h-0.5 bg-emerald-300 shadow-[0_0_12px_3px_rgba(110,231,183,0.85)]" />
-        {detected && (
-          <div className="absolute inset-0 rounded-md border-2 border-emerald-300/90 shadow-[0_0_24px_5px_rgba(16,185,129,0.75)]" />
-        )}
-      </div>
+      <div className="absolute rounded-md border border-emerald-300/60" style={roiStyle(roi)} />
       {detected && (
         <span className="absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-emerald-400/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-950 shadow-lg">
           Plat {plate ? `${plate} ` : ''}terdeteksi

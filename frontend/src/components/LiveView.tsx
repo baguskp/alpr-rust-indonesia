@@ -8,7 +8,9 @@ import { useMjpegStream } from '@/src/hooks/useMjpegStream';
 import { useCameras, type Camera as CameraModel } from '@/lib/cameras';
 import RoiOverlay from './RoiOverlay';
 import ScanOverlay from './scan-overlay';
+import PlateBadge from './PlateBadge';
 import { useDetectionOverlay, type DetectionUpdate } from '@/src/hooks/useDetectionOverlay';
+import { activeDetectionPlate } from './live-view-utils';
 
 type PlateReadEx = PlateRead & { camera_id?: number | null };
 
@@ -41,6 +43,7 @@ function CameraTile({
     queryParams: { camera_id: camera.id },
     queryKey: ['/api/stream', camera.id],
   });
+  const plateText = activeDetectionPlate(liveDetection);
 
   return (
     <Card className={maximized ? 'flex h-full flex-col' : ''}>
@@ -136,21 +139,23 @@ function CameraTile({
                   ? `${latestDetection.timestamp}|${latestDetection.id ?? latestDetection.plate}`
                   : null
               }
-              plate={liveDetection?.plate ?? latestDetection?.plate}
+              plate={plateText}
               bbox={liveDetection?.bbox}
-              trackId={liveDetection?.track_id}
             />
           )}
 
           {status === 'connected' && (
-            <div className="absolute top-3 right-3 flex items-center gap-2 pointer-events-none">
-              <span className="relative flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500" />
-              </span>
-              <span className="text-white text-[10px] font-medium uppercase tracking-wider bg-black/50 px-2 py-1 rounded backdrop-blur-sm">
-                Live
-              </span>
+            <div className="pointer-events-none absolute top-3 right-3 flex flex-col items-end gap-2">
+              {plateText && <PlateBadge plate={plateText} size={maximized ? 'lg' : 'md'} />}
+              <div className="flex items-center gap-2">
+                <span className="relative flex h-3 w-3">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500" />
+                </span>
+                <span className="rounded bg-black/50 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-white backdrop-blur-sm">
+                  Live
+                </span>
+              </div>
             </div>
           )}
           </div>

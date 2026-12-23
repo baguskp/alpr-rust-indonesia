@@ -20,6 +20,7 @@ import PerspectiveCropEditor, { type PerspectivePoint } from './PerspectiveCropE
 import ZoomableImage from './ZoomableImage';
 import { clampRectifyPoints } from './perspective-rectify-utils';
 import type { AnomalyCategory, HistoryAnomalyCategory } from './HistoryAnomalyTags';
+import PlateBadge from './PlateBadge';
 
 export interface CorrectablePlate {
   id?: number | null;
@@ -136,6 +137,7 @@ export default function PlateCorrectDialog({
   const [manualEditor, setManualEditor] = useState(false);
   const [manualSource, setManualSource] = useState<'original' | 'full_frame'>('original');
   const [manualPoints, setManualPoints] = useState<PerspectivePoint[]>(defaultCropPoints('original'));
+  const [localRectifiedName, setLocalRectifiedName] = useState<string | null>(null);
   const [showRectifyPoints, setShowRectifyPoints] = useState(false);
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
 
@@ -155,6 +157,7 @@ export default function PlateCorrectDialog({
     setManualEditor(false);
     setManualSource('original');
     setManualPoints(defaultCropPoints('original'));
+    setLocalRectifiedName(null);
     setShowRectifyPoints(false);
     setImageSize(null);
     setDerivedImage((previous) => {
@@ -183,7 +186,10 @@ export default function PlateCorrectDialog({
         source: source,
       });
       saved = mode === 'rectify' && points?.length === 4;
-      if (saved) onDone?.();
+      if (saved) {
+        setLocalRectifiedName(result.data.filename);
+        onDone?.();
+      }
       const image = await AXIOS_INSTANCE.get<Blob>(
         `/api/snapshot/${encodeURIComponent(result.data.filename)}`,
         { responseType: 'blob' },
@@ -257,7 +263,7 @@ export default function PlateCorrectDialog({
   }, [open, plate?.id, plate?.plate_crop]);
 
   const originalName = plate?.plate_crop_original || plate?.snapshot_image || '';
-  const rectifiedName = plate?.plate_crop || '';
+  const rectifiedName = localRectifiedName || plate?.plate_crop || '';
   const fullFrameName = plate?.snapshot_image || '';
   const { data: originalImage, isLoading: originalLoading } = useGetSnapshot(originalName);
   const { data: rectifiedImage } = useGetSnapshot(rectifiedName);
@@ -412,6 +418,7 @@ export default function PlateCorrectDialog({
       ]
     : [group(0, chars.length)];
 
+  const badgePlate = plate?.corrected_plate?.trim() || plate?.plate || '';
   const selectedAnomalyNames = categories
     .filter((category) => selectedAnomalyIds.includes(category.id))
     .map((category) => category.name);
@@ -439,7 +446,10 @@ export default function PlateCorrectDialog({
           {plate?.snapshot_image && (
             <aside className="flex max-h-[26vh] shrink-0 flex-col border-b bg-slate-950/95 p-2 md:max-h-none md:w-[45%] md:border-b-0 md:border-r md:p-3">
               <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-800 bg-slate-950 p-1.5">
-                <p className="mb-1 text-[11px] text-slate-400">Full frame</p>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-slate-400">Full frame</p>
+                  {badgePlate && <PlateBadge plate={badgePlate} size="md" />}
+                </div>
                 {fullFrameUrl ? (
                   <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-[20vh] md:max-h-[64vh]" />
                 ) : (
@@ -478,6 +488,7 @@ export default function PlateCorrectDialog({
                   />
                   Full frame (bisa untuk crop yang terpotong)
                 </label>
+                {badgePlate && <PlateBadge plate={badgePlate} size="sm" className="ml-auto" />}
               </div>
               {(manualSource === 'full_frame' ? fullFrameUrl : imageUrl) ? (
                 <PerspectiveCropEditor
@@ -514,8 +525,11 @@ export default function PlateCorrectDialog({
                   ) : <span className="text-xs text-slate-500">{originalLoading || snapshotName ? 'Memuat gambar…' : 'Tidak ada crop asli'}</span>}
                 </div>
               </div>
-              <div className="rounded-lg border bg-slate-950 p-2">
-                <p className="mb-1 text-[11px] text-slate-400">Crop rectified</p>
+              <div className="relative rounded-lg border bg-slate-950 p-2">
+                <div className="mb-1 flex items-center justify-between gap-1">
+                  <p className="text-[11px] text-slate-400">Crop rectified</p>
+                  {badgePlate && <PlateBadge plate={badgePlate} size="sm" />}
+                </div>
                 <div className="flex min-h-16 items-center justify-center overflow-hidden">
                   {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-24 w-auto max-w-full rounded object-contain sm:max-h-32" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
                 </div>
@@ -659,30 +673,35 @@ export default function PlateCorrectDialog({
           </div>
 
           {(secondOpinionLoading || secondOpinionError || Boolean(secondOpinion?.suggestions.length)) && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/5 px-2.5 py-2 text-[11px]">
-              <Bot className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-300" />
+            <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/5 px-3 py-2.5 text-xs">
+              <Bot className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />
               {secondOpinionLoading ? (
                 <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <Loader2 className="h-3 w-3 animate-spin" /> Memeriksa saran model…
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Memeriksa saran model…
                 </span>
               ) : secondOpinionError ? (
                 <span className="text-muted-foreground">{secondOpinionError}</span>
               ) : (
                 <>
-                  <span className="font-semibold text-cyan-700 dark:text-cyan-300">Saran FastALPR:</span>
+                  <span className="font-semibold text-cyan-700 dark:text-cyan-300">Saran FastALPR</span>
                   {secondOpinion?.suggestions.slice(0, 2).map((suggestion, index) => (
-                    <button
-                      key={`${suggestion.plate}-${index}`}
-                      type="button"
-                      className="rounded-full border bg-background px-2 py-0.5 font-mono text-[11px] font-semibold hover:bg-muted"
-                      title="Gunakan saran ini dan buka editor revisi"
-                      onClick={() => {
-                        setDecision('revise');
-                        onTextChange(suggestion.plate);
-                      }}
-                    >
-                      {suggestion.plate} · {(suggestion.confidence * 100).toFixed(0)}%
-                    </button>
+                    <div key={`${suggestion.plate}-${index}`} className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="rounded-lg transition-transform hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                        title={`Gunakan saran ${suggestion.plate} dan buka editor revisi`}
+                        aria-label={`Gunakan saran ${suggestion.plate}`}
+                        onClick={() => {
+                          setDecision('revise');
+                          onTextChange(suggestion.plate);
+                        }}
+                      >
+                        <PlateBadge plate={suggestion.plate} size="md" />
+                      </button>
+                      <span className="rounded-full bg-background px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                        {(suggestion.confidence * 100).toFixed(0)}%
+                      </span>
+                    </div>
                   ))}
                 </>
               )}

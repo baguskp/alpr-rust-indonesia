@@ -910,6 +910,7 @@ export default function History({
                     (p as PlateReadWithCamera).plate_crop_enhanced ??
                     p.snapshot_image
                   }
+                  plate={displayedPlate(p as PlateReadWithCamera)}
                 />
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-start justify-between gap-2">
@@ -1006,6 +1007,7 @@ export default function History({
                             (p as PlateReadWithCamera).plate_crop_enhanced ??
                             p.snapshot_image
                           }
+                          plate={displayedPlate(p as PlateReadWithCamera)}
                         />
                       </div>
                     </TableCell>
@@ -1105,12 +1107,13 @@ export default function History({
                               snapshotImage={(p as PlateReadWithCamera).plate_crop_original ?? p.snapshot_image}
                               contain
                               compact
+                              plate={displayedPlate(p as PlateReadWithCamera)}
                             />
                           </div>
                           {(p as PlateReadWithCamera).plate_crop && (p as PlateReadWithCamera).plate_crop !== (p as PlateReadWithCamera).plate_crop_original && (
                             <div>
                               <span className="text-[10px] text-muted-foreground">Rectified</span>
-                              <SnapshotImage snapshotImage={(p as PlateReadWithCamera).plate_crop} contain compact />
+                              <SnapshotImage snapshotImage={(p as PlateReadWithCamera).plate_crop} contain compact plate={displayedPlate(p as PlateReadWithCamera)} />
                             </div>
                           )}
                         </div>
@@ -1181,7 +1184,7 @@ export default function History({
                     {group.items.map((item) => (
                       <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded border bg-muted/20 p-2">
                         <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleSelected(item.id)} />
-                        <SnapshotImage snapshotImage={item.crop} contain compact />
+                        <SnapshotImage snapshotImage={item.crop} contain compact plate={item.plate} />
                         <span className="min-w-0">
                           <span className="block truncate font-mono text-sm font-bold">{item.plate}</span>
                           <span className="block text-[10px] text-muted-foreground">{(item.confidence * 100).toFixed(0)}% · {new Date(item.timestamp).toLocaleDateString()}</span>
