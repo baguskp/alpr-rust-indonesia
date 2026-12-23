@@ -111,37 +111,30 @@ fn spawn_preview_worker(
     mut shutdown_rx: broadcast::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut tasks = JoinSet::new();
         loop {
             tokio::select! {
                 Some(request) = preview_rx.recv() => {
                     let PreviewRequest { preview_id, camera_id, bbox, frame, timestamp } = request;
-                    let display_tx = display_tx.clone();
-                    let snapshot_dir = snapshot_dir.clone();
-                    tasks.spawn(async move {
-                        if let Some(crop_path) = snapshot::save_crop(
-                            &frame,
-                            bbox,
-                            &preview_id,
-                            &snapshot_dir,
-                        )
-                        .await
-                        {
-                            let _ = display_tx.send(GroupDisplayUpdate::Preview {
-                                preview_id,
-                                camera_id,
-                                crop_path,
-                                timestamp,
-                            });
-                        }
-                    });
+                    if let Some(crop_path) =
+                        snapshot::save_crop(&frame, bbox, &preview_id, &snapshot_dir).await
+                    {
+                        let _ = display_tx.send(GroupDisplayUpdate::Preview {
+                            preview_id,
+                            camera_id,
+                            crop_path,
+                            timestamp,
+                        });
+                    }
                 }
                 _ = shutdown_rx.recv() => break,
                 else => break,
             }
         }
-        while tasks.join_next().await.is_some() {}
     })
+}
+
+fn try_enrichment_permit(slots: &Arc<Semaphore>) -> Option<tokio::sync::OwnedSemaphorePermit> {
+    slots.clone().try_acquire_owned().ok()
 }
 
 fn enqueue_correction_hit(tx: &mpsc::Sender<String>, raw: String) -> bool {
@@ -1063,6 +1056,9 @@ pub fn start_lpr_system(
         let second_opinion_slots = Arc::new(Semaphore::new(
             crate::config::usize_var("SECOND_OPINION_CONCURRENCY", 2).clamp(1, 4),
         ));
+        let enrichment_slots = Arc::new(Semaphore::new(
+            crate::config::usize_var("ENRICHMENT_CONCURRENCY", 2).clamp(1, 4),
+        ));
 
         loop {
             tokio::select! {
@@ -1076,6 +1072,7 @@ pub fn start_lpr_system(
                     let webhook_enabled = config_rx.borrow().webhook_enabled;
                     let encryption_key_for_webhook = encryption_key.clone();
                     let second_opinion_slots_for_task = second_opinion_slots.clone();
+                    let enrichment_slots_for_task = enrichment_slots.clone();
 
                     // Branch A: Persistence Task
                     tasks.spawn(async move {
@@ -1121,8 +1118,13 @@ pub fn start_lpr_system(
                                 tracing::warn!("[DISPLAY] gagal menyimpan event grup: {:?}", error);
                             }
 
+                            let enrichment_slot = try_enrichment_permit(&enrichment_slots_for_task);
+                            // shortcut: enrichment is skipped when all slots are busy, so those
+                            // records keep the original crop; queue them if evidence loss matters.
                             let rectified_crop_path =
-                                if crate::config::bool_var("RECTIFY_ENABLED", true) {
+                                if enrichment_slot.is_some()
+                                    && crate::config::bool_var("RECTIFY_ENABLED", true)
+                                {
                                     if let Some(bytes) = event_for_db.rectified_crop.as_deref() {
                                         snapshot::save_rectified_bytes(
                                             plate_read.plate_crop_original.as_deref(),
@@ -1175,12 +1177,14 @@ pub fn start_lpr_system(
                                 0.85,
                             )
                             .clamp(0.0, 1.0);
-                            let enhanced_crop_path =
-                                if event_for_db.confidence >= upscale_min_conf {
-                                    snapshot::upscale_crop(crop_path.as_deref(), &snapshot_dir).await
-                                } else {
-                                    None
-                                };
+                            let enhanced_crop_path = if enrichment_slot.is_some()
+                                && event_for_db.confidence >= upscale_min_conf
+                            {
+                                snapshot::upscale_crop(crop_path.as_deref(), &snapshot_dir).await
+                            } else {
+                                None
+                            };
+                            drop(enrichment_slot);
                             if let Some(read_id) = plate_read.id {
                                 if let Err(error) = sqlx::query(
                                     "UPDATE plate_reads SET plate_crop = ?, plate_crop_enhanced = ? WHERE id = ? AND (plate_crop IS NULL OR plate_crop = plate_crop_original)",
@@ -1373,7 +1377,7 @@ mod dedupe_tests {
     use super::{
         enqueue_correction_hit, history_read_before_enrichment, is_better_vote,
         maybe_create_preview, persist_event_crop, persist_primary_files, preview_bbox_matches,
-        publish_read_updates,
+        publish_read_updates, spawn_preview_worker, try_enrichment_permit,
     };
     use crate::{
         lpr::plate::plate_distance,
@@ -1529,6 +1533,73 @@ mod dedupe_tests {
 
         assert!(second.is_none());
         assert_eq!(preview_rx.try_recv().unwrap().preview_id, first);
+    }
+
+    #[test]
+    fn enrichment_is_skipped_when_slots_are_full() {
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = try_enrichment_permit(&slots).expect("first slot is free");
+        assert!(try_enrichment_permit(&slots).is_none());
+        drop(permit);
+        assert!(try_enrichment_permit(&slots).is_some());
+    }
+
+    #[tokio::test]
+    async fn preview_worker_emits_preview_update() {
+        gstreamer::init().ok();
+        let directory = std::env::temp_dir().join(format!(
+            "vista-preview-worker-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        tokio::fs::create_dir_all(&directory).await.unwrap();
+        let (preview_tx, preview_rx) = mpsc::channel(4);
+        let (display_tx, mut display_rx) = broadcast::channel(4);
+        let (shutdown_tx, shutdown_rx) = broadcast::channel(1);
+        let worker = spawn_preview_worker(
+            preview_rx,
+            display_tx.clone(),
+            directory.to_str().unwrap().to_string(),
+            shutdown_rx,
+        );
+        let frame = VideoFrame {
+            buffer: gstreamer::Buffer::from_mut_slice(vec![255; 12]),
+            width: 2,
+            height: 2,
+            enqueued_at: std::time::Instant::now(),
+            captured_at: Utc::now(),
+        };
+        preview_tx
+            .send(super::PreviewRequest {
+                preview_id: "preview-1".to_string(),
+                camera_id: 1,
+                bbox: (0.0, 0.0, 1.0, 1.0),
+                frame,
+                timestamp: Utc::now(),
+            })
+            .await
+            .unwrap();
+
+        let update = tokio::time::timeout(std::time::Duration::from_secs(5), display_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        match update {
+            GroupDisplayUpdate::Preview {
+                preview_id,
+                crop_path,
+                ..
+            } => {
+                assert_eq!(preview_id, "preview-1");
+                assert!(directory.join(crop_path).exists());
+            }
+            GroupDisplayUpdate::Result { .. } => panic!("expected preview update"),
+        }
+        let _ = shutdown_tx.send(());
+        let _ = worker.await;
+        let _ = tokio::fs::remove_dir_all(directory).await;
     }
 
     #[test]
