@@ -73,12 +73,14 @@ def validate_archive(path: Path, *, max_entries: int = 100_000, max_extracted_by
         if len(infos) > max_entries:
             raise BackupError("archive contains too many entries")
         names: set[str] = set()
+        member_sizes: dict[str, int] = {}
         total_size = 0
         for info in infos:
             _safe_member(info.filename)
             if info.filename in names:
                 raise BackupError(f"duplicate ZIP member: {info.filename}")
             names.add(info.filename)
+            member_sizes[info.filename] = info.file_size
             mode = (info.external_attr >> 16) & 0o170000
             if info.is_dir() or mode == 0o120000:
                 raise BackupError(f"directories/symlinks are not allowed: {info.filename}")
@@ -110,6 +112,12 @@ def validate_archive(path: Path, *, max_entries: int = 100_000, max_extracted_by
             checksums[member] = digest
         if len(checksums) != len(entries):
             raise BackupError("checksum entry count mismatch")
+        try:
+            declared_total = sum(entry["bytes"] for entry in entries)
+        except (KeyError, TypeError):
+            raise BackupError("invalid manifest byte count")
+        if declared_total != manifest.get("total_bytes"):
+            raise BackupError("manifest byte count mismatch")
         expected_names = {entry.get("path") for entry in entries}
         expected_names.update({f"{PACKAGE_ROOT}/manifest.json", f"{PACKAGE_ROOT}/checksums.sha256"})
         if names - expected_names:
@@ -118,10 +126,11 @@ def validate_archive(path: Path, *, max_entries: int = 100_000, max_extracted_by
         for entry in entries:
             member = entry.get("path")
             expected = entry.get("sha256")
-            if not isinstance(member, str) or not isinstance(expected, str):
+            declared_bytes = entry.get("bytes")
+            if not isinstance(member, str) or not isinstance(expected, str) or not isinstance(declared_bytes, int):
                 raise BackupError("invalid manifest file entry")
             _safe_member(member)
-            if member not in names or checksums.get(member) != expected:
+            if member not in names or member_sizes[member] != declared_bytes or checksums.get(member) != expected:
                 raise BackupError(f"manifest/checksum mismatch: {member}")
             with archive.open(member, "r") as source:
                 actual = _sha256_stream(source)
