@@ -300,7 +300,9 @@ impl CameraSupervisor {
 
             for (id, handle) in handles.iter() {
                 let age = now.saturating_sub(handle.last_frame.load(Ordering::Relaxed));
-                let Some(state) = backoff.get(id) else { continue };
+                let Some(state) = backoff.get(id) else {
+                    continue;
+                };
                 let last_frame_at = crate::metrics::camera(*id)
                     .last_frame_at
                     .load(Ordering::Relaxed);

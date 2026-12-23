@@ -88,7 +88,9 @@ pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
     let code = if db_ok && cameras_ok { 200 } else { 503 };
     (
         axum::http::StatusCode::from_u16(code).unwrap(),
-        Json(serde_json::json!({ "ready": db_ok && cameras_ok, "db": db_ok, "cameras_running": running })),
+        Json(
+            serde_json::json!({ "ready": db_ok && cameras_ok, "db": db_ok, "cameras_running": running }),
+        ),
     )
 }
 

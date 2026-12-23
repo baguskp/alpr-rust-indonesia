@@ -60,7 +60,8 @@ impl ZipStore {
         self.data.extend_from_slice(content);
 
         // central directory header
-        self.central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        self.central
+            .extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         self.central.extend_from_slice(&20u16.to_le_bytes()); // made by
         self.central.extend_from_slice(&20u16.to_le_bytes()); // version needed
         self.central.extend_from_slice(&0u16.to_le_bytes()); // flags
@@ -110,9 +111,15 @@ mod tests {
         z.add("images/b.bin", &[1, 2, 3, 4]);
         let out = z.finish();
         assert_eq!(&out[0..4], &[0x50, 0x4b, 0x03, 0x04]); // local header
-        assert_eq!(&out[out.len() - 22..out.len() - 18], &[0x50, 0x4b, 0x05, 0x06]);
+        assert_eq!(
+            &out[out.len() - 22..out.len() - 18],
+            &[0x50, 0x4b, 0x05, 0x06]
+        );
         // crc32("halo") = 0x8286F985 (little-endian)
-        let idx = out.windows(4).position(|w| w == [0x85, 0xf9, 0x86, 0x82]).unwrap();
+        let idx = out
+            .windows(4)
+            .position(|w| w == [0x85, 0xf9, 0x86, 0x82])
+            .unwrap();
         assert!(idx > 0);
     }
 }

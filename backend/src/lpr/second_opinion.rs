@@ -25,8 +25,8 @@ pub async fn compare_and_store(
         let bytes = tokio::fs::read(Path::new(snapshot_dir).join(crop_path))
             .await
             .map_err(|error| error.to_string())?;
-        let url = std::env::var("FASTALPR_URL")
-            .unwrap_or_else(|_| "http://alpr-ocr:8000".to_string());
+        let url =
+            std::env::var("FASTALPR_URL").unwrap_or_else(|_| "http://alpr-ocr:8000".to_string());
         let client = FastAlprClient::new(url);
         let candidate = client
             .recognize(bytes)

@@ -10,7 +10,8 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { useBranding } from '@/lib/branding';
 import RoiOverlay from './RoiOverlay';
 import ScanOverlay from './scan-overlay';
-import { useDetectionOverlay, type DetectionUpdate } from '@/src/hooks/useDetectionOverlay';
+import { useLiveOverlay, type DetectionUpdate } from '@/src/hooks/useDetectionOverlay';
+import { mergeRealtimePlateEvents, type RealtimePlateEvent } from '@/src/hooks/live-overlay-utils';
 
 /**
  * Halaman kios untuk layar di lokasi: stream kamera + plat terakhir per kamera.
@@ -110,7 +111,7 @@ function DisplayTile({
   liveDetection,
 }: {
   camera: Camera;
-  plates: PlateReadEx[];
+  plates: RealtimePlateEvent[];
   showRoi: boolean;
   zoom: boolean;
   liveDetection?: DetectionUpdate;
@@ -194,11 +195,11 @@ function DisplayTile({
           <ScanOverlay
             roi={camera.roi}
             detectionKey={
-              plates[0]
-                ? `${plates[0].timestamp}|${plates[0].id ?? plates[0].plate}`
+              liveDetection
+                ? `${liveDetection.timestamp}|${liveDetection.track_id}`
                 : null
             }
-            plate={liveDetection?.plate ?? plates[0]?.plate}
+            plate={liveDetection?.plate}
             bbox={liveDetection?.bbox}
           />
         )}
@@ -324,10 +325,14 @@ export default function Display() {
       }).then((r) => r.data.items),
   });
 
-  const liveDetections = useDetectionOverlay();
+  const { detections: liveDetections, plateEvents } = useLiveOverlay();
+  const displayPlates = useMemo(
+    () => mergeRealtimePlateEvents(history ?? [], plateEvents),
+    [history, plateEvents],
+  );
   const byCamera = useMemo(() => {
-    const map = new Map<number, PlateReadEx[]>();
-    for (const plate of history ?? []) {
+    const map = new Map<number, RealtimePlateEvent[]>();
+    for (const plate of displayPlates) {
       if (!plate.camera_id) continue;
       if (now - new Date(plate.timestamp).getTime() > WINDOW_MS) continue;
       const list = map.get(plate.camera_id) ?? [];
@@ -335,20 +340,7 @@ export default function Display() {
       map.set(plate.camera_id, list);
     }
     return map;
-  }, [history, now]);
-
-  if (!hasAccess) {
-    return (
-      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-slate-950 text-slate-300">
-        <Activity size={28} />
-        <p className="text-lg font-medium">Display butuh akses</p>
-        <p className="text-sm text-slate-500">
-          Buka: <code className="text-slate-300">/display?key=&lt;display-key&gt;</code> — buat key-nya
-          di Settings → Display (Kios).
-        </p>
-      </div>
-    );
-  }
+  }, [displayPlates, now]);
 
   const enabled = (cameras ?? []).filter((c) => c.enabled).slice(0, 6);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -374,6 +366,19 @@ export default function Display() {
     const age = c.last_frame_age_secs;
     return c.running && (age == null || age <= 10);
   }).length;
+
+  if (!hasAccess) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-slate-950 text-slate-300">
+        <Activity size={28} />
+        <p className="text-lg font-medium">Display butuh akses</p>
+        <p className="text-sm text-slate-500">
+          Buka: <code className="text-slate-300">/display?key=&lt;display-key&gt;</code> — buat key-nya
+          di Settings → Display (Kios).
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-200">

@@ -1,10 +1,10 @@
 use std::path::Path;
 
 use axum::{
-    Extension, Json,
     extract::{Path as AxumPath, Query, State},
-    http::{HeaderValue, header},
+    http::{header, HeaderValue},
     response::{IntoResponse, Response},
+    Extension, Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -12,12 +12,12 @@ use sqlx::{FromRow, SqlitePool};
 
 use crate::{
     character_annotations::{
-        AnnotationVersion, CharacterBox, canonical_crop, equal_width_proposal,
-        normalize_complete_label, sha256_hex, validate_boxes,
+        canonical_crop, equal_width_proposal, normalize_complete_label, sha256_hex, validate_boxes,
+        AnnotationVersion, CharacterBox,
     },
     error::AppError,
+    lpr::services::snapshot::{rectify_crop_bytes_on_demand, RectifyFailure},
     models::User,
-    lpr::services::snapshot::{RectifyFailure, rectify_crop_bytes_on_demand},
     state::AppState,
     validation::validate_snapshot_filename,
     zip_util::ZipStore,
@@ -127,11 +127,16 @@ fn require_admin(user: &User) -> Result<(), AppError> {
     if user.is_admin {
         Ok(())
     } else {
-        Err(AppError::forbidden("Character annotation membutuhkan admin"))
+        Err(AppError::forbidden(
+            "Character annotation membutuhkan admin",
+        ))
     }
 }
 
-async fn candidate(pool: &SqlitePool, plate_read_id: i64) -> Result<PlateAnnotationCandidate, AppError> {
+async fn candidate(
+    pool: &SqlitePool,
+    plate_read_id: i64,
+) -> Result<PlateAnnotationCandidate, AppError> {
     sqlx::query_as::<_, PlateAnnotationCandidate>(
         "SELECT id, plate, corrected_plate, is_correct, verification_status, camera_id, CAST(timestamp AS TEXT) AS timestamp, plate_crop, plate_crop_original FROM plate_reads WHERE id = ?",
     )
@@ -154,7 +159,9 @@ async fn canonical_source(
         .map(str::to_ascii_uppercase)
         .is_some_and(|status| matches!(status.as_str(), "VERIFIED" | "CORRECTED"));
     if candidate.is_correct.is_none() || !verified {
-        return Err(AppError::unprocessable("History belum diverifikasi sebagai label dataset"));
+        return Err(AppError::unprocessable(
+            "History belum diverifikasi sebagai label dataset",
+        ));
     }
     let raw_label = if candidate.is_correct == Some(false) {
         candidate.corrected_plate.as_deref().unwrap_or("")
@@ -192,7 +199,11 @@ async fn native_source_filename(
     plate_read_id: i64,
 ) -> Result<Option<String>, AppError> {
     let candidate = candidate(pool, plate_read_id).await?;
-    let Some(filename) = candidate.plate_crop_original.as_deref().or(candidate.plate_crop.as_deref()) else {
+    let Some(filename) = candidate
+        .plate_crop_original
+        .as_deref()
+        .or(candidate.plate_crop.as_deref())
+    else {
         return Ok(None);
     };
     let safe_filename = validate_snapshot_filename(filename)
@@ -267,7 +278,8 @@ async fn active_source(
     plate_read_id: i64,
 ) -> Result<CanonicalSource, AppError> {
     let canonical = canonical_source(pool, snapshot_dir, plate_read_id).await?;
-    let Some(annotation) = latest_annotation(pool, plate_read_id, &canonical.image_variant).await? else {
+    let Some(annotation) = latest_annotation(pool, plate_read_id, &canonical.image_variant).await?
+    else {
         return Ok(canonical);
     };
     stored_source(&canonical.label, &annotation, snapshot_dir).await
@@ -284,16 +296,30 @@ async fn load_queue(
     .fetch_all(pool)
     .await
     .map_err(|error| AppError::internal(error.to_string()))?;
-    let status_filter = params.status.as_deref().map(|value| value.trim().to_ascii_lowercase());
+    let status_filter = params
+        .status
+        .as_deref()
+        .map(|value| value.trim().to_ascii_lowercase());
     let mut items = Vec::new();
     for row in candidates {
-        if params.camera_id.is_some_and(|camera_id| row.camera_id != Some(camera_id)) {
+        if params
+            .camera_id
+            .is_some_and(|camera_id| row.camera_id != Some(camera_id))
+        {
             continue;
         }
-        if params.from.as_deref().is_some_and(|from| row.timestamp.get(..10).unwrap_or("") < from) {
+        if params
+            .from
+            .as_deref()
+            .is_some_and(|from| row.timestamp.get(..10).unwrap_or("") < from)
+        {
             continue;
         }
-        if params.to.as_deref().is_some_and(|to| row.timestamp.get(..10).unwrap_or("") > to) {
+        if params
+            .to
+            .as_deref()
+            .is_some_and(|to| row.timestamp.get(..10).unwrap_or("") > to)
+        {
             continue;
         }
         let source = match active_source(pool, snapshot_dir, row.id).await {
@@ -301,7 +327,9 @@ async fn load_queue(
             Err(_) => continue,
         };
         let annotation = latest_annotation(pool, row.id, &source.image_variant).await?;
-        let annotation_status = annotation.as_ref().map(|value| value.status.to_ascii_lowercase());
+        let annotation_status = annotation
+            .as_ref()
+            .map(|value| value.status.to_ascii_lowercase());
         let matches_status = match status_filter.as_deref() {
             None => true,
             Some("pending") => annotation.is_none(),
@@ -323,9 +351,19 @@ async fn load_queue(
     let page = params.page.unwrap_or(1).max(1);
     let per_page = params.per_page.unwrap_or(25).clamp(1, 100);
     let offset = ((page - 1) * per_page) as usize;
-    let page_items = items.into_iter().skip(offset).take(per_page as usize).collect::<Vec<_>>();
+    let page_items = items
+        .into_iter()
+        .skip(offset)
+        .take(per_page as usize)
+        .collect::<Vec<_>>();
     let total_pages = (total.max(0) as u64 + per_page - 1) / per_page;
-    Ok(CharacterAnnotationQueueResponse { items: page_items, page, per_page, total, total_pages })
+    Ok(CharacterAnnotationQueueResponse {
+        items: page_items,
+        page,
+        per_page,
+        total,
+        total_pages,
+    })
 }
 
 async fn load_detail(
@@ -374,13 +412,20 @@ async fn save_draft(
     let latest = latest_annotation(pool, plate_read_id, &source.image_variant).await?;
     if let Some(row) = &latest {
         if row.version != expected_version || row.status == "VERIFIED" {
-            return Err(AppError::new(reqwest::StatusCode::CONFLICT, "Annotation version sudah berubah atau terkunci"));
+            return Err(AppError::new(
+                reqwest::StatusCode::CONFLICT,
+                "Annotation version sudah berubah atau terkunci",
+            ));
         }
     } else if expected_version != 0 {
-        return Err(AppError::new(reqwest::StatusCode::CONFLICT, "Annotation version tidak cocok"));
+        return Err(AppError::new(
+            reqwest::StatusCode::CONFLICT,
+            "Annotation version tidak cocok",
+        ));
     }
     let version = latest.as_ref().map_or(1, |row| row.version + 1);
-    let boxes_json = serde_json::to_string(&boxes).map_err(|error| AppError::internal(error.to_string()))?;
+    let boxes_json =
+        serde_json::to_string(&boxes).map_err(|error| AppError::internal(error.to_string()))?;
     sqlx::query(
         "INSERT INTO character_annotation_sets (plate_read_id, image_variant, source_filename, source_sha256, version, status, boxes_json, reviewer_id) VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)",
     )
@@ -419,10 +464,15 @@ async fn verify_annotation(
         .await?
         .ok_or_else(|| AppError::not_found("Draft annotation belum dibuat"))?;
     if latest.version != expected_version || latest.status != "DRAFT" {
-        return Err(AppError::new(reqwest::StatusCode::CONFLICT, "Draft annotation sudah berubah atau terkunci"));
+        return Err(AppError::new(
+            reqwest::StatusCode::CONFLICT,
+            "Draft annotation sudah berubah atau terkunci",
+        ));
     }
     if latest.source_sha256 != source.source_sha256 {
-        return Err(AppError::unprocessable("Evidence crop berubah sejak anotasi dibuat"));
+        return Err(AppError::unprocessable(
+            "Evidence crop berubah sejak anotasi dibuat",
+        ));
     }
     let annotation_id = latest.id;
     let version = stored_version(latest)?;
@@ -438,9 +488,16 @@ async fn verify_annotation(
     .await
     .map_err(|error| AppError::internal(error.to_string()))?;
     if result.rows_affected() != 1 {
-        return Err(AppError::new(reqwest::StatusCode::CONFLICT, "Draft annotation sudah berubah"));
+        return Err(AppError::new(
+            reqwest::StatusCode::CONFLICT,
+            "Draft annotation sudah berubah",
+        ));
     }
-    Ok(AnnotationVersion { status: "VERIFIED".to_string(), reviewer_id: Some(reviewer_id), ..version })
+    Ok(AnnotationVersion {
+        status: "VERIFIED".to_string(),
+        reviewer_id: Some(reviewer_id),
+        ..version
+    })
 }
 
 async fn reopen_annotation(
@@ -455,14 +512,25 @@ async fn reopen_annotation(
         .await?
         .ok_or_else(|| AppError::not_found("Annotation belum pernah diverifikasi"))?;
     if latest.version != expected_version || latest.status != "VERIFIED" {
-        return Err(AppError::new(reqwest::StatusCode::CONFLICT, "Hanya versi VERIFIED terbaru yang dapat dibuka ulang"));
+        return Err(AppError::new(
+            reqwest::StatusCode::CONFLICT,
+            "Hanya versi VERIFIED terbaru yang dapat dibuka ulang",
+        ));
     }
     let mut boxes = stored_version(latest)?.boxes;
     for item in &mut boxes {
         item.reviewed = false;
         item.source = "proposal".to_string();
     }
-    save_draft(pool, snapshot_dir, plate_read_id, expected_version, boxes, reviewer_id).await
+    save_draft(
+        pool,
+        snapshot_dir,
+        plate_read_id,
+        expected_version,
+        boxes,
+        reviewer_id,
+    )
+    .await
 }
 
 async fn build_export_zip(pool: &SqlitePool, snapshot_dir: &Path) -> Result<Vec<u8>, AppError> {
@@ -475,7 +543,11 @@ async fn build_export_zip(pool: &SqlitePool, snapshot_dir: &Path) -> Result<Vec<
     let mut zip = ZipStore::new();
     zip.add(
         "class_map.txt",
-        format!("{}\n", crate::character_annotations::CHARACTER_CLASSES.join("\n")).as_bytes(),
+        format!(
+            "{}\n",
+            crate::character_annotations::CHARACTER_CLASSES.join("\n")
+        )
+        .as_bytes(),
     );
     let mut manifest = String::new();
     let mut exported = 0usize;
@@ -488,7 +560,9 @@ async fn build_export_zip(pool: &SqlitePool, snapshot_dir: &Path) -> Result<Vec<
         }
         let canonical = canonical_source(pool, snapshot_dir, plate_read_id).await?;
         if canonical.image_variant != image_variant {
-            return Err(AppError::unprocessable("Varian crop berubah sejak anotasi diverifikasi"));
+            return Err(AppError::unprocessable(
+                "Varian crop berubah sejak anotasi diverifikasi",
+            ));
         }
         let source = stored_source(&canonical.label, &annotation, snapshot_dir).await?;
         let version = stored_version(annotation)?;
@@ -503,7 +577,12 @@ async fn build_export_zip(pool: &SqlitePool, snapshot_dir: &Path) -> Result<Vec<
         let labels = version
             .boxes
             .iter()
-            .map(|item| format!("{} {:.8} {:.8} {:.8} {:.8}\n", item.class_id, item.cx, item.cy, item.width, item.height))
+            .map(|item| {
+                format!(
+                    "{} {:.8} {:.8} {:.8} {:.8}\n",
+                    item.class_id, item.cx, item.cy, item.width, item.height
+                )
+            })
             .collect::<String>();
         zip.add(&image_name, &bytes);
         zip.add(&label_name, labels.as_bytes());
@@ -545,12 +624,16 @@ async fn rectify_annotation(
     let native = native_source_filename(pool, snapshot_dir, plate_read_id)
         .await?
         .ok_or_else(|| AppError::not_found("Crop native tidak tersedia untuk rectify ulang"))?;
-    let result = rectify_crop_bytes_on_demand(Some(&native), &snapshot_dir.to_string_lossy(), points.as_ref())
-        .await
-        .map_err(|failure| match failure {
-            RectifyFailure::Geometry(message) => AppError::unprocessable(message),
-            RectifyFailure::Service(message) => AppError::internal(message),
-        })?;
+    let result = rectify_crop_bytes_on_demand(
+        Some(&native),
+        &snapshot_dir.to_string_lossy(),
+        points.as_ref(),
+    )
+    .await
+    .map_err(|failure| match failure {
+        RectifyFailure::Geometry(message) => AppError::unprocessable(message),
+        RectifyFailure::Service(message) => AppError::internal(message),
+    })?;
     let warped = image::load_from_memory(&result.bytes)
         .map_err(|_| AppError::unprocessable("Hasil perspektif bukan gambar valid"))?;
     let normalized = crate::lpr::utils::normalize_ocr_image(&warped);
@@ -569,7 +652,8 @@ async fn rectify_annotation(
     let latest = latest_annotation(pool, plate_read_id, &canonical.image_variant).await?;
     let version = latest.as_ref().map_or(1, |row| row.version + 1);
     let boxes = equal_width_proposal(&canonical.label);
-    let boxes_json = serde_json::to_string(&boxes).map_err(|error| AppError::internal(error.to_string()))?;
+    let boxes_json =
+        serde_json::to_string(&boxes).map_err(|error| AppError::internal(error.to_string()))?;
     let source_sha256 = sha256_hex(&output);
     if let Err(error) = sqlx::query(
         "INSERT INTO character_annotation_sets (plate_read_id, image_variant, source_filename, source_sha256, version, status, boxes_json, reviewer_id) VALUES (?, ?, ?, ?, ?, 'DRAFT', ?, ?)",
@@ -613,7 +697,10 @@ async fn reject_annotation(
         .await?
         .ok_or_else(|| AppError::not_found("Draft annotation belum dibuat"))?;
     if latest.version != expected_version || latest.status != "DRAFT" {
-        return Err(AppError::new(reqwest::StatusCode::CONFLICT, "Draft annotation sudah berubah atau terkunci"));
+        return Err(AppError::new(
+            reqwest::StatusCode::CONFLICT,
+            "Draft annotation sudah berubah atau terkunci",
+        ));
     }
     let reason = reason.trim().to_string();
     if reason.is_empty() {
@@ -639,12 +726,19 @@ pub async fn export_character_annotations(
 ) -> Result<Response, AppError> {
     require_admin(&user)?;
     let bytes = build_export_zip(&state.db, Path::new(&state.snapshot_dir)).await?;
-    let filename = format!("character-annotations-{}.zip", chrono::Utc::now().format("%Y%m%d-%H%M%S"));
+    let filename = format!(
+        "character-annotations-{}.zip",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S")
+    );
     let mut response = bytes.into_response();
-    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/zip"));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/zip"),
+    );
     response.headers_mut().insert(
         header::CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")).map_err(|error| AppError::internal(error.to_string()))?,
+        HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+            .map_err(|error| AppError::internal(error.to_string()))?,
     );
     Ok(response)
 }
@@ -655,7 +749,9 @@ pub async fn get_character_annotation_queue(
     Query(params): Query<CharacterAnnotationQueueParams>,
 ) -> Result<Json<CharacterAnnotationQueueResponse>, AppError> {
     require_admin(&user)?;
-    Ok(Json(load_queue(&state.db, Path::new(&state.snapshot_dir), &params).await?))
+    Ok(Json(
+        load_queue(&state.db, Path::new(&state.snapshot_dir), &params).await?,
+    ))
 }
 
 pub async fn get_character_annotation(
@@ -664,7 +760,9 @@ pub async fn get_character_annotation(
     AxumPath(plate_read_id): AxumPath<i64>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
     require_admin(&user)?;
-    Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
+    Ok(Json(
+        load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?,
+    ))
 }
 
 pub async fn rectify_character_annotation(
@@ -674,9 +772,20 @@ pub async fn rectify_character_annotation(
     Json(payload): Json<RectifyCharacterAnnotationPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
     require_admin(&user)?;
-    let reviewer_id = user.id.ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
-    rectify_annotation(&state.db, Path::new(&state.snapshot_dir), plate_read_id, payload.points, reviewer_id).await?;
-    Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
+    let reviewer_id = user
+        .id
+        .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
+    rectify_annotation(
+        &state.db,
+        Path::new(&state.snapshot_dir),
+        plate_read_id,
+        payload.points,
+        reviewer_id,
+    )
+    .await?;
+    Ok(Json(
+        load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?,
+    ))
 }
 
 pub async fn save_character_annotation(
@@ -686,9 +795,21 @@ pub async fn save_character_annotation(
     Json(payload): Json<SaveCharacterAnnotationPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
     require_admin(&user)?;
-    let reviewer_id = user.id.ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
-    save_draft(&state.db, Path::new(&state.snapshot_dir), plate_read_id, payload.expected_version, payload.boxes, reviewer_id).await?;
-    Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
+    let reviewer_id = user
+        .id
+        .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
+    save_draft(
+        &state.db,
+        Path::new(&state.snapshot_dir),
+        plate_read_id,
+        payload.expected_version,
+        payload.boxes,
+        reviewer_id,
+    )
+    .await?;
+    Ok(Json(
+        load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?,
+    ))
 }
 
 pub async fn reopen_character_annotation(
@@ -698,9 +819,20 @@ pub async fn reopen_character_annotation(
     Json(payload): Json<VersionPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
     require_admin(&user)?;
-    let reviewer_id = user.id.ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
-    reopen_annotation(&state.db, Path::new(&state.snapshot_dir), plate_read_id, payload.expected_version, reviewer_id).await?;
-    Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
+    let reviewer_id = user
+        .id
+        .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
+    reopen_annotation(
+        &state.db,
+        Path::new(&state.snapshot_dir),
+        plate_read_id,
+        payload.expected_version,
+        reviewer_id,
+    )
+    .await?;
+    Ok(Json(
+        load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?,
+    ))
 }
 
 pub async fn verify_character_annotation(
@@ -710,9 +842,20 @@ pub async fn verify_character_annotation(
     Json(payload): Json<VersionPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
     require_admin(&user)?;
-    let reviewer_id = user.id.ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
-    verify_annotation(&state.db, Path::new(&state.snapshot_dir), plate_read_id, payload.expected_version, reviewer_id).await?;
-    Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
+    let reviewer_id = user
+        .id
+        .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
+    verify_annotation(
+        &state.db,
+        Path::new(&state.snapshot_dir),
+        plate_read_id,
+        payload.expected_version,
+        reviewer_id,
+    )
+    .await?;
+    Ok(Json(
+        load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?,
+    ))
 }
 
 pub async fn reject_character_annotation(
@@ -722,9 +865,21 @@ pub async fn reject_character_annotation(
     Json(payload): Json<RejectCharacterAnnotationPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
     require_admin(&user)?;
-    let reviewer_id = user.id.ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
-    reject_annotation(&state.db, Path::new(&state.snapshot_dir), plate_read_id, payload.expected_version, payload.reason, reviewer_id).await?;
-    Ok(Json(load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?))
+    let reviewer_id = user
+        .id
+        .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
+    reject_annotation(
+        &state.db,
+        Path::new(&state.snapshot_dir),
+        plate_read_id,
+        payload.expected_version,
+        payload.reason,
+        reviewer_id,
+    )
+    .await?;
+    Ok(Json(
+        load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?,
+    ))
 }
 
 #[cfg(test)]
@@ -736,13 +891,20 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     async fn test_db() -> SqlitePool {
-        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
         sqlx::migrate!().run(&pool).await.unwrap();
         pool
     }
 
     fn temp_snapshot_dir() -> PathBuf {
-        let suffix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let path = std::env::temp_dir().join(format!("vista-character-annotations-{suffix}"));
         std::fs::create_dir_all(&path).unwrap();
         path
@@ -755,15 +917,30 @@ mod tests {
             .to_vec()
     }
 
-    async fn seed_verified(pool: &SqlitePool, id: i64, plate: &str, crop: Option<&str>, status: Option<&str>) {
+    async fn seed_verified(
+        pool: &SqlitePool,
+        id: i64,
+        plate: &str,
+        crop: Option<&str>,
+        status: Option<&str>,
+    ) {
         sqlx::query("INSERT INTO plate_reads (id, plate, confidence, was_allowed, timestamp, is_correct, corrected_plate, verification_status, plate_crop, plate_crop_original, passage_id) VALUES (?, ?, 0.9, 0, CURRENT_TIMESTAMP, 1, NULL, ?, ?, ?, ?)")
             .bind(id).bind(plate).bind(status).bind(crop).bind(crop).bind(format!("passage-{id}")).execute(pool).await.unwrap();
     }
 
     #[test]
     fn non_admin_is_rejected_before_mutation() {
-        let user = User { id: Some(1), username: "operator".to_string(), password_hash: String::new(), is_admin: false, must_change_password: false };
-        assert_eq!(require_admin(&user).unwrap_err().status, reqwest::StatusCode::FORBIDDEN);
+        let user = User {
+            id: Some(1),
+            username: "operator".to_string(),
+            password_hash: String::new(),
+            is_admin: false,
+            must_change_password: false,
+        };
+        assert_eq!(
+            require_admin(&user).unwrap_err().status,
+            reqwest::StatusCode::FORBIDDEN
+        );
     }
 
     #[tokio::test]
@@ -774,8 +951,24 @@ mod tests {
         seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
         seed_verified(&pool, 2, "B1234CD", Some("verified.webp"), None).await;
         seed_verified(&pool, 3, "?1234CD", Some("verified.webp"), Some("VERIFIED")).await;
-        let queue = load_queue(&pool, &dir, &CharacterAnnotationQueueParams { status: None, camera_id: None, from: None, to: None, page: None, per_page: None }).await.unwrap();
-        assert!(queue.items.is_empty(), "invalid image bytes must not enter queue");
+        let queue = load_queue(
+            &pool,
+            &dir,
+            &CharacterAnnotationQueueParams {
+                status: None,
+                camera_id: None,
+                from: None,
+                to: None,
+                page: None,
+                per_page: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            queue.items.is_empty(),
+            "invalid image bytes must not enter queue"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -786,7 +979,14 @@ mod tests {
         let image = valid_image();
         std::fs::write(dir.join("canonical.webp"), &image).unwrap();
         std::fs::write(dir.join("derived.webp"), &image).unwrap();
-        seed_verified(&pool, 1, "B1234CD", Some("canonical.webp"), Some("VERIFIED")).await;
+        seed_verified(
+            &pool,
+            1,
+            "B1234CD",
+            Some("canonical.webp"),
+            Some("VERIFIED"),
+        )
+        .await;
         let boxes = equal_width_proposal("B1234CD");
         sqlx::query("INSERT INTO character_annotation_sets (plate_read_id, image_variant, source_filename, source_sha256, version, status, boxes_json, reviewer_id) VALUES (?, 'rectified', ?, ?, 1, 'DRAFT', ?, ?)")
             .bind(1)
@@ -809,7 +1009,9 @@ mod tests {
         std::fs::write(dir.join("verified.webp"), valid_image()).unwrap();
         seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
         let boxes = equal_width_proposal("B1234CD");
-        let saved = save_draft(&pool, &dir, 1, 0, boxes.clone(), 9).await.unwrap();
+        let saved = save_draft(&pool, &dir, 1, 0, boxes.clone(), 9)
+            .await
+            .unwrap();
         assert_eq!(saved.version, 1);
         assert_eq!(saved.status, "DRAFT");
         assert_eq!(saved.boxes, boxes);
@@ -824,16 +1026,37 @@ mod tests {
         std::fs::write(dir.join("second.webp"), valid_image()).unwrap();
         seed_verified(&pool, 1, "B1234CD", Some("first.webp"), Some("VERIFIED")).await;
         seed_verified(&pool, 2, "D5678EF", Some("second.webp"), Some("VERIFIED")).await;
-        save_draft(&pool, &dir, 1, 0, equal_width_proposal("B1234CD").into_iter().map(|mut item| { item.reviewed = true; item.source = "manual".to_string(); item }).collect(), 9).await.unwrap();
+        save_draft(
+            &pool,
+            &dir,
+            1,
+            0,
+            equal_width_proposal("B1234CD")
+                .into_iter()
+                .map(|mut item| {
+                    item.reviewed = true;
+                    item.source = "manual".to_string();
+                    item
+                })
+                .collect(),
+            9,
+        )
+        .await
+        .unwrap();
         let mut boxes = equal_width_proposal("D5678EF");
-        for item in &mut boxes { item.reviewed = true; item.source = "manual".to_string(); }
+        for item in &mut boxes {
+            item.reviewed = true;
+            item.source = "manual".to_string();
+        }
         save_draft(&pool, &dir, 2, 0, boxes, 9).await.unwrap();
         let verified = verify_annotation(&pool, &dir, 2, 1, 9).await.unwrap();
         assert_eq!(verified.status, "VERIFIED");
-        let status: String = sqlx::query_scalar("SELECT status FROM character_annotation_sets WHERE plate_read_id = 2")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+        let status: String = sqlx::query_scalar(
+            "SELECT status FROM character_annotation_sets WHERE plate_read_id = 2",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(status, "VERIFIED");
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -845,7 +1068,9 @@ mod tests {
         std::fs::write(dir.join("verified.webp"), valid_image()).unwrap();
         seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
         let boxes = equal_width_proposal("B1234CD");
-        save_draft(&pool, &dir, 1, 0, boxes.clone(), 9).await.unwrap();
+        save_draft(&pool, &dir, 1, 0, boxes.clone(), 9)
+            .await
+            .unwrap();
         let error = save_draft(&pool, &dir, 1, 0, boxes, 9).await.unwrap_err();
         assert_eq!(error.status, reqwest::StatusCode::CONFLICT);
         let _ = std::fs::remove_dir_all(dir);
@@ -858,8 +1083,13 @@ mod tests {
         std::fs::write(dir.join("verified.webp"), valid_image()).unwrap();
         seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
         let mut boxes = equal_width_proposal("B1234CD");
-        for item in &mut boxes { item.reviewed = true; item.source = "manual".to_string(); }
-        save_draft(&pool, &dir, 1, 0, boxes.clone(), 9).await.unwrap();
+        for item in &mut boxes {
+            item.reviewed = true;
+            item.source = "manual".to_string();
+        }
+        save_draft(&pool, &dir, 1, 0, boxes.clone(), 9)
+            .await
+            .unwrap();
         verify_annotation(&pool, &dir, 1, 1, 9).await.unwrap();
         let error = save_draft(&pool, &dir, 1, 1, boxes, 9).await.unwrap_err();
         assert_eq!(error.status, reqwest::StatusCode::CONFLICT);
@@ -873,7 +1103,10 @@ mod tests {
         std::fs::write(dir.join("verified.webp"), valid_image()).unwrap();
         seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
         let mut boxes = equal_width_proposal("B1234CD");
-        for item in &mut boxes { item.reviewed = true; item.source = "manual".to_string(); }
+        for item in &mut boxes {
+            item.reviewed = true;
+            item.source = "manual".to_string();
+        }
         save_draft(&pool, &dir, 1, 0, boxes, 9).await.unwrap();
         verify_annotation(&pool, &dir, 1, 1, 9).await.unwrap();
         let zip = build_export_zip(&pool, &dir).await.unwrap();
@@ -891,7 +1124,10 @@ mod tests {
         std::fs::write(dir.join("verified.webp"), valid_image()).unwrap();
         seed_verified(&pool, 1, "B1234CD", Some("verified.webp"), Some("VERIFIED")).await;
         let mut boxes = equal_width_proposal("B1234CD");
-        for item in &mut boxes { item.reviewed = true; item.source = "manual".to_string(); }
+        for item in &mut boxes {
+            item.reviewed = true;
+            item.source = "manual".to_string();
+        }
         save_draft(&pool, &dir, 1, 0, boxes, 9).await.unwrap();
         verify_annotation(&pool, &dir, 1, 1, 9).await.unwrap();
         std::fs::write(dir.join("verified.webp"), b"changed").unwrap();

@@ -173,7 +173,10 @@ pub fn on_processed(camera_id: i64, queue_latency_ms: u64, processing_latency_ms
     metrics
         .last_inference_at
         .store(now_secs(), Ordering::Relaxed);
-    push_capped(&metrics.latency_ms, processing_latency_ms.min(u32::MAX as u64) as u32);
+    push_capped(
+        &metrics.latency_ms,
+        processing_latency_ms.min(u32::MAX as u64) as u32,
+    );
     push_capped(
         &metrics.queue_latency_ms,
         queue_latency_ms.min(u32::MAX as u64) as u32,
@@ -199,7 +202,9 @@ pub fn on_candidates(
         .ocr_attempted
         .fetch_add(stats.ocr_attempted, Ordering::Relaxed);
     metrics.ocr_ok.fetch_add(stats.ocr_ok, Ordering::Relaxed);
-    metrics.ocr_empty.fetch_add(stats.ocr_empty, Ordering::Relaxed);
+    metrics
+        .ocr_empty
+        .fetch_add(stats.ocr_empty, Ordering::Relaxed);
     metrics
         .normalize_rejected
         .fetch_add(stats.normalize_rejected, Ordering::Relaxed);
@@ -236,7 +241,9 @@ pub fn on_candidates(
         .ocr_attempted
         .fetch_add(stats.ocr_attempted, Ordering::Relaxed);
     dimension.ocr_ok.fetch_add(stats.ocr_ok, Ordering::Relaxed);
-    dimension.ocr_empty.fetch_add(stats.ocr_empty, Ordering::Relaxed);
+    dimension
+        .ocr_empty
+        .fetch_add(stats.ocr_empty, Ordering::Relaxed);
     dimension
         .normalize_rejected
         .fetch_add(stats.normalize_rejected, Ordering::Relaxed);
@@ -361,9 +368,7 @@ pub fn on_persist(camera_id: i64, ok: bool) {
 }
 
 pub fn on_reconnect(camera_id: i64) {
-    camera(camera_id)
-        .reconnects
-        .fetch_add(1, Ordering::Relaxed);
+    camera(camera_id).reconnects.fetch_add(1, Ordering::Relaxed);
 }
 
 pub fn on_error(camera_id: i64, message: &str) {
@@ -425,7 +430,10 @@ fn rate_per_sec(ring: &RwLock<VecDeque<u64>>, window_secs: u64) -> f64 {
     let Some(&last) = ring.back() else { return 0.0 };
     let cutoff = last.saturating_sub(window_secs);
     let count = ring.iter().filter(|&&ts| ts >= cutoff).count() as f64;
-    let span = window_secs.min(last.saturating_sub(ring.front().copied().unwrap_or(last)).max(1)) as f64;
+    let span = window_secs.min(
+        last.saturating_sub(ring.front().copied().unwrap_or(last))
+            .max(1),
+    ) as f64;
     if count == 0.0 {
         0.0
     } else {
@@ -446,7 +454,11 @@ fn latency_stats(ring: &RwLock<VecDeque<u32>>) -> (f64, u64, u32) {
     let idx = ((sorted.len() as f64 * 0.95).ceil() as usize)
         .saturating_sub(1)
         .min(sorted.len() - 1);
-    (sum as f64 / sorted.len() as f64, sorted[idx] as u64, *sorted.last().unwrap())
+    (
+        sum as f64 / sorted.len() as f64,
+        sorted[idx] as u64,
+        *sorted.last().unwrap(),
+    )
 }
 
 /// Status operasional kamera. Tidak pernah "healthy" hanya karena handle ada.
@@ -470,7 +482,11 @@ pub fn camera_status(
         if age > restart_secs || (failures > 0 && age > warn_secs) {
             return "offline";
         }
-        return if age > warn_secs { "degraded" } else { "starting" };
+        return if age > warn_secs {
+            "degraded"
+        } else {
+            "starting"
+        };
     }
     if age > restart_secs {
         return "offline";
@@ -590,12 +606,15 @@ fn round2(value: f64) -> f64 {
 pub fn funnel_json() -> Value {
     let cameras: Vec<(i64, Arc<CameraMetrics>)> = registry()
         .read()
-        .map(|map| map.iter().map(|(id, metrics)| (*id, metrics.clone())).collect())
+        .map(|map| {
+            map.iter()
+                .map(|(id, metrics)| (*id, metrics.clone()))
+                .collect()
+        })
         .unwrap_or_default();
 
-    let sum = |f: fn(&CameraMetrics) -> u64| {
-        cameras.iter().map(|(_, metrics)| f(metrics)).sum::<u64>()
-    };
+    let sum =
+        |f: fn(&CameraMetrics) -> u64| cameras.iter().map(|(_, metrics)| f(metrics)).sum::<u64>();
     let queue_depth = cameras
         .iter()
         .map(|(_, metrics)| metrics.queue_depth.load(Ordering::Relaxed))

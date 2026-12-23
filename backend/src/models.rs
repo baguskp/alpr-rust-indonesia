@@ -152,7 +152,9 @@ pub struct CameraGroupInput {
     pub enabled: bool,
 }
 
-fn default_enabled() -> bool { true }
+fn default_enabled() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
 pub struct Camera {
@@ -214,7 +216,11 @@ impl Roi {
             && roi.y2 <= 1.0
             && roi.x2 > roi.x1
             && roi.y2 > roi.y1;
-        if valid { Some(roi) } else { None }
+        if valid {
+            Some(roi)
+        } else {
+            None
+        }
     }
 
     /// Parse daftar area dipisah ';' ("x1,y1,x2,y2;x1,y1,x2,y2"). Entri tidak valid diabaikan.
@@ -646,7 +652,9 @@ pub struct TestActionHistoryResponse {
 
 #[cfg(test)]
 mod roi_tests {
-    use super::{Exclusions, GroupDisplayUpdate, Roi, mask_excludes, mask_polygons, parse_polygons};
+    use super::{
+        mask_excludes, mask_polygons, parse_polygons, Exclusions, GroupDisplayUpdate, Roi,
+    };
 
     #[test]
     fn parse_polygons_skips_invalid() {
@@ -671,7 +679,7 @@ mod roi_tests {
         assert_eq!(px(3, 0), 0); // tepi atas -> kena
         assert_eq!(px(2, 2), 200); // pusat (0.625;0.625): 1.25 > 1 -> di luar
         assert_eq!(px(3, 3), 200); // sudut kanan bawah -> di luar
-        // Exclusions.apply menjalankan kotak + poligon sekaligus
+                                   // Exclusions.apply menjalankan kotak + poligon sekaligus
         let ex = Exclusions {
             rects: vec![Roi::parse("75,75,100,100").unwrap()],
             polygons: poly,

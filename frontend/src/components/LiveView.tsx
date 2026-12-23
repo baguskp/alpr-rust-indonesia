@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -12,8 +12,6 @@ import PlateBadge from './PlateBadge';
 import { useDetectionOverlay, type DetectionUpdate } from '@/src/hooks/useDetectionOverlay';
 import { activeDetectionPlate } from './live-view-utils';
 
-type PlateReadEx = PlateRead & { camera_id?: number | null };
-
 interface LiveViewProps {
   recentPlates: PlateRead[];
   isLoading?: boolean;
@@ -26,14 +24,12 @@ function CameraTile({
   maximized = false,
   showOverlay = true,
   onToggleMaximize,
-  latestDetection,
   liveDetection,
 }: {
   camera: CameraModel;
   maximized?: boolean;
   showOverlay?: boolean;
   onToggleMaximize?: () => void;
-  latestDetection?: PlateReadEx;
   liveDetection?: DetectionUpdate;
 }) {
   const frameAge = camera.last_frame_age_secs ?? null;
@@ -135,8 +131,8 @@ function CameraTile({
             <ScanOverlay
               roi={camera.roi}
               detectionKey={
-                latestDetection
-                  ? `${latestDetection.timestamp}|${latestDetection.id ?? latestDetection.plate}`
+                liveDetection
+                  ? `${liveDetection.timestamp}|${liveDetection.track_id}`
                   : null
               }
               plate={plateText}
@@ -182,14 +178,6 @@ export default function LiveView({ recentPlates, isLoading, isError, onReload }:
 
   const focusedCamera = cameras?.find((c) => c.id === focusedId) ?? null;
   const liveDetections = useDetectionOverlay();
-  const latestByCamera = useMemo(() => {
-    const map = new Map<number, PlateReadEx>();
-    for (const plate of recentPlates as PlateReadEx[]) {
-      if (plate.camera_id == null || map.has(plate.camera_id)) continue;
-      map.set(plate.camera_id, plate);
-    }
-    return map;
-  }, [recentPlates]);
 
   // Esc untuk keluar dari mode besar (seperti NVR)
   useEffect(() => {
@@ -236,7 +224,6 @@ export default function LiveView({ recentPlates, isLoading, isError, onReload }:
               camera={focusedCamera}
               maximized
               showOverlay={showOverlay}
-              latestDetection={latestByCamera.get(focusedCamera.id)}
               liveDetection={liveDetections[focusedCamera.id]}
               onToggleMaximize={() => setFocusedId(null)}
             />
@@ -253,7 +240,6 @@ export default function LiveView({ recentPlates, isLoading, isError, onReload }:
                   key={camera.id}
                   camera={camera}
                   showOverlay={showOverlay}
-                  latestDetection={latestByCamera.get(camera.id)}
                   liveDetection={liveDetections[camera.id]}
                   onToggleMaximize={() => setFocusedId(camera.id)}
                 />

@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { DETECTION_FLASH_MS, isRecentDetection } from './scan-overlay-utils';
+import { useEffect, useRef, useState } from 'react';
+import { DETECTION_FADE_MS, DETECTION_FLASH_MS, isRecentDetection } from './scan-overlay-utils';
 
 function roiStyle(roi?: string | null): React.CSSProperties {
   const values = (roi ?? '').split(',').map((value) => Number(value.trim()));
@@ -15,7 +15,7 @@ function roiStyle(roi?: string | null): React.CSSProperties {
   };
 }
 
-export { DETECTION_FLASH_MS, isRecentDetection } from './scan-overlay-utils';
+export { DETECTION_FADE_MS, DETECTION_FLASH_MS, isRecentDetection } from './scan-overlay-utils';
 
 export default function ScanOverlay({
   roi,
@@ -28,36 +28,88 @@ export default function ScanOverlay({
   plate?: string | null;
   bbox?: [number, number, number, number];
 }) {
-  const [detected, setDetected] = useState(false);
+  const [renderedDetection, setRenderedDetection] = useState(
+    () => (bbox ? { bbox, plate } : null),
+  );
+  const [boxVisible, setBoxVisible] = useState(Boolean(bbox));
+  const [toastPlate, setToastPlate] = useState<string | null>(null);
+  const [toastVisible, setToastVisible] = useState(false);
+  const boxFadeTimer = useRef<number | null>(null);
+  const toastHideTimer = useRef<number | null>(null);
+  const toastRemoveTimer = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!detectionKey) return;
-    const timestamp = detectionKey.split('|')[0];
-    if (!isRecentDetection(timestamp)) return;
+    if (boxFadeTimer.current !== null) window.clearTimeout(boxFadeTimer.current);
+    if (bbox) {
+      setRenderedDetection({ bbox, plate });
+      setBoxVisible(true);
+      return;
+    }
 
-    setDetected(true);
-    const timeout = window.setTimeout(() => setDetected(false), DETECTION_FLASH_MS);
-    return () => window.clearTimeout(timeout);
-  }, [detectionKey]);
+    setBoxVisible(false);
+    boxFadeTimer.current = window.setTimeout(() => {
+      setRenderedDetection(null);
+      boxFadeTimer.current = null;
+    }, DETECTION_FADE_MS);
+    return () => {
+      if (boxFadeTimer.current !== null) window.clearTimeout(boxFadeTimer.current);
+    };
+  }, [bbox, plate]);
 
-  const boxStyle = bbox
+  useEffect(() => {
+    if (toastHideTimer.current !== null) window.clearTimeout(toastHideTimer.current);
+    if (toastRemoveTimer.current !== null) window.clearTimeout(toastRemoveTimer.current);
+
+    const timestamp = detectionKey?.split('|')[0];
+    if (!timestamp || !isRecentDetection(timestamp)) {
+      setToastVisible(false);
+      toastRemoveTimer.current = window.setTimeout(() => {
+        setToastPlate(null);
+        toastRemoveTimer.current = null;
+      }, DETECTION_FADE_MS);
+      return () => {
+        if (toastRemoveTimer.current !== null) window.clearTimeout(toastRemoveTimer.current);
+      };
+    }
+
+    setToastPlate(plate ?? '');
+    setToastVisible(true);
+    toastHideTimer.current = window.setTimeout(() => {
+      setToastVisible(false);
+      toastRemoveTimer.current = window.setTimeout(() => {
+        setToastPlate(null);
+        toastRemoveTimer.current = null;
+      }, DETECTION_FADE_MS);
+    }, DETECTION_FLASH_MS);
+    return () => {
+      if (toastHideTimer.current !== null) window.clearTimeout(toastHideTimer.current);
+      if (toastRemoveTimer.current !== null) window.clearTimeout(toastRemoveTimer.current);
+    };
+  }, [detectionKey, plate]);
+
+  const boxStyle = renderedDetection
     ? {
-        left: `${bbox[0]}%`,
-        top: `${bbox[1]}%`,
-        width: `${Math.max(0, bbox[2] - bbox[0])}%`,
-        height: `${Math.max(0, bbox[3] - bbox[1])}%`,
+        left: `${renderedDetection.bbox[0]}%`,
+        top: `${renderedDetection.bbox[1]}%`,
+        width: `${Math.max(0, renderedDetection.bbox[2] - renderedDetection.bbox[0])}%`,
+        height: `${Math.max(0, renderedDetection.bbox[3] - renderedDetection.bbox[1])}%`,
       }
     : undefined;
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
       {boxStyle && (
-        <div className="absolute rounded border-2 border-cyan-300 shadow-[0_0_14px_3px_rgba(103,232,249,0.8)] transition-all duration-150" style={boxStyle} />
+        <div
+          className={`absolute rounded border-2 border-cyan-300 shadow-[0_0_14px_3px_rgba(103,232,249,0.8)] transition-opacity duration-500 ease-out ${boxVisible ? 'opacity-100' : 'opacity-0'}`}
+          style={boxStyle}
+        />
       )}
       <div className="absolute rounded-md border border-emerald-300/60" style={roiStyle(roi)} />
-      {detected && (
-        <span className="absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-emerald-400/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-950 shadow-lg">
-          Plat {plate ? `${plate} ` : ''}terdeteksi
+      {toastPlate !== null && (
+        <span
+          className={`absolute left-1/2 top-3 -translate-x-1/2 rounded-full bg-emerald-400/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-950 shadow-lg transition-opacity duration-500 ease-out ${toastVisible ? 'opacity-100' : 'opacity-0'}`}
+        >
+          Plat {toastPlate ? `${toastPlate} ` : ''}terdeteksi
         </span>
       )}
     </div>

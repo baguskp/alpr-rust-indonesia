@@ -25,7 +25,10 @@ pub fn is_similar(left: &ImageHash, right: &ImageHash) -> bool {
 pub fn group_by_similarity<T: Clone>(items: &[(T, ImageHash)]) -> Vec<Vec<T>> {
     let mut groups: Vec<(ImageHash, Vec<T>)> = Vec::new();
     for (item, hash) in items {
-        if let Some((_, members)) = groups.iter_mut().find(|(representative, _)| is_similar(representative, hash)) {
+        if let Some((_, members)) = groups
+            .iter_mut()
+            .find(|(representative, _)| is_similar(representative, hash))
+        {
             members.push(item.clone());
         } else {
             groups.push((hash.clone(), vec![item.clone()]));
@@ -72,7 +75,11 @@ mod tests {
             (2, hash_image(&DynamicImage::ImageRgb8(changed))),
             (3, hash_image(&unrelated)),
         ]);
-        assert!(groups.iter().any(|group| group.contains(&1) && group.contains(&2)));
-        assert!(!groups.iter().any(|group| group.contains(&3) && group.len() > 1));
+        assert!(groups
+            .iter()
+            .any(|group| group.contains(&1) && group.contains(&2)));
+        assert!(!groups
+            .iter()
+            .any(|group| group.contains(&3) && group.len() > 1));
     }
 }

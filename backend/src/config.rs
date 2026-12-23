@@ -86,7 +86,10 @@ pub fn f32_var(name: &str, default: f32) -> f32 {
 
 pub fn bool_var(name: &str, default: bool) -> bool {
     match get(name) {
-        Some(v) => matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"),
+        Some(v) => matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
         None => default,
     }
 }

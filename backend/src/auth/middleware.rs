@@ -78,9 +78,8 @@ pub async fn auth_middleware(
     // Password default belum diganti: izinkan membaca (GET) + ganti password saja.
     if user.must_change_password {
         let path = parts.uri.path().to_string();
-        let may_write = parts.method == Method::GET
-            || path.ends_with("/password")
-            || path == "/api/auth/login";
+        let may_write =
+            parts.method == Method::GET || path.ends_with("/password") || path == "/api/auth/login";
 
         if !may_write {
             return Err(AppError::forbidden(

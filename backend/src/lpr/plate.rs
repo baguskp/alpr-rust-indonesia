@@ -204,9 +204,7 @@ pub fn normalize_plate_with(rule: &FormatRule, raw: &str) -> Option<String> {
     // Tie-break: kandidat yang lebih awal menang, sehingga kode wilayah 1 huruf
     // (B, D, F, L, ... mayoritas plat) dipilih saat ambigu secara statistik.
     let (_, repairs, prefix, digits) = best?;
-    let max_repairs = rule
-        .max_repairs
-        .unwrap_or(if n >= 6 { 1 } else { 0 });
+    let max_repairs = rule.max_repairs.unwrap_or(if n >= 6 { 1 } else { 0 });
     if repairs > max_repairs {
         return None;
     }
@@ -247,8 +245,6 @@ pub fn normalize_plate_with(rule: &FormatRule, raw: &str) -> Option<String> {
         None
     }
 }
-
-
 
 /// Seperti `normalize_plate`, tetapi mengizinkan `?` sebagai tanda "tidak yakin".
 /// `?` boleh menggantikan huruf (prefix/suffix) atau angka (blok tengah); posisi
@@ -304,7 +300,6 @@ pub fn normalize_plate_pattern_with(rule: &FormatRule, raw: &str) -> Option<Stri
     }
     None
 }
-
 
 /// Ganti karakter plat dengan `?` bila skor OCR karakter itu < `threshold`.
 /// Posisi & jumlah karakter tetap (layout tidak berubah); dipakai untuk kategori
@@ -425,19 +420,12 @@ mod tests {
     fn masks_uncertain_chars_keeping_length() {
         // raw "L 554 GE" (8 char) skor: L .99, sp, 5 .99, 5 .40, 4 .99, sp, G .80, E .80
         let scores = vec![0.99, 0.99, 0.99, 0.40, 0.99, 0.99, 0.80, 0.80];
-        let (masked, n) =
-            super::mask_uncertain_chars("L 554 GE", &scores, "L554GE", 0.70).unwrap();
+        let (masked, n) = super::mask_uncertain_chars("L 554 GE", &scores, "L554GE", 0.70).unwrap();
         assert_eq!((masked.as_str(), n), ("L5?4GE", 1));
         // pemetaan panjang beda -> None
         assert!(super::mask_uncertain_chars("L 554 GE", &scores[..4], "L554GE", 0.70).is_none());
         // skor seragam (FastALPR) -> dilewati
-        assert!(super::mask_uncertain_chars(
-            "L554GE",
-            &[0.58; 6],
-            "L554GE",
-            0.70
-        )
-        .is_none());
+        assert!(super::mask_uncertain_chars("L554GE", &[0.58; 6], "L554GE", 0.70).is_none());
         // semua di bawah ambang -> semua '?' -> pola tidak valid -> None
         assert!(super::mask_uncertain_chars("L554GE", &[0.2; 6], "L554GE", 0.70).is_none());
         // threshold 0 -> None
@@ -472,18 +460,36 @@ mod tests {
     #[test]
     fn custom_rule_can_be_configured() {
         // Contoh: PLATE_SUFFIX_MAX=2 -> "W 8770 KE" (2 huruf) lolos, 3 huruf tidak
-        let rule = FormatRule { suffix_max: 2, ..FormatRule::default() };
-        assert_eq!(normalize_plate_with(&rule, "W 8770 KE").as_deref(), Some("W8770KE"));
+        let rule = FormatRule {
+            suffix_max: 2,
+            ..FormatRule::default()
+        };
+        assert_eq!(
+            normalize_plate_with(&rule, "W 8770 KE").as_deref(),
+            Some("W8770KE")
+        );
         assert!(normalize_plate_with(&rule, "B 1234 XYZ").is_none());
 
         // Contoh: PLATE_REQUIRE_DIGITS=false -> teks tanpa angka ikut lolos
-        let lax = FormatRule { require_digits: false, ..FormatRule::default() };
+        let lax = FormatRule {
+            require_digits: false,
+            ..FormatRule::default()
+        };
         assert!(normalize_plate_with(&FormatRule::default(), "Trucks").is_none());
-        assert_eq!(normalize_plate_with(&lax, "Trucks").as_deref(), Some("TRUCKS"));
+        assert_eq!(
+            normalize_plate_with(&lax, "Trucks").as_deref(),
+            Some("TRUCKS")
+        );
 
         // Contoh: PLATE_MIN_LEN=4 -> plat 3 karakter ditolak
-        let min4 = FormatRule { min_len: 4, ..FormatRule::default() };
-        assert_eq!(normalize_plate_with(&FormatRule::default(), "B 1 A").as_deref(), Some("B1A"));
+        let min4 = FormatRule {
+            min_len: 4,
+            ..FormatRule::default()
+        };
+        assert_eq!(
+            normalize_plate_with(&FormatRule::default(), "B 1 A").as_deref(),
+            Some("B1A")
+        );
         assert!(normalize_plate_with(&min4, "B 1 A").is_none());
     }
 
@@ -500,7 +506,6 @@ mod tests {
         assert!(norm("TruckScale").is_none());
         assert!(norm("TRUCKS").is_none());
     }
-
 }
 
 /// Terapkan kamus koreksi hasil belajar (bacaan OCR salah -> plat benar).

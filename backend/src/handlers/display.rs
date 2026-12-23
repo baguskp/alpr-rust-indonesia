@@ -4,9 +4,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use tokio::fs;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
+use tokio::fs;
 
 use crate::{display_groups::resolve_public_group, error::AppError, state::AppState};
 
@@ -74,13 +74,16 @@ pub async fn get_display_image(
     Query(query): Query<DisplayQuery>,
 ) -> Result<Response, AppError> {
     authorize_group(&state, &slug, &query.token).await?;
-    let safe = crate::validation::validate_snapshot_filename(&filename)
-        .map_err(AppError::bad_request)?;
+    let safe =
+        crate::validation::validate_snapshot_filename(&filename).map_err(AppError::bad_request)?;
     let bytes = fs::read(std::path::Path::new(&state.snapshot_dir).join(safe))
         .await
         .map_err(|_| AppError::not_found("Gambar tidak ditemukan"))?;
     Ok((
-        [(header::CONTENT_TYPE, "image/webp"), (header::CACHE_CONTROL, "private, no-store")],
+        [
+            (header::CONTENT_TYPE, "image/webp"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
         bytes,
     )
         .into_response())
@@ -104,7 +107,19 @@ pub async fn get_display_events(
 
     let mut recent: Vec<(String, DateTime<Utc>)> = Vec::new();
     let mut events = Vec::new();
-    for (id, plate_read_id, plate, confidence, status, camera_id, camera_name, crop_path, snapshot_path, timestamp) in rows {
+    for (
+        id,
+        plate_read_id,
+        plate,
+        confidence,
+        status,
+        camera_id,
+        camera_name,
+        crop_path,
+        snapshot_path,
+        timestamp,
+    ) in rows
+    {
         if recent.iter().any(|(seen, at)| {
             seen == &plate && timestamp.signed_duration_since(*at).abs() <= Duration::seconds(30)
         }) {
@@ -125,7 +140,18 @@ pub async fn get_display_events(
         } else {
             Vec::new()
         };
-        events.push(DisplayEvent { id, plate, confidence, detection_status: status, camera_id, camera_name, crop_path, snapshot_path, second_opinions, timestamp });
+        events.push(DisplayEvent {
+            id,
+            plate,
+            confidence,
+            detection_status: status,
+            camera_id,
+            camera_name,
+            crop_path,
+            snapshot_path,
+            second_opinions,
+            timestamp,
+        });
         if events.len() >= limit as usize {
             break;
         }

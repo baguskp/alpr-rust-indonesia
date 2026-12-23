@@ -1,14 +1,14 @@
-mod detection;
 mod batch;
 pub mod benchmark;
+mod detection;
 pub mod fastalpr;
 pub mod model_profile;
 mod pipeline;
 pub mod plate;
 mod recognition;
-pub mod similarity;
-pub mod services;
 pub mod second_opinion;
+pub mod services;
+pub mod similarity;
 pub mod system;
 mod tracker;
 pub mod utils;

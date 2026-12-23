@@ -62,7 +62,11 @@ fn validate_payload(payload: &CameraPayload) -> Result<(), AppError> {
             ));
         }
     }
-    if let Some(zones) = payload.exclude_zones.as_deref().filter(|z| !z.trim().is_empty()) {
+    if let Some(zones) = payload
+        .exclude_zones
+        .as_deref()
+        .filter(|z| !z.trim().is_empty())
+    {
         if crate::models::Roi::parse_list(zones).is_empty() {
             return Err(AppError::bad_request(
                 "Area dikecualikan harus 'x1,y1,x2,y2' persen, dipisah ';'",
@@ -213,7 +217,9 @@ pub async fn create_camera(
         None => {
             let (_, from_url) = crate::camera_auth::split_credentials(payload.rtsp_url.trim());
             match from_url {
-                Some(creds) => crate::camera_auth::compose_url(&clean_url, &creds.username, &creds.password),
+                Some(creds) => {
+                    crate::camera_auth::compose_url(&clean_url, &creds.username, &creds.password)
+                }
                 None => clean_url.clone(),
             }
         }
@@ -286,7 +292,8 @@ pub async fn update_camera(
     .await
     .map_err(|e| AppError::internal(e.to_string()))?;
 
-    let existing = existing.ok_or_else(|| AppError::not_found(format!("Kamera {} tidak ditemukan", id)))?;
+    let existing =
+        existing.ok_or_else(|| AppError::not_found(format!("Kamera {} tidak ditemukan", id)))?;
 
     let (clean_url, auth_enc) = prepare_payload(&payload, &state.encryption_key)?;
 
@@ -296,7 +303,12 @@ pub async fn update_camera(
         .as_deref()
         .map(str::trim)
         .filter(|v| !v.is_empty())
-        .map(|user| (user.to_string(), payload.password.clone().unwrap_or_default()));
+        .map(|user| {
+            (
+                user.to_string(),
+                payload.password.clone().unwrap_or_default(),
+            )
+        });
 
     let creds = creds_from_payload.or_else(|| {
         crate::camera_auth::stored_credentials(
@@ -392,7 +404,10 @@ pub async fn delete_camera(
 
     if deleted.rows_affected() == 0 {
         tx.rollback().await.ok();
-        return Err(AppError::not_found(format!("Kamera {} tidak ditemukan", id)));
+        return Err(AppError::not_found(format!(
+            "Kamera {} tidak ditemukan",
+            id
+        )));
     }
     tx.commit()
         .await

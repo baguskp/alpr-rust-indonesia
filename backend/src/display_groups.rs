@@ -1,7 +1,10 @@
 use sha2::{Digest, Sha256};
 use sqlx::{Pool, Sqlite};
 
-use crate::{error::AppError, models::{CameraGroup, PlateRead}};
+use crate::{
+    error::AppError,
+    models::{CameraGroup, PlateRead},
+};
 
 pub fn generate_display_token() -> String {
     let bytes: [u8; 32] = rand::random();
@@ -11,6 +14,10 @@ pub fn generate_display_token() -> String {
 pub fn hash_display_token(token: &str) -> String {
     let digest = Sha256::digest(token.as_bytes());
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub fn display_url(slug: &str, token: &str) -> String {
+    format!("/display/group/{slug}?token={token}")
 }
 
 pub fn verify_display_token(token: &str, expected_hash: &str) -> bool {
@@ -40,9 +47,9 @@ pub fn validate_group_slug(slug: &str) -> Result<String, AppError> {
     let value = slug.trim().to_ascii_lowercase();
     if value.is_empty()
         || value.len() > 80
-        || !value
-            .chars()
-            .all(|character| character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-')
+        || !value.chars().all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '-'
+        })
         || value.starts_with('-')
         || value.ends_with('-')
     {
@@ -57,7 +64,9 @@ pub async fn record_group_display_events(
     db: &Pool<Sqlite>,
     read: &PlateRead,
 ) -> Result<(), AppError> {
-    let Some(camera_id) = read.camera_id else { return Ok(()) };
+    let Some(camera_id) = read.camera_id else {
+        return Ok(());
+    };
     let groups: Vec<i64> = sqlx::query_scalar(
         "SELECT group_id FROM camera_group_members gm JOIN camera_groups g ON g.id = gm.group_id WHERE gm.camera_id = ? AND g.enabled = 1",
     )
@@ -75,7 +84,9 @@ pub async fn record_group_display_events(
         .fetch_optional(db)
         .await
         .map_err(|error| AppError::internal(error.to_string()))?;
-        if duplicate.is_some() { continue; }
+        if duplicate.is_some() {
+            continue;
+        }
         sqlx::query(
             "INSERT INTO group_display_events (group_id, plate_read_id, plate, camera_id, confidence, detection_status, crop_path, occurred_at, dedupe_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
@@ -145,5 +156,13 @@ mod tests {
         assert_eq!(validate_group_slug("Timbangan-1").unwrap(), "timbangan-1");
         assert!(validate_group_slug("../secret").is_err());
         assert!(validate_group_slug("-").is_err());
+    }
+
+    #[test]
+    fn builds_stable_display_url_from_slug_and_token() {
+        assert_eq!(
+            display_url("timbangan-1", "token-abc"),
+            "/display/group/timbangan-1?token=token-abc"
+        );
     }
 }

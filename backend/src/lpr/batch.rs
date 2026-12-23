@@ -259,24 +259,12 @@ mod tests {
     fn selects_the_sharper_frame_when_plate_support_ties() {
         let at = Instant::now();
         let mut batch = PlateBatch::new(
-            BatchEntry::with_quality(
-                "B1234CD",
-                0.80,
-                BBox::new(10.0, 10.0, 50.0, 25.0),
-                0.20,
-                1,
-            ),
+            BatchEntry::with_quality("B1234CD", 0.80, BBox::new(10.0, 10.0, 50.0, 25.0), 0.20, 1),
             at,
             Duration::from_secs(20),
         );
         assert!(batch.try_add(
-            BatchEntry::with_quality(
-                "B1234CD",
-                0.70,
-                BBox::new(11.0, 10.0, 51.0, 25.0),
-                0.95,
-                2,
-            ),
+            BatchEntry::with_quality("B1234CD", 0.70, BBox::new(11.0, 10.0, 51.0, 25.0), 0.95, 2,),
             at + Duration::from_secs(1),
         ));
 

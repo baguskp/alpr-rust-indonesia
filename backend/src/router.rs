@@ -86,13 +86,11 @@ pub fn build_router(state: AppState) -> Router {
         ));
 
     let admin_routes = OpenApiRouter::new()
-        .routes(routes!(
-            handlers::start_backup_export,
-            handlers::backup_status,
-            handlers::download_backup,
-            handlers::validate_backup,
-            handlers::restore_configuration
-        ))
+        .routes(routes!(handlers::start_backup_export))
+        .routes(routes!(handlers::backup_status))
+        .routes(routes!(handlers::download_backup))
+        .routes(routes!(handlers::validate_backup))
+        .routes(routes!(handlers::restore_configuration))
         .routes(routes!(
             handlers::create_user,
             handlers::delete_user,

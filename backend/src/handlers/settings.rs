@@ -163,8 +163,8 @@ pub async fn update_min_confidence(
     Extension(_user): Extension<User>,
     Json(payload): Json<UpdateMinConfidencePayload>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let min_confidence =
-        crate::validation::validate_confidence(payload.min_confidence).map_err(AppError::bad_request)?;
+    let min_confidence = crate::validation::validate_confidence(payload.min_confidence)
+        .map_err(AppError::bad_request)?;
 
     update_db_setting(
         &state.db,
@@ -246,7 +246,12 @@ pub async fn update_gate_enabled(
     Extension(_user): Extension<User>,
     Json(payload): Json<GateEnabledPayload>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    update_db_setting(&state.db, "gate_enabled", Some(payload.gate_enabled.to_string())).await?;
+    update_db_setting(
+        &state.db,
+        "gate_enabled",
+        Some(payload.gate_enabled.to_string()),
+    )
+    .await?;
 
     state
         .pipeline_config_tx
@@ -254,7 +259,11 @@ pub async fn update_gate_enabled(
 
     tracing::info!(
         "[GATE] trigger {}",
-        if payload.gate_enabled { "diaktifkan" } else { "dimatikan" }
+        if payload.gate_enabled {
+            "diaktifkan"
+        } else {
+            "dimatikan"
+        }
     );
 
     Ok(Json(
@@ -299,7 +308,12 @@ pub async fn update_webhook_enabled(
     Extension(_user): Extension<User>,
     Json(payload): Json<WebhookEnabledPayload>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    update_db_setting(&state.db, "webhook_enabled", Some(payload.webhook_enabled.to_string())).await?;
+    update_db_setting(
+        &state.db,
+        "webhook_enabled",
+        Some(payload.webhook_enabled.to_string()),
+    )
+    .await?;
 
     state
         .pipeline_config_tx
@@ -307,7 +321,11 @@ pub async fn update_webhook_enabled(
 
     tracing::info!(
         "[WEBHOOK] trigger {}",
-        if payload.webhook_enabled { "diaktifkan" } else { "dimatikan" }
+        if payload.webhook_enabled {
+            "diaktifkan"
+        } else {
+            "dimatikan"
+        }
     );
 
     Ok(Json(
@@ -358,7 +376,11 @@ pub async fn update_upscale_enabled(
     crate::config::set_override("UPSCALE_ENABLED", Some(&value));
     tracing::info!(
         "[UPSCALE] enhanced crop {}",
-        if payload.upscale_enabled { "diaktifkan" } else { "dimatikan" }
+        if payload.upscale_enabled {
+            "diaktifkan"
+        } else {
+            "dimatikan"
+        }
     );
     Ok(Json(serde_json::json!({
         "status": "success",

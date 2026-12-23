@@ -199,7 +199,10 @@ async fn load_saved_action(state: &AppState, id: i64) -> Result<SavedAction, App
 
     let Some((name, method, url, auth_type, auth_data_raw, headers_raw, body_template, kind)) = row
     else {
-        return Err(AppError::not_found(format!("Action {} tidak ditemukan", id)));
+        return Err(AppError::not_found(format!(
+            "Action {} tidak ditemukan",
+            id
+        )));
     };
 
     let auth_data = match auth_data_raw.as_deref().filter(|s| !s.is_empty()) {
@@ -324,8 +327,19 @@ pub async fn test_saved_action_history(
     let is_telegram = action.url.contains("api.telegram.org");
     let mut results = Vec::with_capacity(total);
 
-    for (index, (plate_read_id, plate, camera_id, confidence, crop, timestamp, camera_name, detection_status)) in
-        rows.into_iter().enumerate()
+    for (
+        index,
+        (
+            plate_read_id,
+            plate,
+            camera_id,
+            confidence,
+            crop,
+            timestamp,
+            camera_name,
+            detection_status,
+        ),
+    ) in rows.into_iter().enumerate()
     {
         let crop_path = crop.as_deref().map(|name| {
             let filename = std::path::Path::new(name)
@@ -482,9 +496,7 @@ pub async fn get_custom_actions(
             method: row.method,
             url: row.url,
             auth_type: row.auth_type,
-            headers: row
-                .headers
-                .and_then(|h| serde_json::from_str(&h).ok()),
+            headers: row.headers.and_then(|h| serde_json::from_str(&h).ok()),
             body_template: row.body_template,
             delay_seconds: row.delay_seconds,
             kind: row.kind,
@@ -593,9 +605,7 @@ pub async fn update_custom_action(
     let delay = crate::validation::validate_delay(payload.delay_seconds.unwrap_or(0))
         .map_err(AppError::bad_request)?;
 
-    let updated = sqlx::query_as::<_, (
-        i64, String, String, String, String, Option<String>, bool,
-    )>(
+    let updated = sqlx::query_as::<_, (i64, String, String, String, String, Option<String>, bool)>(
         r#"
         UPDATE custom_actions
         SET name = ?, method = ?, url = ?, auth_type = ?,
@@ -668,17 +678,21 @@ pub async fn set_custom_action_enabled(
     Path(id): Path<i64>,
     Json(payload): Json<SetActionEnabledPayload>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let updated: Option<i64> = sqlx::query_scalar(
-        "UPDATE custom_actions SET enabled = ? WHERE id = ? RETURNING id",
-    )
-    .bind(payload.enabled)
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
+    let updated: Option<i64> =
+        sqlx::query_scalar("UPDATE custom_actions SET enabled = ? WHERE id = ? RETURNING id")
+            .bind(payload.enabled)
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
 
     if updated.is_none() {
-        return Err(AppError::not_found(format!("Action {} tidak ditemukan", id)));
+        return Err(AppError::not_found(format!(
+            "Action {} tidak ditemukan",
+            id
+        )));
     }
-    Ok(Json(serde_json::json!({ "id": id, "enabled": payload.enabled })))
+    Ok(Json(
+        serde_json::json!({ "id": id, "enabled": payload.enabled }),
+    ))
 }

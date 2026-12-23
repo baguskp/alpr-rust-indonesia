@@ -18,15 +18,60 @@ struct Knob {
 }
 
 const KNOBS: &[Knob] = &[
-    Knob { key: "PLATE_DETECTOR_CONF", default: 0.45, min: 0.05, max: 0.95 },
-    Knob { key: "PLATE_MIN_VOTES", default: 2.0, min: 1.0, max: 5.0 },
-    Knob { key: "PLATE_VOTE_WINDOW_SECS", default: 5.0, min: 2.0, max: 30.0 },
-    Knob { key: "PLATE_DEBOUNCE_SECS", default: 30.0, min: 5.0, max: 300.0 },
-    Knob { key: "PLATE_PASS_WINDOW_SECS", default: 12.0, min: 3.0, max: 60.0 },
-    Knob { key: "PLATE_MIN_LEN", default: 3.0, min: 3.0, max: 8.0 },
-    Knob { key: "PLATE_MIN_WIDTH_PX", default: 0.0, min: 0.0, max: 200.0 },
-    Knob { key: "PLATE_UNCERTAIN_CHAR_SCORE", default: 0.7, min: 0.0, max: 0.95 },
-    Knob { key: "UNCONFIRMED_MIN_CONFIDENCE", default: 0.85, min: 0.5, max: 0.99 },
+    Knob {
+        key: "PLATE_DETECTOR_CONF",
+        default: 0.45,
+        min: 0.05,
+        max: 0.95,
+    },
+    Knob {
+        key: "PLATE_MIN_VOTES",
+        default: 2.0,
+        min: 1.0,
+        max: 5.0,
+    },
+    Knob {
+        key: "PLATE_VOTE_WINDOW_SECS",
+        default: 5.0,
+        min: 2.0,
+        max: 30.0,
+    },
+    Knob {
+        key: "PLATE_DEBOUNCE_SECS",
+        default: 30.0,
+        min: 5.0,
+        max: 300.0,
+    },
+    Knob {
+        key: "PLATE_PASS_WINDOW_SECS",
+        default: 12.0,
+        min: 3.0,
+        max: 60.0,
+    },
+    Knob {
+        key: "PLATE_MIN_LEN",
+        default: 3.0,
+        min: 3.0,
+        max: 8.0,
+    },
+    Knob {
+        key: "PLATE_MIN_WIDTH_PX",
+        default: 0.0,
+        min: 0.0,
+        max: 200.0,
+    },
+    Knob {
+        key: "PLATE_UNCERTAIN_CHAR_SCORE",
+        default: 0.7,
+        min: 0.0,
+        max: 0.95,
+    },
+    Knob {
+        key: "UNCONFIRMED_MIN_CONFIDENCE",
+        default: 0.85,
+        min: 0.5,
+        max: 0.99,
+    },
 ];
 
 const BOOL_KNOBS: &[&str] = &[
@@ -110,7 +155,11 @@ pub async fn update_tuning(
             let flag = value
                 .as_bool()
                 .ok_or_else(|| AppError::bad_request(format!("{key} harus true/false")))?;
-            if flag { "1".to_string() } else { "0".to_string() }
+            if flag {
+                "1".to_string()
+            } else {
+                "0".to_string()
+            }
         } else {
             return Err(AppError::bad_request(format!(
                 "parameter '{key}' tidak boleh diubah dari panel ini"
