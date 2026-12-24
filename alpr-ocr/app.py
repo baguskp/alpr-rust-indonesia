@@ -13,7 +13,13 @@ import os
 import cv2
 import numpy as np
 from fast_alpr import ALPR
-from rectify import select_candidate, validate_points, warp_candidate
+from rectify import (
+    candidate_is_safe,
+    select_candidate,
+    validate_points,
+    warp_candidate,
+    warped_quality_ok,
+)
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from upscale import MAX_INPUT_BYTES, get_upscaler, validate_image_bytes
@@ -141,8 +147,18 @@ async def rectify(request: Request):
             selected = select_candidate(img)
             if selected is None:
                 raise HTTPException(status_code=422, detail="Plate quadrilateral not found with confidence")
+            if not candidate_is_safe(selected.points, img.shape[1], img.shape[0]):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Plate quadrilateral depends on the crop boundary",
+                )
             warped, ordered, score = warp_candidate(img, selected.points)
             score = selected.score
+            if not warped_quality_ok(warped):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Rectified crop quality is too low",
+                )
             method = "perspective"
     except HTTPException:
         raise

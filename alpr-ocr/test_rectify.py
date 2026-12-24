@@ -2,7 +2,14 @@ import unittest
 
 import cv2
 import numpy as np
-from rectify import order_points, select_candidate, validate_points, warp_candidate
+from rectify import (
+    candidate_is_safe,
+    order_points,
+    select_candidate,
+    validate_points,
+    warp_candidate,
+    warped_quality_ok,
+)
 
 
 class RectifyGeometryTest(unittest.TestCase):
@@ -95,6 +102,22 @@ class RectifyGeometryTest(unittest.TestCase):
         self.assertEqual(ordered.shape, (4, 2))
         self.assertEqual(warped.shape[0], 60)
         self.assertEqual(warped.shape[1], 180)
+
+    def test_automatic_candidate_touching_crop_boundary_is_not_safe(self):
+        self.assertFalse(
+            candidate_is_safe(
+                [[0, 20], [200, 20], [200, 80], [0, 80]], width=240, height=120
+            )
+        )
+        self.assertTrue(
+            candidate_is_safe(
+                [[20, 20], [200, 20], [200, 80], [20, 80]], width=240, height=120
+            )
+        )
+
+    def test_warped_quality_gate_rejects_flat_output(self):
+        flat = np.full((40, 120, 3), 128, dtype=np.uint8)
+        self.assertFalse(warped_quality_ok(flat))
 
     def test_automatic_selection_rejects_blank_image(self):
         self.assertIsNone(select_candidate(np.zeros((120, 240, 3), dtype=np.uint8)))

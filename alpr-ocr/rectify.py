@@ -185,6 +185,34 @@ def select_candidate(image: np.ndarray) -> RectifyCandidate | None:
     return best
 
 
+def candidate_is_safe(
+    points: np.ndarray | list[list[float]], width: int, height: int, margin: float = 2.0
+) -> bool:
+    """Reject automatic quads that depend on pixels outside the source crop."""
+    raw = np.asarray(points, dtype=np.float32)
+    if raw.shape != (4, 2) or not np.isfinite(raw).all():
+        return False
+    boundary = min(float(width), float(height)) * 0.02
+    margin = max(float(margin), boundary)
+    return bool(
+        (raw[:, 0] > margin).all()
+        and (raw[:, 1] > margin).all()
+        and (raw[:, 0] < width - margin).all()
+        and (raw[:, 1] < height - margin).all()
+    )
+
+
+def warped_quality_ok(warped: np.ndarray) -> bool:
+    """Keep geometrically valid but unusable blank/degenerate outputs out of evidence."""
+    if warped.ndim != 3 or warped.shape[0] < 24 or warped.shape[1] < 64:
+        return False
+    aspect = warped.shape[1] / float(warped.shape[0])
+    if not 1.5 <= aspect <= 12.0:
+        return False
+    gray = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
+    return float(gray.std()) >= 3.0
+
+
 def warp_candidate(
     image: np.ndarray,
     points: np.ndarray | list[list[float]],

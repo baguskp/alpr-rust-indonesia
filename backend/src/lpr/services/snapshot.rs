@@ -107,6 +107,62 @@ pub async fn save_crop(
     .flatten()
 }
 
+fn expanded_crop_bounds(
+    bbox: (f32, f32, f32, f32),
+    frame_width: u32,
+    frame_height: u32,
+    padding: f32,
+) -> Option<(u32, u32, u32, u32)> {
+    if frame_width == 0 || frame_height == 0 || !padding.is_finite() || padding < 0.0 {
+        return None;
+    }
+    let (x1, y1, x2, y2) = bbox;
+    if ![x1, y1, x2, y2].iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let left = x1.min(x2) - padding;
+    let top = y1.min(y2) - padding;
+    let right = x1.max(x2) + padding;
+    let bottom = y1.max(y2) + padding;
+    let left = left.floor().max(0.0).min(frame_width as f32) as u32;
+    let top = top.floor().max(0.0).min(frame_height as f32) as u32;
+    let right = right.ceil().max(0.0).min(frame_width as f32) as u32;
+    let bottom = bottom.ceil().max(0.0).min(frame_height as f32) as u32;
+    (right > left && bottom > top).then_some((left, top, right, bottom))
+}
+
+fn encode_expanded_crop(
+    frame: &VideoFrame,
+    bbox: (f32, f32, f32, f32),
+    padding: f32,
+) -> Result<Vec<u8>, String> {
+    let (x1, y1, x2, y2) = expanded_crop_bounds(bbox, frame.width, frame.height, padding)
+        .ok_or_else(|| "ukuran recrop tidak valid".to_string())?;
+    let map = frame
+        .buffer
+        .map_readable()
+        .map_err(|error| format!("gagal membaca frame: {error}"))?;
+    let image_buffer = ImageBuffer::<Rgb<u8>, Vec<u8>>::from_raw(
+        frame.width,
+        frame.height,
+        map.as_slice().to_vec(),
+    )
+    .ok_or_else(|| "buffer frame tidak sesuai dimensinya".to_string())?;
+    let crop_width = x2 - x1;
+    let crop_height = y2 - y1;
+    let upscale = crate::config::u32_var("SNAPSHOT_CROP_UPSCALE", 3).clamp(1, 8);
+    let crop = DynamicImage::ImageRgb8(image_buffer)
+        .crop_imm(x1, y1, crop_width, crop_height)
+        .resize(
+            crop_width * upscale,
+            crop_height * upscale,
+            image::imageops::FilterType::Lanczos3,
+        );
+    let encoder = Encoder::from_image(&crop).map_err(|error| error.to_string())?;
+    let quality = crate::config::f32_var("SNAPSHOT_CROP_QUALITY", 85.0).clamp(20.0, 95.0);
+    Ok(encoder.encode(quality).to_vec())
+}
+
 /// Buat crop turunan Real-ESRGAN untuk review visual.
 ///
 /// File crop asli tidak pernah ditimpa dan kegagalan sidecar tidak menggagalkan
@@ -223,21 +279,10 @@ pub struct RectifyBytesResult {
     pub source_height: Option<i64>,
 }
 
-/// Buat hasil perspective correction di memori agar caller dapat memilih nama file turunan.
-pub async fn rectify_crop_bytes_on_demand(
-    crop_path: Option<&str>,
-    snapshot_dir: &str,
+async fn rectify_bytes_on_demand(
+    input: Vec<u8>,
     points: Option<&[[f32; 2]; 4]>,
 ) -> Result<RectifyBytesResult, RectifyFailure> {
-    let crop_name =
-        crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
-    let source_name = Path::new(crop_name)
-        .file_name()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| RectifyFailure::Service("nama crop tidak valid".to_string()))?;
-    let input = tokio::fs::read(Path::new(snapshot_dir).join(source_name))
-        .await
-        .map_err(|error| RectifyFailure::Service(error.to_string()))?;
     if input.is_empty() || input.len() > 8 * 1024 * 1024 {
         return Err(RectifyFailure::Service(
             "ukuran crop tidak valid".to_string(),
@@ -319,6 +364,24 @@ pub async fn rectify_crop_bytes_on_demand(
     })
 }
 
+/// Buat hasil perspective correction di memori agar caller dapat memilih nama file turunan.
+pub async fn rectify_crop_bytes_on_demand(
+    crop_path: Option<&str>,
+    snapshot_dir: &str,
+    points: Option<&[[f32; 2]; 4]>,
+) -> Result<RectifyBytesResult, RectifyFailure> {
+    let crop_name =
+        crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
+    let source_name = Path::new(crop_name)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| RectifyFailure::Service("nama crop tidak valid".to_string()))?;
+    let input = tokio::fs::read(Path::new(snapshot_dir).join(source_name))
+        .await
+        .map_err(|error| RectifyFailure::Service(error.to_string()))?;
+    rectify_bytes_on_demand(input, points).await
+}
+
 /// Buat crop turunan dengan perspective correction untuk review operator.
 pub async fn rectify_crop_on_demand(
     crop_path: Option<&str>,
@@ -348,9 +411,56 @@ pub async fn rectify_crop_on_demand(
     })
 }
 
+/// Retry rectification from a larger crop made directly from the source frame.
+/// This recovers context lost by the small evidence crop without changing OCR input.
+pub async fn rectify_frame_region_on_demand(
+    frame: &VideoFrame,
+    bbox: (f32, f32, f32, f32),
+    crop_path: Option<&str>,
+    snapshot_dir: &str,
+) -> Result<RectifyResult, RectifyFailure> {
+    let crop_name =
+        crop_path.ok_or_else(|| RectifyFailure::Service("crop tidak tersedia".to_string()))?;
+    let source_name = Path::new(crop_name)
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| RectifyFailure::Service("nama crop tidak valid".to_string()))?;
+    let bbox_width = (bbox.2 - bbox.0).abs();
+    let bbox_height = (bbox.3 - bbox.1).abs();
+    let padding = (bbox_width.max(bbox_height) * 0.35).clamp(24.0, 96.0);
+    let frame = frame.clone();
+    let input = tokio::task::spawn_blocking(move || encode_expanded_crop(&frame, bbox, padding))
+        .await
+        .map_err(|error| RectifyFailure::Service(error.to_string()))?
+        .map_err(RectifyFailure::Service)?;
+    let result = rectify_bytes_on_demand(input, None).await?;
+    let stem = Path::new(source_name)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| RectifyFailure::Service("nama crop tidak valid".to_string()))?;
+    let filename = format!("{stem}_rectified.webp");
+    tokio::fs::write(Path::new(snapshot_dir).join(&filename), &result.bytes)
+        .await
+        .map_err(|error| RectifyFailure::Service(error.to_string()))?;
+    Ok(RectifyResult {
+        filename,
+        method: result.method,
+        score: result.score,
+        points: result.points,
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::RectifyResult;
+    use super::{expanded_crop_bounds, RectifyResult};
+
+    #[test]
+    fn expanded_recrop_grows_bbox_and_clamps_to_frame() {
+        assert_eq!(
+            expanded_crop_bounds((5.0, 8.0, 40.0, 30.0), 100, 80, 20.0),
+            Some((0, 0, 60, 50))
+        );
+    }
 
     #[test]
     fn rectify_metadata_keeps_filename_compatible_and_allows_optional_fields() {

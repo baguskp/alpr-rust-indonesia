@@ -1165,6 +1165,51 @@ pub fn start_lpr_system(
                                                 );
                                                 Some(result.filename)
                                             }
+                                            Err(original_error)
+                                                if matches!(
+                                                    &original_error,
+                                                    snapshot::RectifyFailure::Geometry(_)
+                                                ) =>
+                                            {
+                                                // A geometry/quality rejection can benefit from
+                                                // context that the small evidence crop discarded.
+                                                crate::metrics::on_rectify_attempt(
+                                                    event_for_db.camera_id,
+                                                );
+                                                match snapshot::rectify_frame_region_on_demand(
+                                                    &event_for_db.frame,
+                                                    event_for_db.bbox,
+                                                    plate_read.plate_crop_original.as_deref(),
+                                                    &snapshot_dir,
+                                                )
+                                                .await
+                                                {
+                                                    Ok(result) => {
+                                                        crate::metrics::on_rectify_success(
+                                                            event_for_db.camera_id,
+                                                        );
+                                                        Some(result.filename)
+                                                    }
+                                                    Err(error) => {
+                                                        let message = error.to_string();
+                                                        if message.contains("timeout") {
+                                                            crate::metrics::on_rectify_timeout(
+                                                                event_for_db.camera_id,
+                                                            );
+                                                        } else {
+                                                            crate::metrics::on_rectify_rejected(
+                                                                event_for_db.camera_id,
+                                                            );
+                                                        }
+                                                        tracing::debug!(
+                                                            "[RECTIFY] original crop rejected ({:?}); full-frame recrop failed ({:?}); using original",
+                                                            original_error,
+                                                            error
+                                                        );
+                                                        None
+                                                    }
+                                                }
+                                            }
                                             Err(error) => {
                                                 let message = error.to_string();
                                                 if message.contains("timeout") {
