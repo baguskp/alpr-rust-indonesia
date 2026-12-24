@@ -47,6 +47,7 @@ type Tuning = {
   NOTIFY_TZ_OFFSET_HOURS: number;
   RECTIFY_ENABLED: boolean;
   WEBHOOK_ALLOW_PRIVATE: boolean;
+  defaults: Record<string, number | boolean>;
 };
 
 const QUERY_KEY = ['tuning'];
@@ -58,6 +59,7 @@ function Row({
   hint,
   value,
   display,
+  defaultValue,
   min,
   max,
   step,
@@ -67,6 +69,7 @@ function Row({
   hint: string;
   value: number;
   display: string;
+  defaultValue?: number | boolean;
   min: number;
   max: number;
   step: number;
@@ -78,9 +81,19 @@ function Row({
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <Label>{label}</Label>
-        <span className="font-mono rounded bg-muted px-2 py-0.5 text-sm">{display}</span>
+        <div className="flex items-center gap-2">
+          {defaultValue !== undefined && (
+            <span
+              className="text-[11px] text-muted-foreground"
+              title="Nilai default pabrik"
+            >
+              default {String(defaultValue)}
+            </span>
+          )}
+          <span className="font-mono rounded bg-muted px-2 py-0.5 text-sm">{display}</span>
+        </div>
       </div>
       <Slider
         value={[local]}
@@ -175,6 +188,7 @@ export default function TuningSettings() {
           label="Ruang tambahan crop bukti (piksel)"
           display={`${data.SNAPSHOT_CROP_PADDING} px`}
           value={data.SNAPSHOT_CROP_PADDING}
+          defaultValue={data.defaults?.SNAPSHOT_CROP_PADDING}
           min={0}
           max={40}
           step={1}
@@ -186,6 +200,7 @@ export default function TuningSettings() {
           label="Panjang minimal plat"
           display={`${data.PLATE_MIN_LEN} karakter`}
           value={data.PLATE_MIN_LEN}
+          defaultValue={data.defaults?.PLATE_MIN_LEN}
           min={3}
           max={8}
           step={1}
@@ -197,6 +212,7 @@ export default function TuningSettings() {
           label="Lebar minimal plat di frame (piksel)"
           display={`${data.PLATE_MIN_WIDTH_PX} px`}
           value={data.PLATE_MIN_WIDTH_PX}
+          defaultValue={data.defaults?.PLATE_MIN_WIDTH_PX}
           min={0}
           max={200}
           step={5}
@@ -212,6 +228,7 @@ export default function TuningSettings() {
               : 'nonaktif'
           }
           value={data.PLATE_UNCERTAIN_CHAR_SCORE}
+          defaultValue={data.defaults?.PLATE_UNCERTAIN_CHAR_SCORE}
           min={0}
           max={0.95}
           step={0.05}
@@ -223,6 +240,7 @@ export default function TuningSettings() {
           label="Kepekaan mendeteksi plat"
           display={`${Math.round(data.PLATE_DETECTOR_CONF * 100)}%`}
           value={data.PLATE_DETECTOR_CONF}
+          defaultValue={data.defaults?.PLATE_DETECTOR_CONF}
           min={0.05}
           max={0.95}
           step={0.05}
@@ -234,6 +252,7 @@ export default function TuningSettings() {
           label="Plat harus terbaca sama minimal"
           display={`${data.PLATE_MIN_VOTES} kali`}
           value={data.PLATE_MIN_VOTES}
+          defaultValue={data.defaults?.PLATE_MIN_VOTES}
           min={1}
           max={5}
           step={1}
@@ -245,6 +264,7 @@ export default function TuningSettings() {
           label="Batas waktu mengumpulkan bacaan"
           display={`${data.PLATE_VOTE_WINDOW_SECS} detik`}
           value={data.PLATE_VOTE_WINDOW_SECS}
+          defaultValue={data.defaults?.PLATE_VOTE_WINDOW_SECS}
           min={2}
           max={30}
           step={1}
@@ -256,6 +276,7 @@ export default function TuningSettings() {
           label="Jeda sebelum plat yang sama dicatat lagi"
           display={`${data.PLATE_DEBOUNCE_SECS} detik`}
           value={data.PLATE_DEBOUNCE_SECS}
+          defaultValue={data.defaults?.PLATE_DEBOUNCE_SECS}
           min={5}
           max={300}
           step={5}
@@ -267,6 +288,7 @@ export default function TuningSettings() {
           label="Satu kendaraan = satu catatan (gabung bacaan mirip)"
           display={`${data.PLATE_PASS_WINDOW_SECS} detik`}
           value={data.PLATE_PASS_WINDOW_SECS}
+          defaultValue={data.defaults?.PLATE_PASS_WINDOW_SECS}
           min={3}
           max={60}
           step={1}
@@ -283,7 +305,7 @@ export default function TuningSettings() {
               onChange={(e) => set({ STORE_UNCONFIRMED: e.target.checked })}
             />
             <span>
-              <span className="font-medium">Simpan bacaan yang belum yakin</span>
+              <span className="font-medium">Simpan bacaan yang belum yakin <span className="text-xs font-normal text-muted-foreground">(default: nonaktif)</span></span>
               <span className="block text-xs text-muted-foreground">
                 Untuk pemantauan: bacaan satu kali tetap disimpan sebagai “belum terverifikasi”.
                 Bacaan ini <b>tidak</b> akan membuka gerbang.
@@ -296,6 +318,7 @@ export default function TuningSettings() {
               label="Keyakinan minimal untuk bacaan ragu"
               display={`${Math.round(data.UNCONFIRMED_MIN_CONFIDENCE * 100)}%`}
               value={data.UNCONFIRMED_MIN_CONFIDENCE}
+          defaultValue={data.defaults?.UNCONFIRMED_MIN_CONFIDENCE}
               min={0.5}
               max={0.99}
               step={0.01}
@@ -313,7 +336,7 @@ export default function TuningSettings() {
             onChange={(e) => set({ SECOND_OPINION_ENABLED: e.target.checked })}
           />
           <span>
-            <span className="font-medium">Second opinion FastALPR setelah crop stabil</span>
+            <span className="font-medium">Second opinion FastALPR setelah crop stabil <span className="text-xs font-normal text-muted-foreground">(default: aktif)</span></span>
             <span className="block text-xs text-muted-foreground">
               Rust tetap membaca setiap frame. FastALPR hanya dipanggil setelah event plat stabil,
               secara async dan maksimal 2 proses bersamaan. Hasilnya disimpan sebagai pembanding,
@@ -330,7 +353,7 @@ export default function TuningSettings() {
             onChange={(e) => set({ PLATE_REQUIRE_DIGITS: e.target.checked })}
           />
           <span>
-            <span className="font-medium">Wajib berbentuk plat Indonesia</span>
+            <span className="font-medium">Wajib berbentuk plat Indonesia <span className="text-xs font-normal text-muted-foreground">(default: aktif)</span></span>
             <span className="block text-xs text-muted-foreground">
               Menolak hasil yang bukan pola plat (huruf–angka–huruf). Biarkan aktif; mematikan ini
               membuat tulisan papan/spanduk bisa tercatat sebagai plat.
@@ -345,6 +368,7 @@ export default function TuningSettings() {
           label="Ukuran input detektor (piksel)"
           display={`${data.PLATE_DETECTOR_INPUT}`}
           value={data.PLATE_DETECTOR_INPUT}
+          defaultValue={data.defaults?.PLATE_DETECTOR_INPUT}
           min={320}
           max={1280}
           step={64}
@@ -355,6 +379,7 @@ export default function TuningSettings() {
           label="Ambang NMS kotak plat"
           display={`${data.PLATE_NMS_IOU}`}
           value={data.PLATE_NMS_IOU}
+          defaultValue={data.defaults?.PLATE_NMS_IOU}
           min={0.1}
           max={0.9}
           step={0.05}
@@ -365,6 +390,7 @@ export default function TuningSettings() {
           label="ROI tiling (NxN)"
           display={`${data.PLATE_TILE_GRID}`}
           value={data.PLATE_TILE_GRID}
+          defaultValue={data.defaults?.PLATE_TILE_GRID}
           min={1}
           max={4}
           step={1}
@@ -375,6 +401,7 @@ export default function TuningSettings() {
           label="Overlap tile"
           display={`${data.PLATE_TILE_OVERLAP}`}
           value={data.PLATE_TILE_OVERLAP}
+          defaultValue={data.defaults?.PLATE_TILE_OVERLAP}
           min={0}
           max={0.4}
           step={0.05}
@@ -385,6 +412,7 @@ export default function TuningSettings() {
           label="Minimal suara karakter konsisten"
           display={`${data.PLATE_CHAR_MIN_VOTES}`}
           value={data.PLATE_CHAR_MIN_VOTES}
+          defaultValue={data.defaults?.PLATE_CHAR_MIN_VOTES}
           min={2}
           max={5}
           step={1}
@@ -395,6 +423,7 @@ export default function TuningSettings() {
           label="Panjang maksimal plat"
           display={`${data.PLATE_MAX_LEN}`}
           value={data.PLATE_MAX_LEN}
+          defaultValue={data.defaults?.PLATE_MAX_LEN}
           min={3}
           max={12}
           step={1}
@@ -405,6 +434,7 @@ export default function TuningSettings() {
           label="Maksimal huruf depan"
           display={`${data.PLATE_PREFIX_MAX}`}
           value={data.PLATE_PREFIX_MAX}
+          defaultValue={data.defaults?.PLATE_PREFIX_MAX}
           min={1}
           max={4}
           step={1}
@@ -415,6 +445,7 @@ export default function TuningSettings() {
           label="Maksimal angka"
           display={`${data.PLATE_DIGITS_MAX}`}
           value={data.PLATE_DIGITS_MAX}
+          defaultValue={data.defaults?.PLATE_DIGITS_MAX}
           min={1}
           max={6}
           step={1}
@@ -425,6 +456,7 @@ export default function TuningSettings() {
           label="Maksimal huruf belakang"
           display={`${data.PLATE_SUFFIX_MAX}`}
           value={data.PLATE_SUFFIX_MAX}
+          defaultValue={data.defaults?.PLATE_SUFFIX_MAX}
           min={1}
           max={4}
           step={1}
@@ -438,6 +470,7 @@ export default function TuningSettings() {
           label="Padding crop input OCR (piksel)"
           display={`${data.PLATE_CROP_PADDING}`}
           value={data.PLATE_CROP_PADDING}
+          defaultValue={data.defaults?.PLATE_CROP_PADDING}
           min={0}
           max={20}
           step={1}
@@ -448,6 +481,7 @@ export default function TuningSettings() {
           label="Upscale crop input OCR (kali)"
           display={`${data.PLATE_CROP_UPSCALE}`}
           value={data.PLATE_CROP_UPSCALE}
+          defaultValue={data.defaults?.PLATE_CROP_UPSCALE}
           min={1}
           max={8}
           step={1}
@@ -461,6 +495,7 @@ export default function TuningSettings() {
           label="Upscale crop bukti (kali)"
           display={`${data.SNAPSHOT_CROP_UPSCALE}`}
           value={data.SNAPSHOT_CROP_UPSCALE}
+          defaultValue={data.defaults?.SNAPSHOT_CROP_UPSCALE}
           min={1}
           max={8}
           step={1}
@@ -471,6 +506,7 @@ export default function TuningSettings() {
           label="Kualitas WebP crop bukti"
           display={`${data.SNAPSHOT_CROP_QUALITY}`}
           value={data.SNAPSHOT_CROP_QUALITY}
+          defaultValue={data.defaults?.SNAPSHOT_CROP_QUALITY}
           min={20}
           max={95}
           step={5}
@@ -481,6 +517,7 @@ export default function TuningSettings() {
           label="Kualitas WebP full frame"
           display={`${data.SNAPSHOT_QUALITY}`}
           value={data.SNAPSHOT_QUALITY}
+          defaultValue={data.defaults?.SNAPSHOT_QUALITY}
           min={20}
           max={95}
           step={5}
@@ -494,6 +531,7 @@ export default function TuningSettings() {
           label="Timeout rectification (detik)"
           display={`${data.RECTIFY_TIMEOUT_SECS}`}
           value={data.RECTIFY_TIMEOUT_SECS}
+          defaultValue={data.defaults?.RECTIFY_TIMEOUT_SECS}
           min={1}
           max={15}
           step={1}
@@ -504,6 +542,7 @@ export default function TuningSettings() {
           label="Timeout ESRGAN (detik)"
           display={`${data.UPSCALE_TIMEOUT_SECS}`}
           value={data.UPSCALE_TIMEOUT_SECS}
+          defaultValue={data.defaults?.UPSCALE_TIMEOUT_SECS}
           min={1}
           max={120}
           step={5}
@@ -514,6 +553,7 @@ export default function TuningSettings() {
           label="Keyakinan minimal untuk ESRGAN otomatis"
           display={`${Math.round(data.UPSCALE_MIN_CONFIDENCE * 100)}%`}
           value={data.UPSCALE_MIN_CONFIDENCE}
+          defaultValue={data.defaults?.UPSCALE_MIN_CONFIDENCE}
           min={0}
           max={1}
           step={0.05}
@@ -524,6 +564,7 @@ export default function TuningSettings() {
           label="Enrichment paralel"
           display={`${data.ENRICHMENT_CONCURRENCY}`}
           value={data.ENRICHMENT_CONCURRENCY}
+          defaultValue={data.defaults?.ENRICHMENT_CONCURRENCY}
           min={1}
           max={4}
           step={1}
@@ -534,6 +575,7 @@ export default function TuningSettings() {
           label="Second opinion paralel"
           display={`${data.SECOND_OPINION_CONCURRENCY}`}
           value={data.SECOND_OPINION_CONCURRENCY}
+          defaultValue={data.defaults?.SECOND_OPINION_CONCURRENCY}
           min={1}
           max={4}
           step={1}
@@ -544,6 +586,7 @@ export default function TuningSettings() {
           label="Jeda simpan bacaan ragu berikutnya (detik)"
           display={`${data.UNCONFIRMED_COOLDOWN_SECS}`}
           value={data.UNCONFIRMED_COOLDOWN_SECS}
+          defaultValue={data.defaults?.UNCONFIRMED_COOLDOWN_SECS}
           min={5}
           max={600}
           step={5}
@@ -557,6 +600,7 @@ export default function TuningSettings() {
           label="Timeout webhook (detik)"
           display={`${data.WEBHOOK_TIMEOUT_SECS}`}
           value={data.WEBHOOK_TIMEOUT_SECS}
+          defaultValue={data.defaults?.WEBHOOK_TIMEOUT_SECS}
           min={1}
           max={60}
           step={1}
@@ -567,6 +611,7 @@ export default function TuningSettings() {
           label="Retry webhook maksimal"
           display={`${data.WEBHOOK_RETRY_MAX}`}
           value={data.WEBHOOK_RETRY_MAX}
+          defaultValue={data.defaults?.WEBHOOK_RETRY_MAX}
           min={0}
           max={5}
           step={1}
@@ -577,6 +622,7 @@ export default function TuningSettings() {
           label="Timeout gerbang (detik)"
           display={`${data.GATE_TIMEOUT_SECS}`}
           value={data.GATE_TIMEOUT_SECS}
+          defaultValue={data.defaults?.GATE_TIMEOUT_SECS}
           min={1}
           max={15}
           step={1}
@@ -587,6 +633,7 @@ export default function TuningSettings() {
           label="Offset zona waktu notifikasi (jam)"
           display={`${data.NOTIFY_TZ_OFFSET_HOURS}`}
           value={data.NOTIFY_TZ_OFFSET_HOURS}
+          defaultValue={data.defaults?.NOTIFY_TZ_OFFSET_HOURS}
           min={-12}
           max={14}
           step={1}
@@ -602,7 +649,7 @@ export default function TuningSettings() {
               onChange={(e) => set({ RECTIFY_ENABLED: e.target.checked })}
             />
             <span>
-              <span className="font-medium">Rectification otomatis crop bukti</span>
+              <span className="font-medium">Rectification otomatis crop bukti <span className="text-xs font-normal text-muted-foreground">(default: aktif)</span></span>
               <span className="block text-xs text-muted-foreground">
                 Membuat crop lurus untuk History setelah hasil utama tersimpan. Tidak mengubah OCR.
               </span>
@@ -616,7 +663,7 @@ export default function TuningSettings() {
               onChange={(e) => set({ WEBHOOK_ALLOW_PRIVATE: e.target.checked })}
             />
             <span>
-              <span className="font-medium">Izinkan webhook ke alamat lokal/privat</span>
+              <span className="font-medium">Izinkan webhook ke alamat lokal/privat <span className="text-xs font-normal text-muted-foreground">(default: nonaktif)</span></span>
               <span className="block text-xs text-muted-foreground">
                 Secara default webhook ke 127.0.0.1/192.168.x ditolak. Aktifkan hanya bila endpoint
                 notifikasi berada di jaringan lokal tepercaya.

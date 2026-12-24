@@ -249,6 +249,20 @@ fn current_values() -> Value {
         map.insert(key.to_string(), json!(config::bool_var(key, default)));
     }
 
+    let mut defaults = serde_json::Map::new();
+    for knob in KNOBS {
+        let rounded = (knob.default * 1000.0).round() / 1000.0;
+        defaults.insert(knob.key.to_string(), json!(rounded));
+    }
+    for key in BOOL_KNOBS {
+        let default = matches!(
+            *key,
+            "PLATE_REQUIRE_DIGITS" | "SECOND_OPINION_ENABLED" | "RECTIFY_ENABLED"
+        );
+        defaults.insert(key.to_string(), json!(default));
+    }
+    map.insert("defaults".to_string(), Value::Object(defaults));
+
     Value::Object(map)
 }
 
@@ -417,5 +431,7 @@ mod tests {
     fn exposes_snapshot_crop_padding_knob() {
         let values = super::current_values();
         assert!(values.get("SNAPSHOT_CROP_PADDING").is_some());
+        assert_eq!(values["defaults"]["PLATE_MIN_VOTES"], 2.0);
+        assert_eq!(values["defaults"]["RECTIFY_ENABLED"], true);
     }
 }
