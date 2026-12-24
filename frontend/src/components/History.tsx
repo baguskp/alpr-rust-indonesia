@@ -334,6 +334,9 @@ export default function History({
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [groupConfirmOpen, setGroupConfirmOpen] = useState(false);
+  const [bulkUnverifiableOpen, setBulkUnverifiableOpen] = useState(false);
+  const [bulkUnverifiableBusy, setBulkUnverifiableBusy] = useState(false);
+  const [bulkUnverifiableError, setBulkUnverifiableError] = useState<string | null>(null);
   const [bulkOpinions, setBulkOpinions] = useState<Record<number, Array<{ plate: string; confidence: number }>>>({});
   const [bulkSimilar, setBulkSimilar] = useState<Record<number, Array<{ id: number; plate: string; confidence: number; camera_id?: number | null; timestamp: string; score: number }>>>({});
   const [groupOpen, setGroupOpen] = useState(false);
@@ -516,6 +519,33 @@ export default function History({
     } else {
       setSelectedIds(new Set());
       setBulkPlate('');
+    }
+    onReload?.();
+  };
+
+  const applyBulkUnverifiable = async () => {
+    if (selectedIds.size === 0) return;
+    setBulkUnverifiableBusy(true);
+    setBulkUnverifiableError(null);
+    const failed: number[] = [];
+    for (const id of selectedIds) {
+      try {
+        await AXIOS_INSTANCE.patch(`/api/history/${id}/verify`, {
+          correct: false,
+          corrected_plate: null,
+          verification_status: 'unverifiable',
+        });
+      } catch {
+        failed.push(id);
+      }
+    }
+    setBulkUnverifiableOpen(false);
+    setBulkUnverifiableBusy(false);
+    if (failed.length > 0) {
+      setBulkUnverifiableError(`${failed.length} data gagal ditandai (ID: ${failed.join(', ')})`);
+      setSelectedIds(new Set(failed));
+    } else {
+      setSelectedIds(new Set());
     }
     onReload?.();
   };
@@ -890,11 +920,19 @@ export default function History({
         {anomalyCategoriesError && <p role="alert" className="text-xs text-destructive">Kategori ketidaksesuaian gagal dimuat: {anomalyCategoriesError}</p>}
         {zipError && <p className="text-xs text-destructive">Export ZIP gagal: {zipError}</p>}
         {cropExportError && <p className="text-xs text-destructive">Export koreksi crop gagal: {cropExportError}</p>}
+        {bulkUnverifiableError && <p role="alert" className="text-xs text-destructive">{bulkUnverifiableError}</p>}
         {selectedIds.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2">
             <span className="text-sm">{selectedIds.size} data dipilih</span>
             <Button size="sm" onClick={() => { setBulkPlate(''); setBulkError(null); setBulkOpen(true); }}>
               Koreksi beberapa
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => { setBulkUnverifiableError(null); setBulkUnverifiableOpen(true); }}
+            >
+              Tandai tidak dapat diverifikasi
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Batal pilih</Button>
           </div>
@@ -1323,6 +1361,43 @@ export default function History({
               <Button variant="outline" onClick={() => setGroupConfirmOpen(false)} disabled={groupsBusy}>Kembali</Button>
               <Button onClick={() => void applyGroupCorrection()} disabled={groupsBusy}>
                 {groupsBusy ? 'Menyimpan…' : 'Simpan'}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={bulkUnverifiableOpen} onOpenChange={setBulkUnverifiableOpen}>
+          <DialogContent className="max-h-[92vh] sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>Konfirmasi tidak dapat diverifikasi</DialogTitle>
+              <DialogDescription>
+                {selectedIds.size} data akan ditandai "Tidak dapat diverifikasi". Plat tidak dianggap benar
+                maupun dikoreksi; tanda ketidaksesuaian yang sudah ada tetap dipertahankan.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+              {plates.filter((p) => selectedIds.has(p.id as number)).map((p) => (
+                <div key={p.id} className="flex items-center gap-3 rounded border bg-muted/20 p-2">
+                  <SnapshotImage
+                    snapshotImage={
+                      (p as PlateReadWithCamera).plate_crop_original ??
+                      (p as PlateReadWithCamera).plate_crop ??
+                      p.snapshot_image
+                    }
+                    contain
+                    compact
+                    plate={displayedPlate(p as PlateReadWithCamera)}
+                  />
+                  <span className="font-mono text-sm font-bold">{displayedPlate(p as PlateReadWithCamera)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setBulkUnverifiableOpen(false)} disabled={bulkUnverifiableBusy}>
+                Kembali
+              </Button>
+              <Button onClick={() => void applyBulkUnverifiable()} disabled={bulkUnverifiableBusy}>
+                {bulkUnverifiableBusy ? 'Menyimpan…' : 'Tandai'}
               </Button>
             </div>
           </DialogContent>
