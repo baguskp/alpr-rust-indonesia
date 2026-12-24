@@ -19,6 +19,150 @@ struct Knob {
 
 const KNOBS: &[Knob] = &[
     Knob {
+        key: "PLATE_DETECTOR_INPUT",
+        default: 640.0,
+        min: 320.0,
+        max: 1280.0,
+    },
+    Knob {
+        key: "PLATE_NMS_IOU",
+        default: 0.45,
+        min: 0.1,
+        max: 0.9,
+    },
+    Knob {
+        key: "PLATE_TILE_GRID",
+        default: 1.0,
+        min: 1.0,
+        max: 4.0,
+    },
+    Knob {
+        key: "PLATE_TILE_OVERLAP",
+        default: 0.15,
+        min: 0.0,
+        max: 0.4,
+    },
+    Knob {
+        key: "PLATE_CHAR_MIN_VOTES",
+        default: 2.0,
+        min: 2.0,
+        max: 5.0,
+    },
+    Knob {
+        key: "PLATE_MAX_LEN",
+        default: 9.0,
+        min: 3.0,
+        max: 12.0,
+    },
+    Knob {
+        key: "PLATE_PREFIX_MAX",
+        default: 2.0,
+        min: 1.0,
+        max: 4.0,
+    },
+    Knob {
+        key: "PLATE_DIGITS_MAX",
+        default: 4.0,
+        min: 1.0,
+        max: 6.0,
+    },
+    Knob {
+        key: "PLATE_SUFFIX_MAX",
+        default: 3.0,
+        min: 1.0,
+        max: 4.0,
+    },
+    Knob {
+        key: "PLATE_CROP_PADDING",
+        default: 3.0,
+        min: 0.0,
+        max: 20.0,
+    },
+    Knob {
+        key: "PLATE_CROP_UPSCALE",
+        default: 3.0,
+        min: 1.0,
+        max: 8.0,
+    },
+    Knob {
+        key: "SNAPSHOT_CROP_UPSCALE",
+        default: 3.0,
+        min: 1.0,
+        max: 8.0,
+    },
+    Knob {
+        key: "SNAPSHOT_CROP_QUALITY",
+        default: 85.0,
+        min: 20.0,
+        max: 95.0,
+    },
+    Knob {
+        key: "SNAPSHOT_QUALITY",
+        default: 60.0,
+        min: 20.0,
+        max: 95.0,
+    },
+    Knob {
+        key: "UNCONFIRMED_COOLDOWN_SECS",
+        default: 60.0,
+        min: 5.0,
+        max: 600.0,
+    },
+    Knob {
+        key: "RECTIFY_TIMEOUT_SECS",
+        default: 2.0,
+        min: 1.0,
+        max: 15.0,
+    },
+    Knob {
+        key: "UPSCALE_TIMEOUT_SECS",
+        default: 30.0,
+        min: 1.0,
+        max: 120.0,
+    },
+    Knob {
+        key: "UPSCALE_MIN_CONFIDENCE",
+        default: 0.85,
+        min: 0.0,
+        max: 1.0,
+    },
+    Knob {
+        key: "ENRICHMENT_CONCURRENCY",
+        default: 2.0,
+        min: 1.0,
+        max: 4.0,
+    },
+    Knob {
+        key: "SECOND_OPINION_CONCURRENCY",
+        default: 2.0,
+        min: 1.0,
+        max: 4.0,
+    },
+    Knob {
+        key: "WEBHOOK_TIMEOUT_SECS",
+        default: 10.0,
+        min: 1.0,
+        max: 60.0,
+    },
+    Knob {
+        key: "WEBHOOK_RETRY_MAX",
+        default: 2.0,
+        min: 0.0,
+        max: 5.0,
+    },
+    Knob {
+        key: "GATE_TIMEOUT_SECS",
+        default: 3.0,
+        min: 1.0,
+        max: 15.0,
+    },
+    Knob {
+        key: "NOTIFY_TZ_OFFSET_HOURS",
+        default: 7.0,
+        min: -12.0,
+        max: 14.0,
+    },
+    Knob {
         key: "SNAPSHOT_CROP_PADDING",
         default: 14.0,
         min: 0.0,
@@ -82,6 +226,8 @@ const KNOBS: &[Knob] = &[
 
 const BOOL_KNOBS: &[&str] = &[
     "STORE_UNCONFIRMED",
+    "RECTIFY_ENABLED",
+    "WEBHOOK_ALLOW_PRIVATE",
     "PLATE_REQUIRE_DIGITS",
     "SECOND_OPINION_ENABLED",
 ];
@@ -96,7 +242,10 @@ fn current_values() -> Value {
         map.insert(knob.key.to_string(), json!(rounded));
     }
     for key in BOOL_KNOBS {
-        let default = matches!(*key, "PLATE_REQUIRE_DIGITS" | "SECOND_OPINION_ENABLED");
+        let default = matches!(
+            *key,
+            "PLATE_REQUIRE_DIGITS" | "SECOND_OPINION_ENABLED" | "RECTIFY_ENABLED"
+        );
         map.insert(key.to_string(), json!(config::bool_var(key, default)));
     }
 

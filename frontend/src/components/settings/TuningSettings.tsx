@@ -21,6 +21,32 @@ type Tuning = {
   STORE_UNCONFIRMED: boolean;
   PLATE_REQUIRE_DIGITS: boolean;
   SECOND_OPINION_ENABLED: boolean;
+  PLATE_DETECTOR_INPUT: number;
+  PLATE_NMS_IOU: number;
+  PLATE_TILE_GRID: number;
+  PLATE_TILE_OVERLAP: number;
+  PLATE_CHAR_MIN_VOTES: number;
+  PLATE_MAX_LEN: number;
+  PLATE_PREFIX_MAX: number;
+  PLATE_DIGITS_MAX: number;
+  PLATE_SUFFIX_MAX: number;
+  PLATE_CROP_PADDING: number;
+  PLATE_CROP_UPSCALE: number;
+  SNAPSHOT_CROP_UPSCALE: number;
+  SNAPSHOT_CROP_QUALITY: number;
+  SNAPSHOT_QUALITY: number;
+  UNCONFIRMED_COOLDOWN_SECS: number;
+  RECTIFY_TIMEOUT_SECS: number;
+  UPSCALE_TIMEOUT_SECS: number;
+  UPSCALE_MIN_CONFIDENCE: number;
+  ENRICHMENT_CONCURRENCY: number;
+  SECOND_OPINION_CONCURRENCY: number;
+  WEBHOOK_TIMEOUT_SECS: number;
+  WEBHOOK_RETRY_MAX: number;
+  GATE_TIMEOUT_SECS: number;
+  NOTIFY_TZ_OFFSET_HOURS: number;
+  RECTIFY_ENABLED: boolean;
+  WEBHOOK_ALLOW_PRIVATE: boolean;
 };
 
 const QUERY_KEY = ['tuning'];
@@ -311,6 +337,293 @@ export default function TuningSettings() {
             </span>
           </span>
         </label>
+
+        <div className="border-t pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Deteksi & format (lanjutan)</p>
+        </div>
+        <Row
+          label="Ukuran input detektor (piksel)"
+          display={`${data.PLATE_DETECTOR_INPUT}`}
+          value={data.PLATE_DETECTOR_INPUT}
+          min={320}
+          max={1280}
+          step={64}
+          hint="Resolusi input YOLO. Lebih besar membantu plat kecil tapi lebih lambat; 640 default. Perubahan berlaku untuk pipeline baru (restart backend)."
+          onCommit={(v) => set({ PLATE_DETECTOR_INPUT: v })}
+        />
+        <Row
+          label="Ambang NMS kotak plat"
+          display={`${data.PLATE_NMS_IOU}`}
+          value={data.PLATE_NMS_IOU}
+          min={0.1}
+          max={0.9}
+          step={0.05}
+          hint="Kotak yang tumpang tindih di atas nilai ini digabung. Naikkan bila satu plat terdeteksi ganda."
+          onCommit={(v) => set({ PLATE_NMS_IOU: v })}
+        />
+        <Row
+          label="ROI tiling (NxN)"
+          display={`${data.PLATE_TILE_GRID}`}
+          value={data.PLATE_TILE_GRID}
+          min={1}
+          max={4}
+          step={1}
+          hint="1 = nonaktif. 2 = deteksi dibagi 4 tile agar plat lebih besar di input detektor. Benchmark 665 sampel: exact turun (15.8% → 12.5%), jadi biarkan 1."
+          onCommit={(v) => set({ PLATE_TILE_GRID: v })}
+        />
+        <Row
+          label="Overlap tile"
+          display={`${data.PLATE_TILE_OVERLAP}`}
+          value={data.PLATE_TILE_OVERLAP}
+          min={0}
+          max={0.4}
+          step={0.05}
+          hint="Fraksi tumpang tindih antar tile saat tiling aktif."
+          onCommit={(v) => set({ PLATE_TILE_OVERLAP: v })}
+        />
+        <Row
+          label="Minimal suara karakter konsisten"
+          display={`${data.PLATE_CHAR_MIN_VOTES}`}
+          value={data.PLATE_CHAR_MIN_VOTES}
+          min={2}
+          max={5}
+          step={1}
+          hint="Berapa kali karakter yang sama harus muncul sebelum '?' dipulihkan oleh voting karakter."
+          onCommit={(v) => set({ PLATE_CHAR_MIN_VOTES: v })}
+        />
+        <Row
+          label="Panjang maksimal plat"
+          display={`${data.PLATE_MAX_LEN}`}
+          value={data.PLATE_MAX_LEN}
+          min={3}
+          max={12}
+          step={1}
+          hint="Bacaan lebih panjang dari ini ditolak."
+          onCommit={(v) => set({ PLATE_MAX_LEN: v })}
+        />
+        <Row
+          label="Maksimal huruf depan"
+          display={`${data.PLATE_PREFIX_MAX}`}
+          value={data.PLATE_PREFIX_MAX}
+          min={1}
+          max={4}
+          step={1}
+          hint="Jumlah maksimal huruf kode wilayah di pola plat RI."
+          onCommit={(v) => set({ PLATE_PREFIX_MAX: v })}
+        />
+        <Row
+          label="Maksimal angka"
+          display={`${data.PLATE_DIGITS_MAX}`}
+          value={data.PLATE_DIGITS_MAX}
+          min={1}
+          max={6}
+          step={1}
+          hint="Jumlah maksimal angka nomor plat."
+          onCommit={(v) => set({ PLATE_DIGITS_MAX: v })}
+        />
+        <Row
+          label="Maksimal huruf belakang"
+          display={`${data.PLATE_SUFFIX_MAX}`}
+          value={data.PLATE_SUFFIX_MAX}
+          min={1}
+          max={4}
+          step={1}
+          hint="Jumlah maksimal huruf akhir plat."
+          onCommit={(v) => set({ PLATE_SUFFIX_MAX: v })}
+        />
+        <div className="border-t pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Crop OCR (lanjutan)</p>
+        </div>
+        <Row
+          label="Padding crop input OCR (piksel)"
+          display={`${data.PLATE_CROP_PADDING}`}
+          value={data.PLATE_CROP_PADDING}
+          min={0}
+          max={20}
+          step={1}
+          hint="Area tambahan di sekitar kotak plat yang dibaca OCR. Menaikkan bisa menyelamatkan huruf terpotong tapi mengubah input OCR — uji benchmark dulu."
+          onCommit={(v) => set({ PLATE_CROP_PADDING: v })}
+        />
+        <Row
+          label="Upscale crop input OCR (kali)"
+          display={`${data.PLATE_CROP_UPSCALE}`}
+          value={data.PLATE_CROP_UPSCALE}
+          min={1}
+          max={8}
+          step={1}
+          hint="Perbesaran crop sebelum OCR. Default 3×."
+          onCommit={(v) => set({ PLATE_CROP_UPSCALE: v })}
+        />
+        <div className="border-t pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Bukti & penyimpanan (lanjutan)</p>
+        </div>
+        <Row
+          label="Upscale crop bukti (kali)"
+          display={`${data.SNAPSHOT_CROP_UPSCALE}`}
+          value={data.SNAPSHOT_CROP_UPSCALE}
+          min={1}
+          max={8}
+          step={1}
+          hint="Perbesaran crop yang disimpan untuk History."
+          onCommit={(v) => set({ SNAPSHOT_CROP_UPSCALE: v })}
+        />
+        <Row
+          label="Kualitas WebP crop bukti"
+          display={`${data.SNAPSHOT_CROP_QUALITY}`}
+          value={data.SNAPSHOT_CROP_QUALITY}
+          min={20}
+          max={95}
+          step={5}
+          hint="Kualitas kompresi crop bukti (20–95)."
+          onCommit={(v) => set({ SNAPSHOT_CROP_QUALITY: v })}
+        />
+        <Row
+          label="Kualitas WebP full frame"
+          display={`${data.SNAPSHOT_QUALITY}`}
+          value={data.SNAPSHOT_QUALITY}
+          min={20}
+          max={95}
+          step={5}
+          hint="Kualitas kompresi snapshot full frame (20–95)."
+          onCommit={(v) => set({ SNAPSHOT_QUALITY: v })}
+        />
+        <div className="border-t pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Rectification & pasca-proses</p>
+        </div>
+        <Row
+          label="Timeout rectification (detik)"
+          display={`${data.RECTIFY_TIMEOUT_SECS}`}
+          value={data.RECTIFY_TIMEOUT_SECS}
+          min={1}
+          max={15}
+          step={1}
+          hint="Batas waktu sidecar rectify; lewat dari ini record memakai crop asli."
+          onCommit={(v) => set({ RECTIFY_TIMEOUT_SECS: v })}
+        />
+        <Row
+          label="Timeout ESRGAN (detik)"
+          display={`${data.UPSCALE_TIMEOUT_SECS}`}
+          value={data.UPSCALE_TIMEOUT_SECS}
+          min={1}
+          max={120}
+          step={5}
+          hint="Batas waktu sidecar upscale."
+          onCommit={(v) => set({ UPSCALE_TIMEOUT_SECS: v })}
+        />
+        <Row
+          label="Keyakinan minimal untuk ESRGAN otomatis"
+          display={`${Math.round(data.UPSCALE_MIN_CONFIDENCE * 100)}%`}
+          value={data.UPSCALE_MIN_CONFIDENCE}
+          min={0}
+          max={1}
+          step={0.05}
+          hint="Hanya record dengan confidence di atas ini yang di-upscale otomatis (jika UPSCALE diaktifkan)."
+          onCommit={(v) => set({ UPSCALE_MIN_CONFIDENCE: v })}
+        />
+        <Row
+          label="Enrichment paralel"
+          display={`${data.ENRICHMENT_CONCURRENCY}`}
+          value={data.ENRICHMENT_CONCURRENCY}
+          min={1}
+          max={4}
+          step={1}
+          hint="Jumlah rectification/upscale yang jalan bersamaan. Sisanya memakai crop asli."
+          onCommit={(v) => set({ ENRICHMENT_CONCURRENCY: v })}
+        />
+        <Row
+          label="Second opinion paralel"
+          display={`${data.SECOND_OPINION_CONCURRENCY}`}
+          value={data.SECOND_OPINION_CONCURRENCY}
+          min={1}
+          max={4}
+          step={1}
+          hint="Jumlah panggilan FastALPR pembanding yang jalan bersamaan."
+          onCommit={(v) => set({ SECOND_OPINION_CONCURRENCY: v })}
+        />
+        <Row
+          label="Jeda simpan bacaan ragu berikutnya (detik)"
+          display={`${data.UNCONFIRMED_COOLDOWN_SECS}`}
+          value={data.UNCONFIRMED_COOLDOWN_SECS}
+          min={5}
+          max={600}
+          step={5}
+          hint="Mencegah bacaan ragu yang sama tersimpan berulang."
+          onCommit={(v) => set({ UNCONFIRMED_COOLDOWN_SECS: v })}
+        />
+        <div className="border-t pt-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notifikasi & integrasi (lanjutan)</p>
+        </div>
+        <Row
+          label="Timeout webhook (detik)"
+          display={`${data.WEBHOOK_TIMEOUT_SECS}`}
+          value={data.WEBHOOK_TIMEOUT_SECS}
+          min={1}
+          max={60}
+          step={1}
+          hint="Batas waktu per kirim webhook/notifikasi."
+          onCommit={(v) => set({ WEBHOOK_TIMEOUT_SECS: v })}
+        />
+        <Row
+          label="Retry webhook maksimal"
+          display={`${data.WEBHOOK_RETRY_MAX}`}
+          value={data.WEBHOOK_RETRY_MAX}
+          min={0}
+          max={5}
+          step={1}
+          hint="Jumlah percobaan ulang untuk webhook (5xx/429/koneksi)."
+          onCommit={(v) => set({ WEBHOOK_RETRY_MAX: v })}
+        />
+        <Row
+          label="Timeout gerbang (detik)"
+          display={`${data.GATE_TIMEOUT_SECS}`}
+          value={data.GATE_TIMEOUT_SECS}
+          min={1}
+          max={15}
+          step={1}
+          hint="Batas waktu perintah buka gerbang (tanpa retry)."
+          onCommit={(v) => set({ GATE_TIMEOUT_SECS: v })}
+        />
+        <Row
+          label="Offset zona waktu notifikasi (jam)"
+          display={`${data.NOTIFY_TZ_OFFSET_HOURS}`}
+          value={data.NOTIFY_TZ_OFFSET_HOURS}
+          min={-12}
+          max={14}
+          step={1}
+          hint="Dipakai untuk format waktu di template notifikasi. Default 7 (WIB)."
+          onCommit={(v) => set({ NOTIFY_TZ_OFFSET_HOURS: v })}
+        />
+        <div className="space-y-3 rounded-md border p-3">
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4"
+              checked={data.RECTIFY_ENABLED}
+              onChange={(e) => set({ RECTIFY_ENABLED: e.target.checked })}
+            />
+            <span>
+              <span className="font-medium">Rectification otomatis crop bukti</span>
+              <span className="block text-xs text-muted-foreground">
+                Membuat crop lurus untuk History setelah hasil utama tersimpan. Tidak mengubah OCR.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4"
+              checked={data.WEBHOOK_ALLOW_PRIVATE}
+              onChange={(e) => set({ WEBHOOK_ALLOW_PRIVATE: e.target.checked })}
+            />
+            <span>
+              <span className="font-medium">Izinkan webhook ke alamat lokal/privat</span>
+              <span className="block text-xs text-muted-foreground">
+                Secara default webhook ke 127.0.0.1/192.168.x ditolak. Aktifkan hanya bila endpoint
+                notifikasi berada di jaringan lokal tepercaya.
+              </span>
+            </span>
+          </label>
+        </div>
 
         {save.isError && (
           <div className="flex items-start gap-2 rounded-md border border-destructive/50 bg-destructive/10 p-3 text-xs text-destructive">
