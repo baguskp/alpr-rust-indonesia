@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { resolvePlateReview } from './plate-review-utils.ts';
+import { resolveBulkVerification, resolvePlateReview } from './plate-review-utils.ts';
 
 test('unchanged readable plate is saved as verified', () => {
   assert.deepEqual(
@@ -37,4 +37,15 @@ test('unverifiable ignores plate edits and clears corrected plate', () => {
     }),
     { status: 'unverifiable', correctedPlate: null },
   );
+});
+
+test('bulk verification targets the same plate as verified', () => {
+  assert.deepEqual(resolveBulkVerification('B1234XYZ', 'B1234XYZ'), { correct: true });
+});
+
+test('bulk verification targets a different plate as corrected', () => {
+  assert.deepEqual(resolveBulkVerification('B1234XYZ', 'B1294XYZ'), {
+    correct: false,
+    corrected_plate: 'B1294XYZ',
+  });
 });

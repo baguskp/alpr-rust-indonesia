@@ -22,3 +22,18 @@ export function resolvePlateReview({
   }
   return { status: 'corrected', correctedPlate: formatted };
 }
+
+export interface BulkVerificationPayload {
+  correct: boolean;
+  corrected_plate?: string;
+}
+
+export function resolveBulkVerification(
+  current: string,
+  target: string,
+): BulkVerificationPayload {
+  if (current === target) {
+    return { correct: true };
+  }
+  return { correct: false, corrected_plate: target };
+}

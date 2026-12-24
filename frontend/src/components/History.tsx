@@ -28,6 +28,7 @@ import { useCameras } from '@/lib/cameras';
 import PlateCorrectDialog from './PlateCorrectDialog';
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
+import { resolveBulkVerification } from '@/lib/plate-review-utils';
 import HistoryAnomalyTags, { type AnomalyCategory, type HistoryAnomalyCategory } from './HistoryAnomalyTags';
 import AnomalyReportDialog from './AnomalyReportDialog';
 import { Download, CheckCircle2, XCircle } from 'lucide-react';
@@ -330,6 +331,8 @@ export default function History({
   const [bulkPlate, setBulkPlate] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkError, setBulkError] = useState<string | null>(null);
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [groupConfirmOpen, setGroupConfirmOpen] = useState(false);
   const [bulkOpinions, setBulkOpinions] = useState<Record<number, Array<{ plate: string; confidence: number }>>>({});
   const [bulkSimilar, setBulkSimilar] = useState<Record<number, Array<{ id: number; plate: string; confidence: number; camera_id?: number | null; timestamp: string; score: number }>>>({});
   const [groupOpen, setGroupOpen] = useState(false);
@@ -403,21 +406,35 @@ export default function History({
   };
 
   const applyGroupCorrection = async () => {
-    if (!groupPlate.trim() || selectedIds.size === 0) return;
+    const target = groupPlate.trim();
+    if (!target || selectedIds.size === 0) return;
     setGroupsBusy(true);
-    try {
-      for (const id of selectedIds) {
-        await AXIOS_INSTANCE.patch(`/api/history/${id}/verify`, { correct: false, corrected_plate: groupPlate.trim() });
+    setGroupsError(null);
+    const currentPlate = new Map<number, string>();
+    for (const group of similarGroups) {
+      for (const item of group.items) currentPlate.set(item.id, item.plate);
+    }
+    const failed: number[] = [];
+    for (const id of selectedIds) {
+      try {
+        await AXIOS_INSTANCE.patch(
+          `/api/history/${id}/verify`,
+          resolveBulkVerification(currentPlate.get(id) ?? '', target),
+        );
+      } catch {
+        failed.push(id);
       }
+    }
+    setGroupConfirmOpen(false);
+    setGroupsBusy(false);
+    if (failed.length > 0) {
+      setGroupsError(`${failed.length} data gagal disimpan (ID: ${failed.join(', ')})`);
+      setSelectedIds(new Set(failed));
+    } else {
       setSelectedIds(new Set());
       setGroupPlate('');
-      setGroupOpen(false);
-      onReload?.();
-    } catch (error) {
-      setGroupsError(getErrorMessage(error) || 'Gagal menyimpan koreksi kelompok');
-    } finally {
-      setGroupsBusy(false);
     }
+    onReload?.();
   };
 
   const toggleSelected = (id: number) => {
@@ -465,25 +482,32 @@ export default function History({
   }, [bulkOpen, selectedIds]);
 
   const applyBulkCorrection = async () => {
-    if (!bulkPlate.trim() || selectedIds.size === 0) return;
+    const target = bulkPlate.trim();
+    if (!target || selectedIds.size === 0) return;
     setBulkBusy(true);
     setBulkError(null);
-    try {
-      for (const id of selectedIds) {
-        await AXIOS_INSTANCE.patch(`/api/history/${id}/verify`, {
-          correct: false,
-          corrected_plate: bulkPlate.trim(),
-        });
+    const failed: number[] = [];
+    for (const id of selectedIds) {
+      const current = plates.find((item) => item.id === id)?.plate ?? '';
+      try {
+        await AXIOS_INSTANCE.patch(
+          `/api/history/${id}/verify`,
+          resolveBulkVerification(current, target),
+        );
+      } catch {
+        failed.push(id);
       }
-      setSelectedIds(new Set());
-      setBulkOpen(false);
-      setBulkPlate('');
-      onReload?.();
-    } catch (err: any) {
-      setBulkError(getErrorMessage(err) || 'Gagal menyimpan koreksi beberapa data');
-    } finally {
-      setBulkBusy(false);
     }
+    setBulkConfirmOpen(false);
+    setBulkBusy(false);
+    if (failed.length > 0) {
+      setBulkError(`${failed.length} data gagal disimpan (ID: ${failed.join(', ')})`);
+      setSelectedIds(new Set(failed));
+    } else {
+      setSelectedIds(new Set());
+      setBulkPlate('');
+    }
+    onReload?.();
   };
 
   const exportZip = async () => {
@@ -1155,8 +1179,8 @@ export default function History({
               {bulkError && <p className="text-sm text-destructive">{bulkError}</p>}
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setBulkOpen(false)} disabled={bulkBusy}>Batal</Button>
-                <Button onClick={() => void applyBulkCorrection()} disabled={bulkBusy || !bulkPlate.trim()}>
-                  {bulkBusy ? 'Menyimpan…' : 'Simpan koreksi'}
+                <Button onClick={() => setBulkConfirmOpen(true)} disabled={bulkBusy || !bulkPlate.trim()}>
+                  Periksa &amp; simpan koreksi
                 </Button>
               </div>
             </div>
@@ -1210,8 +1234,85 @@ export default function History({
             </div>
             <div className="flex items-center gap-2 border-t pt-3">
               <Input value={groupPlate} onChange={(event) => setGroupPlate(event.target.value.toUpperCase())} placeholder="Plat benar untuk data terpilih" className="font-mono uppercase" />
-              <Button onClick={() => void applyGroupCorrection()} disabled={groupsBusy || selectedIds.size === 0 || !groupPlate.trim()}>
-                Koreksi {selectedIds.size || ''} data
+              <Button onClick={() => setGroupConfirmOpen(true)} disabled={groupsBusy || selectedIds.size === 0 || !groupPlate.trim()}>
+                Periksa &amp; koreksi {selectedIds.size || ''} data
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={bulkConfirmOpen} onOpenChange={setBulkConfirmOpen}>
+          <DialogContent className="max-h-[92vh] sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>Konfirmasi koreksi</DialogTitle>
+              <DialogDescription>
+                {selectedIds.size} data akan disimpan. Bacaan yang sudah sama dengan plat tujuan ditandai benar.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex items-center gap-2 rounded border bg-muted/30 p-2 text-sm">
+              <span>Plat tujuan:</span>
+              <span className="font-mono text-lg font-bold">{bulkPlate.trim()}</span>
+            </div>
+            <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+              {plates.filter((p) => selectedIds.has(p.id as number)).map((p) => (
+                <div key={p.id} className="flex items-center gap-3 rounded border bg-muted/20 p-2">
+                  <SnapshotImage
+                    snapshotImage={
+                      (p as PlateReadWithCamera).plate_crop_original ??
+                      (p as PlateReadWithCamera).plate_crop ??
+                      p.snapshot_image
+                    }
+                    contain
+                    compact
+                    plate={displayedPlate(p as PlateReadWithCamera)}
+                  />
+                  <span className="font-mono text-sm font-bold">{displayedPlate(p as PlateReadWithCamera)}</span>
+                  <span className="text-muted-foreground">→</span>
+                  <span className="font-mono text-sm font-bold">{bulkPlate.trim()}</span>
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {displayedPlate(p as PlateReadWithCamera) === bulkPlate.trim() ? 'Benar' : 'Dikoreksi'}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setBulkConfirmOpen(false)} disabled={bulkBusy}>Kembali</Button>
+              <Button onClick={() => void applyBulkCorrection()} disabled={bulkBusy}>
+                {bulkBusy ? 'Menyimpan…' : 'Simpan'}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={groupConfirmOpen} onOpenChange={setGroupConfirmOpen}>
+          <DialogContent className="max-h-[92vh] sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>Konfirmasi koreksi kelompok</DialogTitle>
+              <DialogDescription>
+                {selectedIds.size} data akan disimpan. Bacaan yang sudah sama dengan plat tujuan ditandai benar.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex items-center gap-2 rounded border bg-muted/30 p-2 text-sm">
+              <span>Plat tujuan:</span>
+              <span className="font-mono text-lg font-bold">{groupPlate.trim()}</span>
+            </div>
+            <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+              {similarGroups.flatMap((group) => group.items).filter((item) => selectedIds.has(item.id)).map((item) => (
+                <div key={item.id} className="flex items-center gap-3 rounded border bg-muted/20 p-2">
+                  <SnapshotImage snapshotImage={item.crop} contain compact plate={item.plate} />
+                  <span className="font-mono text-sm font-bold">{item.plate}</span>
+                  <span className="text-muted-foreground">→</span>
+                  <span className="font-mono text-sm font-bold">{groupPlate.trim()}</span>
+                  <span className="ml-auto text-xs text-muted-foreground">
+                    {item.plate === groupPlate.trim() ? 'Benar' : 'Dikoreksi'}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setGroupConfirmOpen(false)} disabled={groupsBusy}>Kembali</Button>
+              <Button onClick={() => void applyGroupCorrection()} disabled={groupsBusy}>
+                {groupsBusy ? 'Menyimpan…' : 'Simpan'}
               </Button>
             </div>
           </DialogContent>

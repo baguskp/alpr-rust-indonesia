@@ -1043,8 +1043,24 @@ pub async fn verify_plate(
                 Some(normalized)
             }
         };
+        // A correction equal to the stored OCR plate is not a correction: mark
+        // it verified so accuracy statistics are not inflated with CORRECTED.
+        let unchanged = match (&corrected, payload.correct) {
+            (Some(value), false) if !value.contains('?') => {
+                let current: Option<String> =
+                    sqlx::query_scalar("SELECT plate FROM plate_reads WHERE id = ?")
+                        .bind(id)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(|e| AppError::internal(e.to_string()))?;
+                current.as_deref() == Some(value.as_str())
+            }
+            _ => false,
+        };
+        let correct = payload.correct || unchanged;
+        let corrected = if unchanged { None } else { corrected };
 
-        let status = if payload.correct {
+        let status = if correct {
             VerificationStatus::Verified
         } else {
             VerificationStatus::Corrected
@@ -1052,7 +1068,7 @@ pub async fn verify_plate(
 
         // Store one current evidence row per read. A repeated correction of the
         // same read updates this row and cannot create another confirmation.
-        if let Some(corrected_plate) = &corrected {
+        if let Some(corrected_plate) = if correct { None } else { corrected.as_ref() } {
             if let Some((raw_plate, passage_id)) = sqlx::query_as::<_, (String, String)>(
                 "SELECT plate, passage_id FROM plate_reads WHERE id = ?",
             )
@@ -1134,7 +1150,7 @@ pub async fn verify_plate(
                  detection_status = ?
              WHERE id = ?",
         )
-        .bind(payload.correct)
+        .bind(correct)
         .bind(&corrected)
         .bind(status.as_db_value())
         .bind(status.as_db_value())

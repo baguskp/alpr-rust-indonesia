@@ -485,15 +485,16 @@ const REPORT_IMAGE_MAX_EDGE: u32 = 1024;
 
 fn compress_report_image(bytes: &[u8]) -> Option<Vec<u8>> {
     let source = image::load_from_memory(bytes).ok()?;
-    let resized = if source.width() > REPORT_IMAGE_MAX_EDGE || source.height() > REPORT_IMAGE_MAX_EDGE {
-        source.resize(
-            REPORT_IMAGE_MAX_EDGE,
-            REPORT_IMAGE_MAX_EDGE,
-            image::imageops::FilterType::Triangle,
-        )
-    } else {
-        return None;
-    };
+    let resized =
+        if source.width() > REPORT_IMAGE_MAX_EDGE || source.height() > REPORT_IMAGE_MAX_EDGE {
+            source.resize(
+                REPORT_IMAGE_MAX_EDGE,
+                REPORT_IMAGE_MAX_EDGE,
+                image::imageops::FilterType::Triangle,
+            )
+        } else {
+            return None;
+        };
     webp::Encoder::from_image(&resized)
         .ok()
         .map(|encoder| encoder.encode(78.0).to_vec())
@@ -514,10 +515,20 @@ fn report_filter_summary(
     category_name: Option<&str>,
 ) -> String {
     let mut parts = Vec::new();
-    if let Some(from) = filters.from.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(from) = filters
+        .from
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         parts.push(format!("Dari {from}"));
     }
-    if let Some(to) = filters.to.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(to) = filters
+        .to
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         parts.push(format!("sampai {to}"));
     }
     if let Some(camera_id) = filters.camera_id {
@@ -536,7 +547,12 @@ fn report_filter_summary(
                 .unwrap_or_else(|| format!("#{category_id}"))
         ));
     }
-    if let Some(plate) = filters.plate.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(plate) = filters
+        .plate
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         parts.push(format!("Plat memuat \"{plate}\""));
     }
     if parts.is_empty() {
@@ -638,7 +654,9 @@ async fn render_anomaly_report(
     )?;
     push_report_escaped(
         &mut html,
-        &chrono::Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string(),
+        &chrono::Utc::now()
+            .format("%Y-%m-%d %H:%M:%S UTC")
+            .to_string(),
     )?;
     push_report_text(&mut html, "</p><p>Total record: ")?;
     push_report_text(&mut html, &records.len().to_string())?;
@@ -769,13 +787,10 @@ pub async fn download_anomaly_report(
     } else {
         None
     };
-    let filter_summary = report_filter_summary(
-        &filters,
-        camera_label.as_deref(),
-        category_label.as_deref(),
-    );
-    let html = render_anomaly_report(&records, &categories, &state.snapshot_dir, &filter_summary)
-        .await?;
+    let filter_summary =
+        report_filter_summary(&filters, camera_label.as_deref(), category_label.as_deref());
+    let html =
+        render_anomaly_report(&records, &categories, &state.snapshot_dir, &filter_summary).await?;
     Ok((
         [
             (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -1239,14 +1254,12 @@ mod tests {
         let category = create_category_id(&app, "Lampu").await;
         let marked = insert_history_read(&app, "B1234XYZ", None, None, None).await;
         let unmarked = insert_history_read(&app, "D5678ABC", None, None, None).await;
-        sqlx::query(
-            "INSERT INTO plate_read_anomalies (plate_read_id, category_id) VALUES (?, ?)",
-        )
-        .bind(marked)
-        .bind(category)
-        .execute(&app.pool)
-        .await
-        .unwrap();
+        sqlx::query("INSERT INTO plate_read_anomalies (plate_read_id, category_id) VALUES (?, ?)")
+            .bind(marked)
+            .bind(category)
+            .execute(&app.pool)
+            .await
+            .unwrap();
 
         let response = app
             .request("GET", "/api/history?anomaly_category_id=0", None)
@@ -1290,6 +1303,38 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(marked, 1);
+        app.server.abort();
+    }
+
+    #[tokio::test]
+    async fn verify_save_marks_unchanged_plate_as_verified() {
+        let app = test_app().await;
+        let read_id = insert_history_read(&app, "B1234XYZ", None, None, None).await;
+
+        let response = app
+            .request(
+                "PATCH",
+                &format!("/api/history/{read_id}/verify"),
+                Some(serde_json::json!({
+                    "correct": false,
+                    "corrected_plate": "B1234XYZ"
+                })),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let saved = response_json(response).await;
+        assert_eq!(saved["verification_status"], "VERIFIED");
+        assert_eq!(saved["is_correct"], true);
+        assert!(saved["corrected_plate"].is_null());
+
+        let evidence: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM plate_correction_evidence WHERE plate_read_id = ?",
+        )
+        .bind(read_id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+        assert_eq!(evidence, 0);
         app.server.abort();
     }
 
