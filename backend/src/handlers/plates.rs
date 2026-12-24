@@ -684,6 +684,7 @@ pub struct SimilarGroupItem {
     pub camera_id: Option<i64>,
     pub timestamp: DateTime<Utc>,
     pub crop: String,
+    pub verification_status: Option<String>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -729,8 +730,8 @@ pub async fn similar_history_groups(
         .map(|value| if value > 1.0 { value / 100.0 } else { value })
         .map(|value| value.min(1.0));
 
-    let rows = sqlx::query_as::<_, (i64, String, f64, Option<i64>, DateTime<Utc>, Option<String>, Option<String>)>(
-        r#"SELECT id, plate, confidence, camera_id, timestamp, plate_crop_original, plate_crop
+    let rows = sqlx::query_as::<_, (i64, String, f64, Option<i64>, DateTime<Utc>, Option<String>, Option<String>, Option<String>)>(
+        r#"SELECT id, plate, confidence, camera_id, timestamp, plate_crop_original, plate_crop, verification_status
            FROM plate_reads
            WHERE (?1 IS NULL OR plate LIKE ?1 OR corrected_plate LIKE ?1)
              AND (?2 IS NULL OR camera_id = ?2)
@@ -759,7 +760,9 @@ pub async fn similar_history_groups(
 
     let mut hashed = Vec::new();
     let mut metadata = std::collections::HashMap::new();
-    for (id, plate, confidence, camera_id, timestamp, original, rectified) in rows {
+    for (id, plate, confidence, camera_id, timestamp, original, rectified, verification_status) in
+        rows
+    {
         let Some(crop) = original.or(rectified) else {
             continue;
         };
@@ -782,6 +785,7 @@ pub async fn similar_history_groups(
                 camera_id,
                 timestamp,
                 crop,
+                verification_status,
             },
         );
     }

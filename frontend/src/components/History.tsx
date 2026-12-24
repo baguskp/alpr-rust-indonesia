@@ -29,6 +29,7 @@ import PlateCorrectDialog from './PlateCorrectDialog';
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
 import { resolveBulkVerification } from '@/lib/plate-review-utils';
+import { visibleSimilarGroups, type SimilarGroupEntry } from '@/lib/similar-groups-utils';
 import HistoryAnomalyTags, { type AnomalyCategory, type HistoryAnomalyCategory } from './HistoryAnomalyTags';
 import AnomalyReportDialog from './AnomalyReportDialog';
 import { Download, CheckCircle2, XCircle } from 'lucide-react';
@@ -338,7 +339,7 @@ export default function History({
   const [groupOpen, setGroupOpen] = useState(false);
   const [groupsBusy, setGroupsBusy] = useState(false);
   const [groupsError, setGroupsError] = useState<string | null>(null);
-  const [similarGroups, setSimilarGroups] = useState<Array<{ items: Array<{ id: number; plate: string; confidence: number; camera_id?: number | null; timestamp: string; crop: string }> }>>([]);
+  const [similarGroups, setSimilarGroups] = useState<Array<{ items: Array<SimilarGroupEntry & { crop: string }> }>>([]);
   const [groupPlate, setGroupPlate] = useState('');
   const [groupOpinions, setGroupOpinions] = useState<Record<number, Array<{ plate: string; confidence: number }>>>({});
   const [groupOpinionsBusy, setGroupOpinionsBusy] = useState(false);
@@ -382,22 +383,26 @@ export default function History({
     return () => { cancelled = true; };
   }, [groupOpen, similarGroups]);
 
+  const loadSimilarGroups = async () => {
+    const params = new URLSearchParams();
+    if (cameraFilter) params.set('camera_id', cameraFilter);
+    if (dateFrom) params.set('from', dateFrom);
+    if (dateTo) params.set('to', dateTo);
+    if (search) params.set('plate', search);
+    if (statusFilter) params.set('status', statusFilter);
+    if (maxConfidence !== '' && !Number.isNaN(Number(maxConfidence))) {
+      params.set('max_confidence', String(Number(maxConfidence) / 100));
+    }
+    const response = await AXIOS_INSTANCE.get<typeof similarGroups>(`/api/history/similar-groups?${params.toString()}`);
+    setSimilarGroups(visibleSimilarGroups(response.data, statusFilter));
+  };
+
   const findSimilarGroups = async () => {
     setGroupOpen(true);
     setGroupsBusy(true);
     setGroupsError(null);
     try {
-      const params = new URLSearchParams();
-      if (cameraFilter) params.set('camera_id', cameraFilter);
-      if (dateFrom) params.set('from', dateFrom);
-      if (dateTo) params.set('to', dateTo);
-      if (search) params.set('plate', search);
-      if (statusFilter) params.set('status', statusFilter);
-      if (maxConfidence !== '' && !Number.isNaN(Number(maxConfidence))) {
-        params.set('max_confidence', String(Number(maxConfidence) / 100));
-      }
-      const response = await AXIOS_INSTANCE.get<typeof similarGroups>(`/api/history/similar-groups?${params.toString()}`);
-      setSimilarGroups(response.data);
+      await loadSimilarGroups();
     } catch (error) {
       setGroupsError(getErrorMessage(error) || 'Gagal mencari kelompok mirip');
     } finally {
@@ -426,14 +431,19 @@ export default function History({
       }
     }
     setGroupConfirmOpen(false);
-    setGroupsBusy(false);
     if (failed.length > 0) {
       setGroupsError(`${failed.length} data gagal disimpan (ID: ${failed.join(', ')})`);
       setSelectedIds(new Set(failed));
     } else {
       setSelectedIds(new Set());
       setGroupPlate('');
+      try {
+        await loadSimilarGroups();
+      } catch (error) {
+        setGroupsError(getErrorMessage(error) || 'Gagal memuat ulang kelompok mirip');
+      }
     }
+    setGroupsBusy(false);
     onReload?.();
   };
 
