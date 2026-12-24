@@ -110,6 +110,19 @@ fn reconnect_delay(attempt: u32) -> Duration {
     Duration::from_secs((initial.saturating_mul(factor)).min(max))
 }
 
+/// Pipeline RTSP dengan caps framerate eksplisit setelah videorate.
+/// `max-rate` dinamis tanpa caps bisa memicu assertion durasi buffer pada GStreamer.
+fn build_pipeline(rtsp_url: &str, fps: u32) -> String {
+    let safe_url = rtsp_url.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "rtspsrc location=\"{}\" latency=100 protocols=tcp ! decodebin ! videorate name=rate_limiter ! video/x-raw,framerate={}/1 ! tee name=t \
+         t. ! queue ! videoconvert ! video/x-raw,format=RGB ! appsink name=rust_sink drop=true max-buffers=1 \
+         t. ! queue ! videoconvert ! jpegenc quality=20 ! appsink name=browser_sink drop=true max-buffers=1",
+        safe_url,
+        fps.max(1)
+    )
+}
+
 pub async fn start_rtsp_ingest(
     camera_id: i64,
     jpeg_tx: broadcast::Sender<Option<axum::body::Bytes>>,
@@ -135,14 +148,7 @@ pub async fn start_rtsp_ingest(
         );
 
         let current_fps = Arc::new(AtomicU32::new(fps));
-
-        let safe_url = rtsp_url.replace('\\', "\\\\").replace('"', "\\\"");
-        let pipeline_str = format!(
-            "rtspsrc location=\"{}\" latency=100 protocols=tcp ! decodebin ! videorate name=rate_limiter drop-only=true ! tee name=t \
-             t. ! queue ! videoconvert ! video/x-raw,format=RGB ! appsink name=rust_sink drop=true max-buffers=1 \
-             t. ! queue ! videoconvert ! jpegenc quality=20 ! appsink name=browser_sink drop=true max-buffers=1",
-            safe_url
-        );
+        let pipeline_str = build_pipeline(&rtsp_url, fps);
 
         let pipeline = match gstreamer::parse::launch(&pipeline_str) {
             Ok(p) => p.downcast::<gstreamer::Pipeline>().unwrap(),
@@ -164,12 +170,6 @@ pub async fn start_rtsp_ingest(
                 }
             }
         };
-
-        let rate_limiter = pipeline.by_name("rate_limiter").unwrap();
-        rate_limiter.set_property(
-            "max-rate",
-            current_fps.load(Ordering::Relaxed).max(1) as i32,
-        );
 
         let browser_sink = pipeline.by_name("browser_sink").unwrap();
         let browser_appsink = browser_sink.downcast::<AppSink>().unwrap();
@@ -342,9 +342,13 @@ pub async fn start_rtsp_ingest(
                     }
 
                     if config.fps != current_fps.load(Ordering::Relaxed) {
-                        tracing::info!("[CAM {}] Updating FPS limit to {}", camera_id, config.fps);
-                        rate_limiter.set_property("max-rate", config.fps.max(1) as i32);
-                        current_fps.store(config.fps, Ordering::Relaxed);
+                        // Framerate is caps-based, so a change restarts the pipeline.
+                        tracing::info!(
+                            "[CAM {}] FPS berubah ke {}, restart pipeline",
+                            camera_id,
+                            config.fps
+                        );
+                        break;
                     }
 
                     if config.roi != roi || config.excludes != excludes {
@@ -406,4 +410,21 @@ fn stop_pipeline(
 
     let _ = pipeline.set_state(gstreamer::State::Null);
     let _ = jpeg_tx.send(None);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn pipeline_caps_framerate_instead_of_dynamic_max_rate() {
+        let pipeline = super::build_pipeline("rtsp://cam/stream", 2);
+        assert!(pipeline.contains("video/x-raw,framerate=2/1"));
+        assert!(!pipeline.contains("max-rate"));
+        assert!(!pipeline.contains("drop-only=true"));
+    }
+
+    #[test]
+    fn pipeline_escapes_rtsp_url_quotes() {
+        let pipeline = super::build_pipeline("rtsp://cam/a\"b", 1);
+        assert!(pipeline.contains("a\\\"b"));
+    }
 }
