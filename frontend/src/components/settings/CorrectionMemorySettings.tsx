@@ -10,6 +10,8 @@ interface CorrectionRow {
   raw: string;
   corrected: string;
   hits: number;
+  confirmations: number;
+  qualifying: boolean;
   updated_at: string;
 }
 
@@ -51,9 +53,10 @@ export default function CorrectionMemorySettings() {
         </CardTitle>
         <CardDescription>
           Setiap kali Anda menekan <b>Koreksi</b> di History, pasangan “bacaan OCR salah → plat
-          benar” disimpan di sini. Hanya berlaku bila bacaan yang <b>sama persis</b> muncul lagi —
-          tidak ada generalisasi per huruf, jadi plat lain tidak ikut berubah. Hapus entri bila
-          koreksinya keliru.
+          benar” dicatat di sini. Koreksi baru <b>diterapkan otomatis</b> setelah dikonfirmasi
+          minimal 3 passage berbeda dan ≥90% dominan. Hanya berlaku bila bacaan yang sama persis
+          muncul lagi — tidak ada generalisasi per huruf. Hapus entri untuk menghentikan
+          penerapannya.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -80,6 +83,12 @@ export default function CorrectionMemorySettings() {
                     <span className="font-mono font-semibold">{row.corrected}</span>
                   </div>
                   <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                    <span
+                      className={row.qualifying ? 'text-emerald-600 dark:text-emerald-400' : ''}
+                      title="Jumlah passage berbeda yang mengonfirmasi koreksi ini"
+                    >
+                      {row.qualifying ? 'Aktif' : 'Belum berlaku'} · {row.confirmations} konfirmasi
+                    </span>
                     <span title="Berapa kali koreksi ini dipakai">{row.hits}× dipakai</span>
                     <Button
                       variant="ghost"
