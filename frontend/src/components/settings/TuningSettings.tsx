@@ -8,6 +8,7 @@ import { Slider } from '@/components/ui/slider';
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 
 type Tuning = {
+  SNAPSHOT_CROP_PADDING: number;
   PLATE_DETECTOR_CONF: number;
   PLATE_MIN_VOTES: number;
   PLATE_VOTE_WINDOW_SECS: number;
@@ -143,6 +144,17 @@ export default function TuningSettings() {
             baik pada beberapa crop nyata (mis. angka 4), tetapi belum diuji untuk semua kamera.
           </p>
         </div>
+
+        <Row
+          label="Ruang tambahan crop bukti (piksel)"
+          display={`${data.SNAPSHOT_CROP_PADDING} px`}
+          value={data.SNAPSHOT_CROP_PADDING}
+          min={0}
+          max={40}
+          step={1}
+          hint="Menambah area di sekitar kotak plat pada crop bukti/History, supaya huruf yang sedikit di luar kotak tidak terpotong. Tidak mengubah input OCR maupun hasil baca. 12–16 px cocok untuk 1080p."
+          onCommit={(v) => set({ SNAPSHOT_CROP_PADDING: v })}
+        />
 
         <Row
           label="Panjang minimal plat"

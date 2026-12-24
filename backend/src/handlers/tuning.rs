@@ -19,6 +19,12 @@ struct Knob {
 
 const KNOBS: &[Knob] = &[
     Knob {
+        key: "SNAPSHOT_CROP_PADDING",
+        default: 14.0,
+        min: 0.0,
+        max: 40.0,
+    },
+    Knob {
         key: "PLATE_DETECTOR_CONF",
         default: 0.45,
         min: 0.05,
@@ -254,4 +260,13 @@ pub async fn update_lpr_engine(
     config::set_override("LPR_ENGINE", Some(&engine));
     tracing::info!("[SETTING] mesin LPR global diubah ke '{}'", engine);
     Ok(Json(LprEngineResponse { engine }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn exposes_snapshot_crop_padding_knob() {
+        let values = super::current_values();
+        assert!(values.get("SNAPSHOT_CROP_PADDING").is_some());
+    }
 }

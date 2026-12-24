@@ -71,7 +71,7 @@ pub async fn save_crop(
             .as_millis();
 
         let (x1, y1, x2, y2) = bbox;
-        let pad = crate::config::f32_var("SNAPSHOT_CROP_PADDING", 6.0);
+        let pad = crate::config::f32_var("SNAPSHOT_CROP_PADDING", 14.0);
         let cx1 = (x1 - pad).max(0.0).min(width.saturating_sub(1) as f32) as u32;
         let cy1 = (y1 - pad).max(0.0).min(height.saturating_sub(1) as f32) as u32;
         let cx2 = (x2 + pad).max(0.0).min(width.saturating_sub(1) as f32) as u32;
