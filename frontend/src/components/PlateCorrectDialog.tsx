@@ -431,7 +431,7 @@ export default function PlateCorrectDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
-      <DialogContent className="flex h-[92dvh] max-h-[92dvh] w-[calc(100%-1rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0 sm:h-[min(90vh,860px)] sm:w-full sm:max-w-4xl">
+      <DialogContent className="flex h-[100dvh] max-h-[100dvh] min-h-0 w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[min(90vh,860px)] sm:max-h-[min(90vh,860px)] sm:w-full sm:max-w-4xl sm:rounded-xl">
         <DialogHeader className="shrink-0 border-b px-4 py-3 pr-10">
           <DialogTitle className="flex items-center gap-2">
             <PencilLine className="h-4 w-4" /> Verifikasi plat
@@ -442,23 +442,23 @@ export default function PlateCorrectDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
           {plate?.snapshot_image && (
-            <aside className="flex max-h-[26vh] shrink-0 flex-col border-b bg-slate-950/95 p-2 md:max-h-none md:w-[45%] md:border-b-0 md:border-r md:p-3">
-              <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-slate-800 bg-slate-950 p-1.5">
+            <aside className="relative z-0 flex max-h-[22vh] min-h-0 shrink-0 flex-col overflow-hidden border-b bg-slate-950/95 p-2 md:max-h-none md:w-[45%] md:border-b-0 md:border-r md:p-3">
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-800 bg-slate-950 p-1.5">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <p className="text-[11px] text-slate-400">Full frame</p>
                   {badgePlate && <PlateBadge plate={badgePlate} size="md" />}
                 </div>
                 {fullFrameUrl ? (
-                  <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-[20vh] md:max-h-[64vh]" />
+                  <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-[16vh] md:max-h-[64vh]" />
                 ) : (
                   <div className="flex min-h-24 items-center justify-center text-xs text-slate-500">Memuat gambar…</div>
                 )}
               </div>
             </aside>
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+          <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 pb-8 sm:p-4">
           {manualEditor ? (
             <div className="flex h-full min-h-0 flex-col gap-2">
               <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-2 text-[11px]">
@@ -503,6 +503,27 @@ export default function PlateCorrectDialog({
             </div>
           ) : (
           <div className="space-y-3">
+          {editing && (imageUrl || rectifiedUrl) && (
+            <div className="sticky top-0 z-20 -mx-3 border-b border-border/80 bg-background/95 px-3 py-2 shadow-sm backdrop-blur sm:hidden">
+              <div className="flex items-center gap-2">
+                <p className="shrink-0 text-[11px] font-medium text-muted-foreground">Referensi</p>
+                <div className="flex min-w-0 flex-1 gap-2">
+                  {imageUrl && (
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-slate-950 p-1">
+                      <img src={imageUrl} alt="Referensi crop asli Rust" className="h-12 min-w-0 flex-1 rounded object-contain" />
+                      <span className="shrink-0 text-[10px] text-slate-300">Rust</span>
+                    </div>
+                  )}
+                  {rectifiedUrl && (
+                    <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-slate-950 p-1">
+                      <img src={rectifiedUrl} alt="Referensi crop rectified" className="h-12 min-w-0 flex-1 rounded object-contain" />
+                      <span className="shrink-0 text-[10px] text-slate-300">Rectified</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
           <div className="space-y-2">
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border bg-slate-950 p-2">
@@ -513,7 +534,7 @@ export default function PlateCorrectDialog({
                       <img
                         src={imageUrl}
                         alt="Crop plat asli Rust"
-                        className="block max-h-24 w-auto max-w-full rounded object-contain sm:max-h-32"
+                        className="block max-h-20 w-auto max-w-full rounded object-contain sm:max-h-32"
                         onLoad={(event) => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
                       />
                       {showRectifyPoints && derivedImage?.points?.length === 4 && imageSize && (
@@ -531,7 +552,7 @@ export default function PlateCorrectDialog({
                   {badgePlate && <PlateBadge plate={badgePlate} size="sm" />}
                 </div>
                 <div className="flex min-h-16 items-center justify-center overflow-hidden">
-                  {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-24 w-auto max-w-full rounded object-contain sm:max-h-32" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
+                  {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-20 w-auto max-w-full rounded object-contain sm:max-h-32" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
                 </div>
               </div>
             </div>
@@ -813,7 +834,7 @@ export default function PlateCorrectDialog({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col gap-2 border-t bg-muted/50 p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex shrink-0 flex-col gap-1.5 border-t bg-muted/50 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:p-3">
           <div className="min-w-0 flex-1 text-xs">
             {manualEditor ? (
               <>
