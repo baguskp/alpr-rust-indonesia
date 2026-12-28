@@ -222,6 +222,18 @@ const KNOBS: &[Knob] = &[
         min: 0.5,
         max: 0.99,
     },
+    Knob {
+        key: "HISTORY_REFERENCE_WINDOW_MINUTES",
+        default: 30.0,
+        min: 1.0,
+        max: 120.0,
+    },
+    Knob {
+        key: "HISTORY_REFERENCE_MAX_CANDIDATES",
+        default: 3.0,
+        min: 1.0,
+        max: 10.0,
+    },
 ];
 
 const BOOL_KNOBS: &[&str] = &[
@@ -433,5 +445,12 @@ mod tests {
         assert!(values.get("SNAPSHOT_CROP_PADDING").is_some());
         assert_eq!(values["defaults"]["PLATE_MIN_VOTES"], 2.0);
         assert_eq!(values["defaults"]["RECTIFY_ENABLED"], true);
+    }
+
+    #[test]
+    fn exposes_history_reference_settings() {
+        let values = super::current_values();
+        assert_eq!(values["HISTORY_REFERENCE_WINDOW_MINUTES"], 30.0);
+        assert_eq!(values["HISTORY_REFERENCE_MAX_CANDIDATES"], 3.0);
     }
 }

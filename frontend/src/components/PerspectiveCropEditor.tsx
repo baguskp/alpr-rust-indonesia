@@ -92,7 +92,7 @@ export default function PerspectiveCropEditor({
         </div>
       </div>
       <div
-        className={`w-full touch-none select-none overflow-auto rounded bg-slate-950 ${controlled ? 'min-h-[200px] flex-1' : 'h-[420px] max-h-[60vh]'}`}
+        className={`w-full touch-none select-none overflow-auto rounded bg-slate-950 ${controlled ? 'min-h-[200px] max-h-[55vh] md:flex-1' : 'h-[420px] max-h-[60vh]'}`}
         onPointerMove={(event) => {
           if (panRef.current) {
             event.currentTarget.scrollLeft =

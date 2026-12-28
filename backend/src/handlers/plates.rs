@@ -4,12 +4,13 @@ use axum::{
     response::{IntoResponse, Response},
     Extension, Json,
 };
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::{
+    config,
     error::{AppError, AppErrorResponse},
     lpr::{
         fastalpr::FastAlprClient,
@@ -674,6 +675,10 @@ pub struct SimilarHistoryItem {
     pub timestamp: DateTime<Utc>,
     pub visual_distance: u32,
     pub score: f32,
+    pub crop: Option<String>,
+    pub corrected_plate: Option<String>,
+    pub verification_status: Option<String>,
+    pub is_correct: Option<bool>,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -804,6 +809,18 @@ pub async fn similar_history_groups(
     Ok(Json(groups))
 }
 
+fn history_reference_match(visual_distance: u32, ocr_distance: usize, trusted: bool) -> bool {
+    visual_distance <= 24 || (trusted && ocr_distance <= 2)
+}
+
+fn history_reference_bounds(source: DateTime<Utc>, minutes: u64) -> (DateTime<Utc>, DateTime<Utc>) {
+    let safe_minutes = minutes.min(i64::MAX as u64) as i64;
+    (
+        source - Duration::minutes(safe_minutes),
+        source + Duration::minutes(safe_minutes),
+    )
+}
+
 #[utoipa::path(
     get,
     path = "/api/history/{id}/similar",
@@ -838,6 +855,9 @@ pub async fn similar_history(
     let source_image = image::load_from_memory(&source_bytes)
         .map_err(|e| AppError::internal(format!("Crop sumber tidak valid: {e}")))?;
     let source_hash = similarity::hash_image(&source_image);
+    let window_minutes = config::u64_var("HISTORY_REFERENCE_WINDOW_MINUTES", 30).clamp(1, 120);
+    let max_candidates = config::usize_var("HISTORY_REFERENCE_MAX_CANDIDATES", 3).clamp(1, 10);
+    let (window_start, window_end) = history_reference_bounds(source.3, window_minutes);
 
     let candidates = sqlx::query_as::<
         _,
@@ -849,19 +869,41 @@ pub async fn similar_history(
             DateTime<Utc>,
             Option<String>,
             Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<bool>,
         ),
     >(
-        "SELECT id, plate, confidence, camera_id, timestamp, plate_crop_original, plate_crop
-         FROM plate_reads WHERE id <> ? ORDER BY id DESC LIMIT 1000",
+        "SELECT id, plate, confidence, camera_id, timestamp, plate_crop_original, plate_crop,
+                corrected_plate, verification_status, is_correct
+         FROM plate_reads
+         WHERE id <> ? AND datetime(timestamp) >= datetime(?) AND datetime(timestamp) <= datetime(?)
+         ORDER BY timestamp DESC, id DESC
+         LIMIT 1000",
     )
     .bind(id)
+    .bind(window_start)
+    .bind(window_end)
     .fetch_all(&state.db)
     .await
     .map_err(|e| AppError::internal(e.to_string()))?;
 
+    let window_seconds = window_minutes.saturating_mul(60).max(1) as f32;
     let mut matches = Vec::new();
-    for (candidate_id, plate, confidence, camera_id, timestamp, original, rectified) in candidates {
-        let Some(path) = original.or(rectified) else {
+    for (
+        candidate_id,
+        plate,
+        confidence,
+        camera_id,
+        timestamp,
+        original,
+        rectified,
+        corrected_plate,
+        verification_status,
+        is_correct,
+    ) in candidates {
+        let crop = original.or(rectified);
+        let Some(path) = crop.clone() else {
             continue;
         };
         let Ok(name) = crate::validation::validate_snapshot_filename(&path) else {
@@ -875,17 +917,18 @@ pub async fn similar_history(
         };
         let candidate_hash = similarity::hash_image(&image);
         let visual_distance = similarity::distance(&source_hash, &candidate_hash);
-        if !similarity::is_similar(&source_hash, &candidate_hash) {
+        let comparison_plate = corrected_plate.as_deref().unwrap_or(&plate);
+        let ocr_distance = plate_distance(&source.0, comparison_plate);
+        let trusted = matches!(verification_status.as_deref(), Some("VERIFIED" | "CORRECTED"))
+            || is_correct.is_some();
+        if !history_reference_match(visual_distance, ocr_distance, trusted) {
             continue;
         }
 
         let seconds = (source.3 - timestamp).num_seconds().unsigned_abs();
-        if seconds > 1800 {
-            continue;
-        }
         let visual = 1.0 - visual_distance as f32 / 256.0;
-        let temporal = 1.0 - seconds as f32 / 1800.0;
-        let ocr = 1.0 - (plate_distance(&source.0, &plate).min(4) as f32 / 4.0);
+        let temporal = 1.0 - seconds as f32 / window_seconds;
+        let ocr = 1.0 - (ocr_distance.min(4) as f32 / 4.0);
         let score = 0.60 * visual + 0.25 * temporal + 0.15 * ocr;
         if score >= 0.55 {
             matches.push(SimilarHistoryItem {
@@ -896,11 +939,15 @@ pub async fn similar_history(
                 timestamp,
                 visual_distance,
                 score,
+                crop,
+                corrected_plate,
+                verification_status,
+                is_correct,
             });
         }
     }
     matches.sort_by(|a, b| b.score.total_cmp(&a.score));
-    matches.truncate(12);
+    matches.truncate(max_candidates);
     Ok(Json(matches))
 }
 
@@ -1522,6 +1569,31 @@ pub async fn export_crop_corrections(
             .unwrap(),
     );
     Ok((headers, bytes).into_response())
+}
+
+#[cfg(test)]
+mod history_reference_tests {
+    use super::{history_reference_bounds, history_reference_match};
+    use chrono::{Duration, TimeZone, Utc};
+
+    #[test]
+    fn searches_the_configured_period_around_the_current_read() {
+        let source = Utc.with_ymd_and_hms(2026, 12, 25, 10, 0, 0).unwrap();
+        assert_eq!(
+            history_reference_bounds(source, 30),
+            (
+                source - Duration::minutes(30),
+                source + Duration::minutes(30),
+            ),
+        );
+    }
+
+    #[test]
+    fn trusted_fuzzy_plate_can_match_when_crop_alignment_differs() {
+        assert!(history_reference_match(125, 2, true));
+        assert!(!history_reference_match(125, 2, false));
+        assert!(!history_reference_match(25, 3, true));
+    }
 }
 
 #[cfg(test)]

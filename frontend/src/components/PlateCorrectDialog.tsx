@@ -18,7 +18,14 @@ import { replaceCorrectionChar } from '@/lib/plate-correction-utils';
 import { resolvePlateReview, type PlateReviewResult } from '@/lib/plate-review-utils';
 import PerspectiveCropEditor, { type PerspectivePoint } from './PerspectiveCropEditor';
 import ZoomableImage from './ZoomableImage';
+import SnapshotImage from './SnapshotImage';
 import { clampRectifyPoints } from './perspective-rectify-utils';
+import { hasTextEntryFocus, isKeyboardViewportOpen } from '@/lib/keyboard-visibility-utils';
+import {
+  referencePlate,
+  selectReferenceSuggestion,
+  type HistoryReferenceCandidate,
+} from '@/lib/history-reference-utils';
 import type { AnomalyCategory, HistoryAnomalyCategory } from './HistoryAnomalyTags';
 import PlateBadge from './PlateBadge';
 
@@ -105,6 +112,7 @@ export default function PlateCorrectDialog({
   onDone,
   categories = [],
   categoriesLoading = false,
+  cameraName,
 }: {
   plate: CorrectablePlate | null;
   open: boolean;
@@ -112,6 +120,7 @@ export default function PlateCorrectDialog({
   onDone?: () => void;
   categories?: AnomalyCategory[];
   categoriesLoading?: boolean;
+  cameraName?: (cameraId?: number | null) => string;
 }) {
   const [chars, setChars] = useState<string[]>([]);
   const [busy, setBusy] = useState<'save' | null>(null);
@@ -125,6 +134,9 @@ export default function PlateCorrectDialog({
   } | null>(null);
   const [secondOpinionLoading, setSecondOpinionLoading] = useState(false);
   const [secondOpinionError, setSecondOpinionError] = useState<string | null>(null);
+  const [referenceCandidates, setReferenceCandidates] = useState<HistoryReferenceCandidate[]>([]);
+  const [referenceLoading, setReferenceLoading] = useState(false);
+  const [referenceError, setReferenceError] = useState<string | null>(null);
   const [derivedImage, setDerivedImage] = useState<{
     mode: 'gray' | 'rectify' | 'esrgan';
     url: string;
@@ -262,6 +274,33 @@ export default function PlateCorrectDialog({
     };
   }, [open, plate?.id, plate?.plate_crop]);
 
+  useEffect(() => {
+    if (!open || !plate?.id) {
+      setReferenceCandidates([]);
+      setReferenceError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setReferenceCandidates([]);
+    setReferenceError(null);
+    setReferenceLoading(true);
+    AXIOS_INSTANCE.get<HistoryReferenceCandidate[]>(`/api/history/${plate.id}/similar`)
+      .then((response) => {
+        if (!cancelled) setReferenceCandidates(response.data ?? []);
+      })
+      .catch((err) => {
+        if (!cancelled) setReferenceError(getErrorMessage(err) || 'Pembanding history tidak tersedia');
+      })
+      .finally(() => {
+        if (!cancelled) setReferenceLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, plate?.id]);
+
   const originalName = plate?.plate_crop_original || plate?.snapshot_image || '';
   const rectifiedName = localRectifiedName || plate?.plate_crop || '';
   const fullFrameName = plate?.snapshot_image || '';
@@ -314,6 +353,46 @@ export default function PlateCorrectDialog({
   const valid = Boolean(layout) && chars.some((c) => c !== '?');
   const editing = decision === 'revise';
   const unverifiable = decision === 'unverifiable';
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open || !editing || manualEditor || typeof window === 'undefined') {
+      setKeyboardOpen(false);
+      return;
+    }
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+
+    const updateKeyboardState = () => {
+      const active = document.activeElement;
+      const textEntryFocused = hasTextEntryFocus({
+        tagName: active?.tagName,
+        contentEditable: active?.getAttribute('contenteditable'),
+      });
+      setKeyboardOpen(
+        isKeyboardViewportOpen({
+          viewportHeight: viewport.height,
+          layoutHeight: window.innerHeight,
+          textEntryFocused,
+        }),
+      );
+    };
+
+    viewport.addEventListener('resize', updateKeyboardState);
+    viewport.addEventListener('scroll', updateKeyboardState);
+    return () => {
+      viewport.removeEventListener('resize', updateKeyboardState);
+      viewport.removeEventListener('scroll', updateKeyboardState);
+    };
+  }, [editing, manualEditor, open]);
+
+  const focusRevisionField = (input: HTMLInputElement) => {
+    setKeyboardOpen(true);
+    window.setTimeout(() => {
+      if (input.isConnected) input.scrollIntoView({ block: 'center', inline: 'nearest' });
+    }, 250);
+  };
+  const keyboardCompact = keyboardOpen && editing && !manualEditor;
 
   const chooseDecision = (next: 'correct' | 'revise' | 'unverifiable') => {
     setReview(null);
@@ -330,6 +409,16 @@ export default function PlateCorrectDialog({
   const onTextChange = (value: string) => {
     setReview(null);
     setChars(value.toUpperCase().replace(/[^A-Z0-9?]/g, '').split(''));
+  };
+
+  const referenceSuggestion = useMemo(
+    () => selectReferenceSuggestion(referenceCandidates),
+    [referenceCandidates],
+  );
+
+  const applyReference = (candidate: HistoryReferenceCandidate) => {
+    setDecision('revise');
+    onTextChange(referencePlate(candidate));
   };
 
   const reviewChanges = () => {
@@ -382,6 +471,8 @@ export default function PlateCorrectDialog({
       <Input
         value={chars[i] ?? ''}
         onChange={(e) => setCharAt(i, e.target.value)}
+        onFocus={(event) => focusRevisionField(event.currentTarget)}
+        onBlur={() => setKeyboardOpen(false)}
         maxLength={1}
         disabled={busy !== null}
         aria-label={`Karakter ke-${i + 1}`}
@@ -444,7 +535,7 @@ export default function PlateCorrectDialog({
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
           {plate?.snapshot_image && (
-            <aside className="relative z-0 flex max-h-[22vh] min-h-0 shrink-0 flex-col overflow-hidden border-b bg-slate-950/95 p-2 md:max-h-none md:w-[45%] md:border-b-0 md:border-r md:p-3">
+            <aside className={`relative z-0 flex max-h-[22vh] min-h-0 shrink-0 flex-col overflow-hidden border-b bg-slate-950/95 p-2 md:max-h-none md:w-[45%] md:border-b-0 md:border-r md:p-3 ${keyboardCompact ? 'hidden md:flex' : ''}`}>
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-800 bg-slate-950 p-1.5">
                 <div className="mb-1 flex items-center justify-between gap-2">
                   <p className="text-[11px] text-slate-400">Full frame</p>
@@ -460,7 +551,7 @@ export default function PlateCorrectDialog({
           )}
           <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 pb-8 sm:p-4">
           {manualEditor ? (
-            <div className="flex h-full min-h-0 flex-col gap-2">
+            <div className="flex min-h-0 flex-col gap-2 md:h-full">
               <div className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-2 text-[11px]">
                 <span className="text-muted-foreground">Sumber 4 titik:</span>
                 <label className="flex cursor-pointer items-center gap-1.5">
@@ -729,6 +820,74 @@ export default function PlateCorrectDialog({
             </div>
           )}
 
+          {(referenceLoading || referenceError || referenceCandidates.length > 0) && (
+            <div className="space-y-2 rounded-lg border border-violet-500/30 bg-violet-500/5 p-2.5 sm:p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">History sekitar waktu ini</p>
+                  <p className="text-[11px] text-muted-foreground">Tangkapan dekat dari semua kamera dalam rentang yang disetel.</p>
+                </div>
+                {referenceLoading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-600" />}
+              </div>
+              {referenceError ? (
+                <p className="text-[11px] text-muted-foreground">{referenceError}</p>
+              ) : (
+                <>
+                  {referenceSuggestion && (
+                    <div className="flex flex-col gap-2 rounded-md border border-violet-500/40 bg-background/70 p-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="text-[11px] font-medium text-muted-foreground">Saran plat:</span>
+                        <PlateBadge plate={referencePlate(referenceSuggestion)} size="sm" />
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8 w-full sm:w-auto"
+                        onClick={() => applyReference(referenceSuggestion)}
+                        disabled={busy !== null}
+                      >
+                        Gunakan saran
+                      </Button>
+                    </div>
+                  )}
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {referenceCandidates.map((candidate) => (
+                      <div key={candidate.id} className="flex min-w-0 flex-col gap-2 rounded-md border bg-background/60 p-2">
+                        {candidate.crop && (
+                          <SnapshotImage
+                            snapshotImage={candidate.crop}
+                            contain
+                            compact
+                            plate={referencePlate(candidate)}
+                          />
+                        )}
+                        <div className="min-w-0 space-y-1">
+                          <PlateBadge plate={referencePlate(candidate)} size="sm" />
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            {cameraName?.(candidate.camera_id) ?? `Kamera ${candidate.camera_id ?? '-'}`}
+                          </p>
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            {new Date(candidate.timestamp).toLocaleString()} · {(candidate.score * 100).toFixed(0)}%
+                          </p>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="mt-1 h-auto min-h-7 w-full whitespace-normal px-2 py-1 text-[11px] leading-tight"
+                            onClick={() => applyReference(candidate)}
+                            disabled={busy !== null}
+                          >
+                            Gunakan sebagai pembanding
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {editing ? (
             <div className="space-y-3">
               <div className="space-y-1.5">
@@ -765,6 +924,8 @@ export default function PlateCorrectDialog({
                 <Input
                   value={chars.join('')}
                   onChange={(e) => onTextChange(e.target.value)}
+                  onFocus={(event) => focusRevisionField(event.currentTarget)}
+                  onBlur={() => setKeyboardOpen(false)}
                   placeholder="mis. B1234XYZ atau B299?SGW"
                   className="font-mono uppercase"
                   disabled={busy !== null}
@@ -834,7 +995,7 @@ export default function PlateCorrectDialog({
           </div>
         </div>
 
-        <div className="flex shrink-0 flex-col gap-1.5 border-t bg-muted/50 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:p-3">
+        <div className={`flex shrink-0 flex-col gap-1.5 border-t bg-muted/50 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:p-3 ${keyboardCompact ? 'hidden sm:flex' : ''}`}>
           <div className="min-w-0 flex-1 text-xs">
             {manualEditor ? (
               <>

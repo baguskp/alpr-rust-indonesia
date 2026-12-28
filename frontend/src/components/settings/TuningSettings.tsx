@@ -41,6 +41,8 @@ type Tuning = {
   UPSCALE_MIN_CONFIDENCE: number;
   ENRICHMENT_CONCURRENCY: number;
   SECOND_OPINION_CONCURRENCY: number;
+  HISTORY_REFERENCE_WINDOW_MINUTES: number;
+  HISTORY_REFERENCE_MAX_CANDIDATES: number;
   WEBHOOK_TIMEOUT_SECS: number;
   WEBHOOK_RETRY_MAX: number;
   GATE_TIMEOUT_SECS: number;
@@ -164,6 +166,37 @@ export default function TuningSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-7">
+        <div className="space-y-4 rounded-md border border-cyan-500/30 bg-cyan-500/5 p-3">
+          <div>
+            <p className="text-sm font-semibold">Pembanding History</p>
+            <p className="text-xs text-muted-foreground">
+              Saat memeriksa plat, tampilkan tangkapan sebelumnya dari semua kamera sebagai pembanding.
+            </p>
+          </div>
+          <Row
+            label="Rentang pencarian ke belakang"
+            display={`${data.HISTORY_REFERENCE_WINDOW_MINUTES} menit`}
+            value={data.HISTORY_REFERENCE_WINDOW_MINUTES}
+            defaultValue={data.defaults?.HISTORY_REFERENCE_WINDOW_MINUTES}
+            min={1}
+            max={120}
+            step={1}
+            hint="Hanya history sebelum waktu tangkapan yang sedang diperiksa."
+            onCommit={(v) => set({ HISTORY_REFERENCE_WINDOW_MINUTES: v })}
+          />
+          <Row
+            label="Jumlah kandidat maksimum"
+            display={`${data.HISTORY_REFERENCE_MAX_CANDIDATES} kandidat`}
+            value={data.HISTORY_REFERENCE_MAX_CANDIDATES}
+            defaultValue={data.defaults?.HISTORY_REFERENCE_MAX_CANDIDATES}
+            min={1}
+            max={10}
+            step={1}
+            hint="Kandidat terbaik ditampilkan agar nyaman dibaca, terutama di ponsel."
+            onCommit={(v) => set({ HISTORY_REFERENCE_MAX_CANDIDATES: v })}
+          />
+        </div>
+
         <div className="space-y-2 rounded-md border p-3">
           <Label htmlFor="lprEngineGlobal">Mesin pembaca plat (LPR) — default semua kamera</Label>
           <select

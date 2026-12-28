@@ -86,11 +86,13 @@ function VerifyCell({
   onDone,
   categories,
   categoriesLoading,
+  cameraName,
 }: {
   plate: PlateReadWithCamera;
   onDone?: () => void;
   categories: AnomalyCategory[];
   categoriesLoading: boolean;
+  cameraName?: (cameraId?: number | null) => string;
 }) {
   const verificationStatus = plate.verification_status?.toUpperCase();
   const verified = plate.is_correct !== null && plate.is_correct !== undefined;
@@ -151,6 +153,7 @@ function VerifyCell({
           onDone={onDone}
           categories={categories}
           categoriesLoading={categoriesLoading}
+          cameraName={cameraName}
         />
       </div>
     );
@@ -180,6 +183,7 @@ function VerifyCell({
         onDone={onDone}
         categories={categories}
         categoriesLoading={categoriesLoading}
+        cameraName={cameraName}
       />
     </>
   );
@@ -1003,6 +1007,7 @@ export default function History({
                       onDone={onReload}
                       categories={anomalyCategories}
                       categoriesLoading={anomalyCategoriesLoading}
+                      cameraName={cameraName}
                     />
                   </div>
                   <HistoryAnomalyTags
@@ -1118,6 +1123,7 @@ export default function History({
                         onDone={onReload}
                         categories={anomalyCategories}
                         categoriesLoading={anomalyCategoriesLoading}
+                        cameraName={cameraName}
                       />
                     </TableCell>
                     <TableCell>
