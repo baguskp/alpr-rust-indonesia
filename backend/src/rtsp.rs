@@ -116,8 +116,8 @@ fn build_pipeline(rtsp_url: &str, fps: u32) -> String {
     let safe_url = rtsp_url.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
         "rtspsrc location=\"{}\" latency=100 protocols=tcp ! decodebin ! videorate name=rate_limiter ! video/x-raw,framerate={}/1 ! tee name=t \
-         t. ! queue ! videoconvert ! video/x-raw,format=RGB ! appsink name=rust_sink drop=true max-buffers=1 \
-         t. ! queue ! videoconvert ! jpegenc quality=20 ! appsink name=browser_sink drop=true max-buffers=1",
+         t. ! queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! video/x-raw,format=RGB ! appsink name=rust_sink drop=true max-buffers=1 \
+         t. ! queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! jpegenc quality=20 ! appsink name=browser_sink drop=true max-buffers=1",
         safe_url,
         fps.max(1)
     )
@@ -409,6 +409,9 @@ fn stop_pipeline(
     }
 
     let _ = pipeline.set_state(gstreamer::State::Null);
+    // Tunggu thread rtspsrc/rtpjitterbuffer benar-benar berhenti sebelum pipeline
+    // lama dilepas; tanpa ini reconnect berulang dapat meninggalkan thread dan buffer.
+    let _ = pipeline.state(gstreamer::ClockTime::from_seconds(5));
     let _ = jpeg_tx.send(None);
 }
 
@@ -420,6 +423,7 @@ mod tests {
         assert!(pipeline.contains("video/x-raw,framerate=2/1"));
         assert!(!pipeline.contains("max-rate"));
         assert!(!pipeline.contains("drop-only=true"));
+        assert!(pipeline.contains("queue leaky=downstream max-size-buffers=2"));
     }
 
     #[test]
