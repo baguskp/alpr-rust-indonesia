@@ -64,6 +64,10 @@ fn is_better_vote(quality: f32, confidence: f32, best_quality: f32, best_confide
     quality > best_quality || (quality == best_quality && confidence > best_confidence)
 }
 
+fn vote_expired(first_seen: std::time::Instant, now: std::time::Instant, window_secs: u64) -> bool {
+    now.saturating_duration_since(first_seen).as_secs() >= window_secs
+}
+
 fn maybe_create_preview(
     camera_id: i64,
     bbox: (f32, f32, f32, f32),
@@ -277,9 +281,11 @@ pub fn start_lpr_system(
             .time_to_idle(Duration::from_secs(3600))
             .build();
         // Vote state menyimpan evidence dari frame dengan kualitas terbaik.
+        // Kapasitas kecil + TTL pendek: frame GStreamer 1080p hanya boleh ditahan
+        // selama jendela voting, bukan sejam setelah event dikonfirmasi.
         let votes: Cache<(i64, String), VoteState> = Cache::builder()
-            .max_capacity(1024)
-            .time_to_idle(Duration::from_secs(3600))
+            .max_capacity(256)
+            .time_to_idle(Duration::from_secs(60))
             .build();
         let debounce_cache: Cache<(i64, String), std::time::Instant> = Cache::builder()
             .time_to_idle(Duration::from_secs(3600))
@@ -878,19 +884,23 @@ pub fn start_lpr_system(
                         // (jarak edit <= 2) dalam jendela vote supaya tidak tiap varian
                         // menjadi "plat baru".
                         let mut group: Option<((i64, String), VoteState)> = None;
+                        let mut expired_votes = Vec::new();
                         for (k, state) in votes.iter() {
-                            if k.0 != camera_id
-                                || now_instant.duration_since(state.first_seen).as_secs()
-                                    >= vote_window
-                            {
+                            if vote_expired(state.first_seen, now_instant, vote_window) {
+                                expired_votes.push((*k).clone());
+                                continue;
+                            }
+                            if group.is_some() || k.0 != camera_id {
                                 continue;
                             }
                             if plate_distance(&k.1, &plate) <= 2
                                 || plate_distance(&state.best_plate, &plate) <= 2
                             {
                                 group = Some(((*k).clone(), state.clone()));
-                                break;
                             }
+                        }
+                        for expired_key in expired_votes {
+                            votes.invalidate(&expired_key);
                         }
 
                         let (key, previous) = group.unwrap_or_else(|| {
@@ -923,6 +933,7 @@ pub fn start_lpr_system(
                                     previous.best_event.clone(),
                                 )
                             };
+                        let vote_key = key.clone();
                         votes.insert(
                             key,
                             VoteState {
@@ -1007,6 +1018,7 @@ pub fn start_lpr_system(
                                 // terlihat, ulur waktunya; event baru hanya setelah
                                 // kendaraan hilang dari kamera selama pass_window.
                                 pass_cache.insert(camera_id, (last_plate, now_instant, passage_id));
+                                votes.invalidate(&vote_key);
                                 crate::metrics::on_duplicate(camera_id);
                                 continue;
                             }
@@ -1024,6 +1036,7 @@ pub fn start_lpr_system(
                             (best_plate.clone(), now_instant, passage_id.clone()),
                         );
                         debounce_cache.insert((camera_id, best_plate.clone()), now_instant);
+                        votes.invalidate(&vote_key);
                         crate::metrics::on_vote_confirmed(camera_id);
 
                         // Evidence, OCR text, and bbox come from the same best-quality frame.
@@ -1425,7 +1438,7 @@ mod dedupe_tests {
     use super::{
         enqueue_correction_hit, history_read_before_enrichment, is_better_vote,
         maybe_create_preview, persist_event_crop, persist_primary_files, preview_bbox_matches,
-        publish_read_updates, spawn_preview_worker, try_enrichment_permit,
+        publish_read_updates, spawn_preview_worker, try_enrichment_permit, vote_expired,
     };
     use crate::{
         lpr::plate::plate_distance,
@@ -1439,6 +1452,14 @@ mod dedupe_tests {
         assert!(is_better_vote(0.95, 0.70, 0.40, 0.99));
         assert!(!is_better_vote(0.80, 0.95, 0.90, 0.70));
         assert!(is_better_vote(0.80, 0.95, 0.80, 0.70));
+    }
+
+    #[test]
+    fn vote_expires_after_window() {
+        let now = std::time::Instant::now();
+        assert!(!vote_expired(now, now, 5));
+        assert!(vote_expired(now - std::time::Duration::from_secs(5), now, 5));
+        assert!(!vote_expired(now - std::time::Duration::from_secs(4), now, 5));
     }
 
     #[test]

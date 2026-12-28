@@ -32,6 +32,9 @@ services:
     expose:
       - "3000"
     environment:
+      # Batasi arena malloc glibc: banyak thread GStreamer/ONNX tidak perlu
+      # puluhan arena 64 MB yang menahan memori setelah frame dilepas.
+      - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
       - ENABLE_CUDA=${ENABLE_CUDA:-false}
       - ENABLE_OPENVINO=${ENABLE_OPENVINO:-false}
       - ALPR_MODEL_PROFILE=${ALPR_MODEL_PROFILE:-A}
