@@ -2,12 +2,10 @@ import { useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Camera, AlertCircle, Loader2, RefreshCw, CheckCircle2, Maximize2, Minimize2, Eye, EyeOff } from 'lucide-react';
+import { Camera, AlertCircle, Loader2, RefreshCw, CheckCircle2, Maximize2, Minimize2 } from 'lucide-react';
 import type { PlateRead } from '@/lib/rust_api/schema';
 import { useMjpegStream } from '@/src/hooks/useMjpegStream';
 import { useCameras, type Camera as CameraModel } from '@/lib/cameras';
-import RoiOverlay from './RoiOverlay';
-import ScanOverlay from './scan-overlay';
 import PlateBadge from './PlateBadge';
 import { useDetectionOverlay, type DetectionUpdate } from '@/src/hooks/useDetectionOverlay';
 import { activeDetectionPlate } from './live-view-utils';
@@ -22,13 +20,11 @@ interface LiveViewProps {
 function CameraTile({
   camera,
   maximized = false,
-  showOverlay = true,
   onToggleMaximize,
   liveDetection,
 }: {
   camera: CameraModel;
   maximized?: boolean;
-  showOverlay?: boolean;
   onToggleMaximize?: () => void;
   liveDetection?: DetectionUpdate;
 }) {
@@ -117,29 +113,6 @@ function CameraTile({
             </div>
           )}
 
-          {showOverlay &&
-            status === 'connected' &&
-            (camera.roi || camera.exclude_zones || camera.exclude_polygons) && (
-            <RoiOverlay
-              roi={camera.roi}
-              excludeZones={camera.exclude_zones}
-              excludePolygons={camera.exclude_polygons}
-            />
-          )}
-
-          {status === 'connected' && (
-            <ScanOverlay
-              roi={camera.roi}
-              detectionKey={
-                liveDetection
-                  ? `${liveDetection.timestamp}|${liveDetection.track_id}`
-                  : null
-              }
-              plate={plateText}
-              bbox={liveDetection?.bbox}
-            />
-          )}
-
           {status === 'connected' && (
             <div className="pointer-events-none absolute top-3 right-3 flex flex-col items-end gap-2">
               {plateText && <PlateBadge plate={plateText} size={maximized ? 'lg' : 'md'} />}
@@ -164,17 +137,6 @@ function CameraTile({
 export default function LiveView({ recentPlates, isLoading, isError, onReload }: LiveViewProps) {
   const { data: cameras, isLoading: isLoadingCameras } = useCameras();
   const [focusedId, setFocusedId] = useState<number | null>(null);
-  // Tampilan kotak ROI / area dikecualikan hanya preferensi visual per browser
-  // (fungsinya tetap jalan: crop ROI & masking tetap aktif walau kotak disembunyikan).
-  const [showOverlay, setShowOverlay] = useState(
-    () => localStorage.getItem('alpr.show_overlays') !== '0',
-  );
-  const toggleOverlay = () => {
-    setShowOverlay((v) => {
-      localStorage.setItem('alpr.show_overlays', v ? '0' : '1');
-      return !v;
-    });
-  };
 
   const focusedCamera = cameras?.find((c) => c.id === focusedId) ?? null;
   const liveDetections = useDetectionOverlay();
@@ -195,22 +157,6 @@ export default function LiveView({ recentPlates, isLoading, isError, onReload }:
   return (
     <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
       <div className="xl:col-span-2 space-y-4">
-        <div className="flex justify-end">
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            onClick={toggleOverlay}
-            title={
-              showOverlay
-                ? 'Sembunyikan kotak ROI & area dikecualikan di gambar (aturan tetap aktif)'
-                : 'Tampilkan kotak ROI & area dikecualikan di gambar'
-            }
-          >
-            {showOverlay ? <EyeOff size={14} /> : <Eye size={14} />}
-            {showOverlay ? 'Sembunyikan area' : 'Tampilkan area'}
-          </Button>
-        </div>
         {isLoadingCameras ? (
           <Card>
             <CardContent className="flex items-center justify-center gap-2 py-16 text-muted-foreground">
@@ -223,7 +169,6 @@ export default function LiveView({ recentPlates, isLoading, isError, onReload }:
             <CameraTile
               camera={focusedCamera}
               maximized
-              showOverlay={showOverlay}
               liveDetection={liveDetections[focusedCamera.id]}
               onToggleMaximize={() => setFocusedId(null)}
             />
@@ -239,7 +184,6 @@ export default function LiveView({ recentPlates, isLoading, isError, onReload }:
                 <CameraTile
                   key={camera.id}
                   camera={camera}
-                  showOverlay={showOverlay}
                   liveDetection={liveDetections[camera.id]}
                   onToggleMaximize={() => setFocusedId(camera.id)}
                 />
