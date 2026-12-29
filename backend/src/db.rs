@@ -29,11 +29,12 @@ pub async fn init_db() -> Result<sqlx::SqlitePool, Box<dyn std::error::Error>> {
         let initial_password = configured_password.unwrap_or_else(generate_initial_password);
         let hash = bcrypt::hash(&initial_password, bcrypt::DEFAULT_COST)?;
         sqlx::query(
-            "INSERT INTO users (username, password_hash, is_admin, must_change_password)              VALUES (?, ?, ?, 1)",
+            "INSERT INTO users (username, password_hash, is_admin, must_change_password, role, active, session_version) VALUES (?, ?, ?, 1, ?, 1, 0)",
         )
             .bind("admin")
             .bind(hash)
             .bind(true)
+            .bind("admin")
             .execute(&db)
             .await?;
         if generated_password {

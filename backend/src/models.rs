@@ -482,19 +482,37 @@ impl User {
 pub struct CreateUserPayload {
     pub username: String,
     pub password: String,
-    pub is_admin: bool,
+    #[serde(default)]
+    pub role: Option<UserRole>,
+    #[serde(default)]
+    pub is_admin: Option<bool>,
 }
 
-#[derive(Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ChangePasswordPayload {
     pub new_password: String,
+    #[serde(default)]
+    pub force_change: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateUserRolePayload {
+    pub role: UserRole,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct UpdateUserStatusPayload {
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, utoipa::ToSchema)]
 pub struct UserResponse {
     pub id: i64,
     pub username: String,
     pub is_admin: bool,
+    pub role: String,
+    pub active: bool,
+    pub must_change_password: bool,
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
@@ -538,6 +556,7 @@ pub struct LoginResponse {
     pub token: String,
     /// True kalau akun masih memakai password default (hanya GET yang diizinkan).
     pub must_change_password: bool,
+    pub role: String,
 }
 
 #[derive(Clone, Debug)]

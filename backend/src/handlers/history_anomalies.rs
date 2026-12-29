@@ -877,15 +877,15 @@ mod tests {
             .unwrap();
         sqlx::migrate!().run(&pool).await.unwrap();
         sqlx::query(
-            "INSERT INTO users (username, password_hash, is_admin, must_change_password)
-             VALUES ('anomaly_admin', 'test', 1, 0)",
+            "INSERT INTO users (username, password_hash, is_admin, must_change_password, role)
+             VALUES ('anomaly_admin', 'test', 1, 0, 'admin')",
         )
         .execute(&pool)
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO users (username, password_hash, is_admin, must_change_password)
-             VALUES ('anomaly_operator', 'test', 0, 0)",
+            "INSERT INTO users (username, password_hash, is_admin, must_change_password, role)
+             VALUES ('anomaly_operator', 'test', 0, 0, 'operator')",
         )
         .execute(&pool)
         .await

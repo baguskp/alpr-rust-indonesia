@@ -78,6 +78,13 @@ pub async fn auth_middleware(
         .map_err(|e| AppError::internal(e.to_string()))?
         .ok_or(AppError::unauthorized("User not found"))?;
 
+    if !user.active {
+        return Err(AppError::unauthorized("Account is disabled"));
+    }
+    if claims.session_version != user.session_version {
+        return Err(AppError::unauthorized("Session expired"));
+    }
+
     // Password default belum diganti: izinkan membaca (GET) + ganti password saja.
     if user.must_change_password {
         let path = parts.uri.path().to_string();
@@ -102,8 +109,20 @@ pub async fn admin_middleware(
     req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    if !user.is_admin {
+    if !user.role_enum().is_admin() {
         return Err(AppError::forbidden("Admin privileges required"));
+    }
+
+    Ok(next.run(req).await)
+}
+
+pub async fn operator_middleware(
+    Extension(user): Extension<User>,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    if !matches!(user.role_enum(), crate::auth::UserRole::Admin | crate::auth::UserRole::Operator) {
+        return Err(AppError::forbidden("Operator privileges required"));
     }
 
     Ok(next.run(req).await)

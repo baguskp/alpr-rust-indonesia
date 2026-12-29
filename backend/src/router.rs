@@ -81,7 +81,7 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::list_cameras))
         .routes(routes!(handlers::get_camera_frame))
         .routes(routes!(handlers::get_display_config))
-        .routes(routes!(handlers::change_password))
+        .routes(routes!(handlers::current_user, handlers::change_password))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::auth_middleware,
@@ -98,6 +98,14 @@ pub fn build_router(state: AppState) -> Router {
             handlers::delete_user,
             handlers::get_users
         ))
+        .route(
+            "/api/users/{id}/role",
+            patch(handlers::update_user_role),
+        )
+        .route(
+            "/api/users/{id}/status",
+            patch(handlers::update_user_status),
+        )
         .routes(routes!(
             handlers::create_anomaly_category,
             handlers::update_anomaly_category
