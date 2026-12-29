@@ -1,12 +1,18 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::auth::access::UserRole;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
     pub sub: String,    // Username
     pub iat: usize,     // Issued at timestamp
     pub exp: usize,     // Expiration timestamp
-    pub is_admin: bool, // Admin flag
+    pub is_admin: bool, // Legacy admin flag
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub session_version: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -454,6 +460,22 @@ pub struct User {
     pub is_admin: bool,
     #[serde(default)]
     pub must_change_password: bool,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default = "default_true")]
+    pub active: bool,
+    #[serde(default)]
+    pub session_version: i64,
+}
+
+impl User {
+    pub fn role_enum(&self) -> UserRole {
+        UserRole::parse(&self.role).unwrap_or(if self.is_admin {
+            UserRole::Admin
+        } else {
+            UserRole::Operator
+        })
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]

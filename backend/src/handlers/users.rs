@@ -162,17 +162,21 @@ pub async fn login_user(
     let ttl_days = crate::config::i64_var("JWT_TTL_DAYS", 7).clamp(1, 365);
     let expires_at = now + Duration::days(ttl_days);
 
+    let is_admin = sqlx::query_scalar!(
+        "SELECT is_admin FROM users WHERE username = $1",
+        payload.username
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(|_| AppError::internal("Database error"))?;
+
     let claims = Claims {
         sub: payload.username.clone(),
         iat: now.timestamp() as usize,
         exp: expires_at.timestamp() as usize,
-        is_admin: sqlx::query_scalar!(
-            "SELECT is_admin FROM users WHERE username = $1",
-            payload.username
-        )
-        .fetch_one(&state.db)
-        .await
-        .map_err(|_| AppError::internal("Database error"))?,
+        is_admin,
+        role: if is_admin { "admin" } else { "operator" }.to_string(),
+        session_version: 0,
     };
 
     let token = encode(&state.jwt.header, &claims, &state.jwt.encoding_key)

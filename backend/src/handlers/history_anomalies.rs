@@ -907,6 +907,8 @@ mod tests {
                 iat: 0,
                 exp: 4_000_000_000,
                 is_admin: true,
+                role: "admin".to_string(),
+                session_version: 0,
             },
             &encoding_key,
         )
@@ -918,6 +920,8 @@ mod tests {
                 iat: 0,
                 exp: 4_000_000_000,
                 is_admin: false,
+                role: "operator".to_string(),
+                session_version: 0,
             },
             &encoding_key,
         )

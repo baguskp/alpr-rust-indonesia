@@ -48,6 +48,9 @@ pub async fn auth_middleware(
             password_hash: String::new(),
             is_admin: false,
             must_change_password: false,
+            role: "viewer".to_string(),
+            active: true,
+            session_version: 0,
         });
 
         let req = Request::from_parts(parts, body);

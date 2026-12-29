@@ -936,6 +936,9 @@ mod tests {
             password_hash: String::new(),
             is_admin: false,
             must_change_password: false,
+            role: "operator".to_string(),
+            active: true,
+            session_version: 0,
         };
         assert_eq!(
             require_admin(&user).unwrap_err().status,
