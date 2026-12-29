@@ -168,7 +168,7 @@ pub async fn list_cameras(
     }
 
     // URL RTSP sering menyimpan user:password kamera -> jangan bocor ke non-admin.
-    if !user.is_admin {
+    if !user.role_enum().is_admin() {
         for camera in &mut out {
             camera.camera.rtsp_url = String::new();
         }

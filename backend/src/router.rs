@@ -54,7 +54,7 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::get_branding))
         .routes(routes!(handlers::get_logo));
 
-    let auth_routes = OpenApiRouter::new()
+    let viewer_routes = OpenApiRouter::new()
         .routes(routes!(handlers::list_anomaly_categories))
         .routes(routes!(handlers::anomaly_report_summary))
         .routes(routes!(handlers::download_anomaly_report))
@@ -63,6 +63,19 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::similar_history))
         .routes(routes!(handlers::history_candidates))
         .routes(routes!(handlers::history_fleet_search))
+        .routes(routes!(handlers::get_snapshot))
+        .routes(routes!(handlers::get_allow_list))
+        .routes(routes!(handlers::mjpeg_stream_handler))
+        .routes(routes!(handlers::list_cameras))
+        .routes(routes!(handlers::get_camera_frame))
+        .routes(routes!(handlers::get_display_config))
+        .routes(routes!(handlers::current_user, handlers::change_password))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::auth_middleware,
+        ));
+
+    let operator_routes = OpenApiRouter::new()
         .routes(routes!(handlers::verify_plate))
         .routes(routes!(handlers::replace_history_anomalies))
         .routes(routes!(handlers::second_opinion))
@@ -70,18 +83,41 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::export_dataset))
         .routes(routes!(handlers::export_dataset_zip))
         .routes(routes!(handlers::export_crop_corrections))
-        .routes(routes!(handlers::get_snapshot))
-        .routes(routes!(handlers::get_allow_list, handlers::add_allow_list))
-        .routes(routes!(handlers::delete_allow_list))
+        .routes(routes!(handlers::add_allow_list, handlers::delete_allow_list))
         .routes(routes!(
             handlers::export_allow_list_csv,
             handlers::import_allow_list_csv
         ))
-        .routes(routes!(handlers::mjpeg_stream_handler))
-        .routes(routes!(handlers::list_cameras))
-        .routes(routes!(handlers::get_camera_frame))
-        .routes(routes!(handlers::get_display_config))
-        .routes(routes!(handlers::current_user, handlers::change_password))
+        .route(
+            "/api/character-annotations/queue",
+            get(handlers::get_character_annotation_queue),
+        )
+        .route(
+            "/api/character-annotations/export",
+            get(handlers::export_character_annotations),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}",
+            get(handlers::get_character_annotation).put(handlers::save_character_annotation),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}/rectify",
+            post(handlers::rectify_character_annotation),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}/reopen",
+            post(handlers::reopen_character_annotation),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}/verify",
+            post(handlers::verify_character_annotation),
+        )
+        .route(
+            "/api/character-annotations/{plate_read_id}/reject",
+            post(handlers::reject_character_annotation),
+        )
+        .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
+        .route_layer(middleware::from_fn(auth::operator_middleware))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::auth_middleware,
@@ -93,19 +129,9 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::download_backup))
         .routes(routes!(handlers::validate_backup))
         .routes(routes!(handlers::restore_configuration))
-        .routes(routes!(
-            handlers::create_user,
-            handlers::delete_user,
-            handlers::get_users
-        ))
-        .route(
-            "/api/users/{id}/role",
-            patch(handlers::update_user_role),
-        )
-        .route(
-            "/api/users/{id}/status",
-            patch(handlers::update_user_status),
-        )
+        .routes(routes!(handlers::create_user, handlers::get_users))
+        .routes(routes!(handlers::update_user_role))
+        .routes(routes!(handlers::update_user_status))
         .routes(routes!(
             handlers::create_anomaly_category,
             handlers::update_anomaly_category
@@ -199,34 +225,6 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::ocr_train_model_select))
         .routes(routes!(handlers::ocr_train_pack))
         .routes(routes!(handlers::ocr_train_uninstall))
-        .route(
-            "/api/character-annotations/queue",
-            get(handlers::get_character_annotation_queue),
-        )
-        .route(
-            "/api/character-annotations/export",
-            get(handlers::export_character_annotations),
-        )
-        .route(
-            "/api/character-annotations/{plate_read_id}",
-            get(handlers::get_character_annotation).put(handlers::save_character_annotation),
-        )
-        .route(
-            "/api/character-annotations/{plate_read_id}/rectify",
-            post(handlers::rectify_character_annotation),
-        )
-        .route(
-            "/api/character-annotations/{plate_read_id}/reopen",
-            post(handlers::reopen_character_annotation),
-        )
-        .route(
-            "/api/character-annotations/{plate_read_id}/verify",
-            post(handlers::verify_character_annotation),
-        )
-        .route(
-            "/api/character-annotations/{plate_read_id}/reject",
-            post(handlers::reject_character_annotation),
-        )
         .layer(DefaultBodyLimit::max(128 * 1024 * 1024))
         .route_layer(middleware::from_fn(auth::admin_middleware))
         .route_layer(middleware::from_fn_with_state(
@@ -236,7 +234,8 @@ pub fn build_router(state: AppState) -> Router {
 
     let (axum_router, api) = OpenApiRouter::with_openapi(openapi::ApiDoc::openapi())
         .merge(public_routes)
-        .merge(auth_routes)
+        .merge(viewer_routes)
+        .merge(operator_routes)
         .merge(admin_routes)
         .with_state(state)
         .split_for_parts();

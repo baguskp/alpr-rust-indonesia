@@ -15,6 +15,7 @@ use crate::{
         canonical_crop, equal_width_proposal, normalize_complete_label, sha256_hex, validate_boxes,
         AnnotationVersion, CharacterBox,
     },
+    auth::UserRole,
     error::AppError,
     lpr::services::snapshot::{rectify_crop_bytes_on_demand, RectifyFailure},
     models::User,
@@ -123,12 +124,12 @@ struct CanonicalSource {
     source_sha256: String,
 }
 
-fn require_admin(user: &User) -> Result<(), AppError> {
-    if user.is_admin {
+fn require_operator(user: &User) -> Result<(), AppError> {
+    if matches!(user.role_enum(), UserRole::Admin | UserRole::Operator) {
         Ok(())
     } else {
         Err(AppError::forbidden(
-            "Character annotation membutuhkan admin",
+            "Character annotation membutuhkan operator",
         ))
     }
 }
@@ -724,7 +725,7 @@ pub async fn export_character_annotations(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
 ) -> Result<Response, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     let bytes = build_export_zip(&state.db, Path::new(&state.snapshot_dir)).await?;
     let filename = format!(
         "character-annotations-{}.zip",
@@ -748,7 +749,7 @@ pub async fn get_character_annotation_queue(
     Extension(user): Extension<User>,
     Query(params): Query<CharacterAnnotationQueueParams>,
 ) -> Result<Json<CharacterAnnotationQueueResponse>, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     Ok(Json(
         load_queue(&state.db, Path::new(&state.snapshot_dir), &params).await?,
     ))
@@ -759,7 +760,7 @@ pub async fn get_character_annotation(
     Extension(user): Extension<User>,
     AxumPath(plate_read_id): AxumPath<i64>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     Ok(Json(
         load_detail(&state.db, Path::new(&state.snapshot_dir), plate_read_id).await?,
     ))
@@ -771,7 +772,7 @@ pub async fn rectify_character_annotation(
     AxumPath(plate_read_id): AxumPath<i64>,
     Json(payload): Json<RectifyCharacterAnnotationPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     let reviewer_id = user
         .id
         .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
@@ -794,7 +795,7 @@ pub async fn save_character_annotation(
     AxumPath(plate_read_id): AxumPath<i64>,
     Json(payload): Json<SaveCharacterAnnotationPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     let reviewer_id = user
         .id
         .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
@@ -818,7 +819,7 @@ pub async fn reopen_character_annotation(
     AxumPath(plate_read_id): AxumPath<i64>,
     Json(payload): Json<VersionPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     let reviewer_id = user
         .id
         .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
@@ -841,7 +842,7 @@ pub async fn verify_character_annotation(
     AxumPath(plate_read_id): AxumPath<i64>,
     Json(payload): Json<VersionPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     let reviewer_id = user
         .id
         .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
@@ -864,7 +865,7 @@ pub async fn reject_character_annotation(
     AxumPath(plate_read_id): AxumPath<i64>,
     Json(payload): Json<RejectCharacterAnnotationPayload>,
 ) -> Result<Json<CharacterAnnotationDetail>, AppError> {
-    require_admin(&user)?;
+    require_operator(&user)?;
     let reviewer_id = user
         .id
         .ok_or_else(|| AppError::unauthorized("User admin tidak memiliki ID"))?;
@@ -936,12 +937,12 @@ mod tests {
             password_hash: String::new(),
             is_admin: false,
             must_change_password: false,
-            role: "operator".to_string(),
+            role: "viewer".to_string(),
             active: true,
             session_version: 0,
         };
         assert_eq!(
-            require_admin(&user).unwrap_err().status,
+            require_operator(&user).unwrap_err().status,
             reqwest::StatusCode::FORBIDDEN
         );
     }
