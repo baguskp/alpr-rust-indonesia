@@ -26,6 +26,11 @@ import {
 import type { PlateRead } from '@/lib/rust_api/schema';
 import { useCameras } from '@/lib/cameras';
 import PlateCorrectDialog from './PlateCorrectDialog';
+import PlateBadge from './PlateBadge';
+import {
+  type HistoryFleetCandidate,
+  type HistoryFleetResponse,
+} from '@/lib/history-reference-utils';
 import { AXIOS_INSTANCE } from '@/lib/rust_api/custom-axios';
 import { getErrorMessage } from '@/src/main';
 import { resolveBulkVerification } from '@/lib/plate-review-utils';
@@ -87,12 +92,14 @@ function VerifyCell({
   categories,
   categoriesLoading,
   cameraName,
+  onFindSimilar,
 }: {
   plate: PlateReadWithCamera;
   onDone?: () => void;
   categories: AnomalyCategory[];
   categoriesLoading: boolean;
   cameraName?: (cameraId?: number | null) => string;
+  onFindSimilar?: () => void;
 }) {
   const verificationStatus = plate.verification_status?.toUpperCase();
   const verified = plate.is_correct !== null && plate.is_correct !== undefined;
@@ -138,14 +145,26 @@ function VerifyCell({
           {status.icon}
           {status.label}
         </span>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 px-2 text-[11px]"
-          onClick={() => setCorrectOpen(true)}
-        >
-          Periksa ulang
-        </Button>
+        <div className="flex flex-wrap gap-1">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-[11px]"
+            onClick={() => setCorrectOpen(true)}
+          >
+            Periksa ulang
+          </Button>
+          {onFindSimilar && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-[11px]"
+              onClick={onFindSimilar}
+            >
+              <Search size={12} /> Cari mirip
+            </Button>
+          )}
+        </div>
         <PlateCorrectDialog
           plate={plate}
           open={correctOpen}
@@ -174,6 +193,16 @@ function VerifyCell({
           >
             Periksa
           </Button>
+          {onFindSimilar && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 gap-1 px-2 text-[11px]"
+              onClick={onFindSimilar}
+            >
+              <Search size={12} /> Cari mirip
+            </Button>
+          )}
         </div>
       </div>
       <PlateCorrectDialog
@@ -186,6 +215,64 @@ function VerifyCell({
         cameraName={cameraName}
       />
     </>
+  );
+}
+
+function FleetCandidatesGrid({
+  candidates,
+  cameraName,
+  onPick,
+  compact = false,
+}: {
+  candidates: HistoryFleetCandidate[];
+  cameraName: (cameraId?: number | null) => string;
+  onPick: (candidate: HistoryFleetCandidate) => void;
+  compact?: boolean;
+}) {
+  if (!candidates.length) return null;
+  return (
+    <div className={compact ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : 'grid gap-2 sm:grid-cols-2 lg:grid-cols-3'}>
+      {candidates.map((candidate) => (
+        <div key={candidate.plate} className="flex min-w-0 items-center gap-2 rounded-md border bg-background/80 p-2">
+          {candidate.crop ? (
+            <SnapshotImage
+              snapshotImage={candidate.crop}
+              contain
+              plate={candidate.plate}
+              sizeClass="h-14 w-20"
+            />
+          ) : (
+            <div className="flex h-14 w-20 shrink-0 items-center justify-center rounded border bg-muted text-[10px] text-muted-foreground">
+              No crop
+            </div>
+          )}
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <PlateBadge plate={candidate.plate} size="sm" />
+              <span className="text-[10px] text-muted-foreground">{candidate.count}×</span>
+            </div>
+            <p className="truncate text-[10px] text-muted-foreground">
+              {candidate.verified_count} verified · {candidate.corrected_count} corrected
+            </p>
+            <p className="truncate text-[10px] text-muted-foreground">
+              {candidate.camera_ids.map((id) => cameraName(id)).join(', ') || 'Kamera -'}
+            </p>
+            <p className="truncate text-[10px] text-muted-foreground">
+              {new Date(candidate.last_seen).toLocaleString()}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 px-2 text-[11px]"
+            onClick={() => onPick(candidate)}
+          >
+            {compact ? 'Pilih' : 'Tampilkan'}
+          </Button>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -354,6 +441,16 @@ export default function History({
   const [anomalyCategories, setAnomalyCategories] = useState<AnomalyCategory[]>([]);
   const [anomalyCategoriesLoading, setAnomalyCategoriesLoading] = useState(true);
   const [anomalyCategoriesError, setAnomalyCategoriesError] = useState<string | null>(null);
+  const [fleetSearchCandidates, setFleetSearchCandidates] = useState<HistoryFleetCandidate[]>([]);
+  const [fleetSearchLoading, setFleetSearchLoading] = useState(false);
+  const [fleetSearchError, setFleetSearchError] = useState<string | null>(null);
+  const [fleetSearchOpen, setFleetSearchOpen] = useState(false);
+  const [fleetSearchHiddenFor, setFleetSearchHiddenFor] = useState<string | null>(null);
+  const [fleetModalOpen, setFleetModalOpen] = useState(false);
+  const [fleetModalPlate, setFleetModalPlate] = useState('');
+  const [fleetModalLoading, setFleetModalLoading] = useState(false);
+  const [fleetModalError, setFleetModalError] = useState<string | null>(null);
+  const [fleetModalCandidates, setFleetModalCandidates] = useState<HistoryFleetCandidate[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -633,6 +730,45 @@ export default function History({
     return () => clearTimeout(timer);
   }, [searchInput, search, onSearchChange]);
 
+  useEffect(() => {
+    const query = searchInput.trim().toUpperCase();
+    if (query.length < 3 || fleetSearchHiddenFor === query) {
+      setFleetSearchCandidates([]);
+      setFleetSearchLoading(false);
+      setFleetSearchError(null);
+      setFleetSearchOpen(false);
+      return;
+    }
+
+    let cancelled = false;
+    setFleetSearchLoading(true);
+    setFleetSearchError(null);
+    const timer = window.setTimeout(() => {
+      AXIOS_INSTANCE.get<{ query: string; candidates: HistoryFleetCandidate[] }>(
+        `/api/history/fleet-search?q=${encodeURIComponent(query)}`,
+      )
+        .then((response) => {
+          if (cancelled) return;
+          setFleetSearchCandidates(response.data.candidates ?? []);
+          setFleetSearchOpen(true);
+        })
+        .catch((cause) => {
+          if (cancelled) return;
+          setFleetSearchCandidates([]);
+          setFleetSearchError(getErrorMessage(cause) || 'Kandidat history tidak tersedia');
+          setFleetSearchOpen(true);
+        })
+        .finally(() => {
+          if (!cancelled) setFleetSearchLoading(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchInput, fleetSearchHiddenFor]);
+
   const confidenceRangeInvalid = minConfidence !== '' && maxConfidence !== ''
     && Number(minConfidence) > Number(maxConfidence);
 
@@ -698,6 +834,33 @@ export default function History({
       },
     });
   }
+
+  const pickFleetCandidate = (candidate: HistoryFleetCandidate) => {
+    setFleetSearchHiddenFor(candidate.plate);
+    setFleetSearchOpen(false);
+    setSearchInput(candidate.plate);
+    onSearchChange(candidate.plate);
+    setFleetModalOpen(false);
+  };
+
+  const openFleetSimilar = async (plate: PlateReadWithCamera) => {
+    if (!plate.id) return;
+    setFleetModalPlate(displayedPlate(plate));
+    setFleetModalOpen(true);
+    setFleetModalLoading(true);
+    setFleetModalError(null);
+    setFleetModalCandidates([]);
+    try {
+      const response = await AXIOS_INSTANCE.get<HistoryFleetResponse>(
+        `/api/history/${plate.id}/history-candidates?force=true`,
+      );
+      setFleetModalCandidates(response.data.candidates ?? []);
+    } catch (cause) {
+      setFleetModalError(getErrorMessage(cause) || 'Gagal mencari kandidat history');
+    } finally {
+      setFleetModalLoading(false);
+    }
+  };
 
   const resetFilters = () => {
     setSearchInput('');
@@ -766,18 +929,21 @@ export default function History({
       <CardContent className="space-y-4">
         <div className="rounded-lg border bg-muted/20 p-3">
           <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))_auto] md:items-end">
-            <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
-              Cari plat
+            <div className="space-y-1 text-[11px] font-medium text-muted-foreground">
+              <span>Cari plat</span>
               <div className="relative">
                 <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
                 <Input
-                  placeholder="Cari plat..."
+                  placeholder="Cari plat... (boleh pakai ?)"
                   className="h-9 pl-9"
                   value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
+                  onChange={(e) => {
+                    setSearchInput(e.target.value);
+                    setFleetSearchHiddenFor(null);
+                  }}
                 />
               </div>
-            </label>
+            </div>
             <label className="space-y-1 text-[11px] font-medium text-muted-foreground">
               Kamera
               <select
@@ -894,6 +1060,46 @@ export default function History({
               </select>
             </label>
           </div>
+          {fleetSearchOpen && (fleetSearchLoading || fleetSearchError || fleetSearchCandidates.length > 0) && (
+            <div className="mt-3 space-y-2 rounded-md border bg-background p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold">
+                  Kandidat history
+                  <span className="font-normal text-muted-foreground"> untuk “{searchInput.trim()}”</span>
+                </p>
+                <div className="flex items-center gap-2">
+                  {fleetSearchLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground hover:text-foreground"
+                    onClick={() => setFleetSearchOpen(false)}
+                    aria-label="Tutup kandidat history"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+              {fleetSearchError ? (
+                <p className="text-[11px] text-muted-foreground">{fleetSearchError}</p>
+              ) : fleetSearchCandidates.length ? (
+                <>
+                  <FleetCandidatesGrid
+                    candidates={fleetSearchCandidates.slice(0, 8)}
+                    cameraName={cameraName}
+                    onPick={pickFleetCandidate}
+                    compact
+                  />
+                  {fleetSearchCandidates.length > 8 && (
+                    <p className="text-[10px] text-muted-foreground">
+                      Menampilkan 8 dari {fleetSearchCandidates.length} kandidat — persempit pencarian untuk melihat yang lain.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">Tidak ada kandidat plat yang cocok.</p>
+              )}
+            </div>
+          )}
           {activeFilters.length > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t pt-3">
               <span className="text-[11px] font-medium text-muted-foreground">Filter aktif:</span>
@@ -1008,6 +1214,7 @@ export default function History({
                       categories={anomalyCategories}
                       categoriesLoading={anomalyCategoriesLoading}
                       cameraName={cameraName}
+                      onFindSimilar={() => void openFleetSimilar(p as PlateReadWithCamera)}
                     />
                   </div>
                   <HistoryAnomalyTags
@@ -1124,6 +1331,7 @@ export default function History({
                         categories={anomalyCategories}
                         categoriesLoading={anomalyCategoriesLoading}
                         cameraName={cameraName}
+                        onFindSimilar={() => void openFleetSimilar(p as PlateReadWithCamera)}
                       />
                     </TableCell>
                     <TableCell>
@@ -1405,6 +1613,37 @@ export default function History({
               <Button onClick={() => void applyBulkUnverifiable()} disabled={bulkUnverifiableBusy}>
                 {bulkUnverifiableBusy ? 'Menyimpan…' : 'Tandai'}
               </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={fleetModalOpen} onOpenChange={setFleetModalOpen}>
+          <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-4xl">
+            <DialogHeader>
+              <DialogTitle>Cari mirip: {fleetModalPlate}</DialogTitle>
+              <DialogDescription>
+                Kandidat plat dari seluruh history VERIFIED/CORRECTED lintas kamera berdasarkan kemiripan visual dan OCR.
+              </DialogDescription>
+            </DialogHeader>
+            {fleetModalLoading ? (
+              <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" /> Mencari kandidat…
+              </div>
+            ) : fleetModalError ? (
+              <p className="text-sm text-destructive">{fleetModalError}</p>
+            ) : fleetModalCandidates.length ? (
+              <FleetCandidatesGrid
+                candidates={fleetModalCandidates}
+                cameraName={cameraName}
+                onPick={pickFleetCandidate}
+              />
+            ) : (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                Tidak ada kandidat history yang mirip dengan plat ini.
+              </p>
+            )}
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={() => setFleetModalOpen(false)}>Tutup</Button>
             </div>
           </DialogContent>
         </Dialog>

@@ -838,6 +838,48 @@ fn history_candidate_pattern_matches(pattern: &str, candidate: &str) -> bool {
             .all(|(left, right)| left == '?' || left == right)
 }
 
+fn history_wildcard_contains(pattern: &str, candidate: &str) -> bool {
+    let pattern = pattern.chars().collect::<Vec<_>>();
+    let candidate = candidate.chars().collect::<Vec<_>>();
+    if pattern.is_empty() || candidate.len() < pattern.len() {
+        return false;
+    }
+    candidate.windows(pattern.len()).any(|window| {
+        window
+            .iter()
+            .zip(pattern.iter())
+            .all(|(left, right)| *right == '?' || left == right)
+    })
+}
+
+fn history_search_match_score(query: &str, candidate: &str) -> Option<f32> {
+    if query.is_empty() {
+        return None;
+    }
+    if query.contains('?') {
+        if history_candidate_pattern_matches(query, candidate) {
+            return Some(1.0);
+        }
+        return history_wildcard_contains(query, candidate).then_some(0.75);
+    }
+    if candidate == query {
+        return Some(1.0);
+    }
+    if candidate.starts_with(query) {
+        return Some(0.9);
+    }
+    if let Some(position) = candidate.find(query) {
+        return Some((0.8 - position as f32 * 0.01).max(0.55));
+    }
+    if query.len() >= 5 {
+        let distance = plate_distance(query, candidate);
+        if distance <= 2 {
+            return Some(0.65 - distance as f32 * 0.05);
+        }
+    }
+    None
+}
+
 fn history_candidate_is_doubtful(
     plate: &str,
     detection_status: Option<&str>,
@@ -1021,12 +1063,29 @@ pub struct HistoryFleetCandidate {
     pub score: f32,
 }
 
+#[derive(Debug, Deserialize, IntoParams, Default)]
+pub struct HistoryCandidatesParams {
+    /// Paksa pencarian walau record sumber tidak dianggap ragu (untuk “Cari mirip”).
+    pub force: Option<bool>,
+}
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct HistoryFleetResponse {
     pub doubtful: bool,
     pub min_confidence: f64,
     pub suggested: Option<String>,
     pub candidates: Vec<HistoryFleetCandidate>,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct HistoryFleetSearchResponse {
+    pub query: String,
+    pub candidates: Vec<HistoryFleetCandidate>,
+}
+
+#[derive(Debug, Deserialize, IntoParams, Default)]
+pub struct HistoryFleetSearchParams {
+    pub q: Option<String>,
 }
 
 #[utoipa::path(
@@ -1041,6 +1100,7 @@ pub async fn history_candidates(
     State(state): State<AppState>,
     Extension(_user): Extension<User>,
     Path(id): Path<i64>,
+    Query(params): Query<HistoryCandidatesParams>,
 ) -> Result<Json<HistoryFleetResponse>, AppError> {
     let source = sqlx::query_as::<
         _,
@@ -1076,7 +1136,8 @@ pub async fn history_candidates(
         source.3.as_deref(),
         source.4,
     );
-    if !doubtful {
+    let forced = params.force.unwrap_or(false);
+    if !doubtful && !forced {
         return Ok(Json(HistoryFleetResponse {
             doubtful: false,
             min_confidence,
@@ -1273,11 +1334,142 @@ pub async fn history_candidates(
     candidates.truncate(max_candidates);
     let suggested = candidates.first().map(|candidate| candidate.plate.clone());
     Ok(Json(HistoryFleetResponse {
-        doubtful: true,
+        doubtful,
         min_confidence,
         suggested,
         candidates,
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/history/fleet-search",
+    params(HistoryFleetSearchParams),
+    responses((status = 200, description = "Kandidat plat dari seluruh history", body = HistoryFleetSearchResponse)),
+    security(("bearer_auth" = [])),
+    tag = "History"
+)]
+pub async fn history_fleet_search(
+    State(state): State<AppState>,
+    Extension(_user): Extension<User>,
+    Query(params): Query<HistoryFleetSearchParams>,
+) -> Result<Json<HistoryFleetSearchResponse>, AppError> {
+    let query = history_candidate_pattern(params.q.as_deref().unwrap_or(""));
+    if query.chars().filter(|character| *character != '?').count() < 2 || query.len() < 3 {
+        return Ok(Json(HistoryFleetSearchResponse {
+            query,
+            candidates: Vec::new(),
+        }));
+    }
+
+    let rows = sqlx::query_as::<
+        _,
+        (
+            i64,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<bool>,
+            DateTime<Utc>,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+            f64,
+        ),
+    >(
+        "SELECT id, plate, corrected_plate, verification_status, is_correct, timestamp, camera_id,
+                plate_crop_original, plate_crop, confidence
+         FROM plate_reads
+         ORDER BY timestamp DESC, id DESC",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
+
+    let mut groups: HashMap<String, HistoryFleetAccumulator> = HashMap::new();
+    for (row_id, plate, corrected, status, is_correct, timestamp, camera_id, original, rectified, confidence) in rows {
+        let status_value = status.clone().unwrap_or_default();
+        let label = if status_value == "CORRECTED" {
+            corrected.unwrap_or_default()
+        } else {
+            plate
+        };
+        let clean = history_candidate_pattern(&label);
+        if clean.contains('?') {
+            continue;
+        }
+        let Some(label) = crate::lpr::plate::normalize_plate(&clean) else {
+            continue;
+        };
+        let crop = original.or(rectified);
+        let entry = groups
+            .entry(label.clone())
+            .or_insert_with(|| HistoryFleetAccumulator {
+                plate: label.clone(),
+                count: 0,
+                verified_count: 0,
+                corrected_count: 0,
+                last_seen: timestamp,
+                camera_ids: BTreeSet::new(),
+                crop: None,
+                sample_id: row_id,
+                camera_id,
+                timestamp,
+                confidence,
+                verification_status: status.clone(),
+                is_correct,
+            });
+        entry.count += 1;
+        if status_value == "VERIFIED" {
+            entry.verified_count += 1;
+        } else if status_value == "CORRECTED" {
+            entry.corrected_count += 1;
+        }
+        if entry.crop.is_none() {
+            entry.crop = crop;
+        }
+        if let Some(camera_id) = camera_id {
+            entry.camera_ids.insert(camera_id);
+        }
+    }
+
+    let mut candidates = groups
+        .into_values()
+        .filter_map(|group| {
+            let match_score = history_search_match_score(&query, &group.plate)?;
+            Some((match_score, group))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then((b.1.verified_count + b.1.corrected_count).cmp(&(a.1.verified_count + a.1.corrected_count)))
+            .then(b.1.count.cmp(&a.1.count))
+            .then(b.1.last_seen.cmp(&a.1.last_seen))
+            .then(a.1.plate.cmp(&b.1.plate))
+    });
+    candidates.truncate(20);
+    let candidates = candidates
+        .into_iter()
+        .map(|(score, group)| HistoryFleetCandidate {
+            sample_id: group.sample_id,
+            plate: group.plate,
+            count: group.count,
+            verified_count: group.verified_count,
+            corrected_count: group.corrected_count,
+            last_seen: group.last_seen,
+            timestamp: group.timestamp,
+            camera_id: group.camera_id,
+            camera_ids: group.camera_ids.into_iter().collect(),
+            crop: group.crop,
+            confidence: group.confidence,
+            verification_status: group.verification_status,
+            is_correct: group.is_correct,
+            visual_distance: None,
+            ocr_distance: 0,
+            score,
+        })
+        .collect();
+    Ok(Json(HistoryFleetSearchResponse { query, candidates }))
 }
 
 /// Verifikasi manusia: plat benar / salah, plat yang seharusnya, atau tidak dapat diverifikasi.
@@ -1932,6 +2124,15 @@ mod history_reference_tests {
         assert!(history_candidate_pattern_matches("W811?UK", "W8114UK"));
         assert!(!history_candidate_pattern_matches("W811?UK", "W8114UB"));
         assert!(!history_candidate_pattern_matches("W811?UK", "W8114UKK"));
+    }
+
+    #[test]
+    fn fleet_search_matches_partial_wildcard_and_fuzzy_queries() {
+        assert_eq!(super::history_search_match_score("W811?UK", "W8114UK"), Some(1.0));
+        assert!(super::history_search_match_score("L84?2", "L8442UUC").is_some());
+        assert!(super::history_search_match_score("W811", "W8114UK").is_some());
+        assert!(super::history_search_match_score("W8113UK", "W8114UK").is_some());
+        assert_eq!(super::history_search_match_score("ZZZZZ", "W8114UK"), None);
     }
 
     #[test]

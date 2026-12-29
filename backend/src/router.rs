@@ -62,6 +62,7 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::similar_history_groups))
         .routes(routes!(handlers::similar_history))
         .routes(routes!(handlers::history_candidates))
+        .routes(routes!(handlers::history_fleet_search))
         .routes(routes!(handlers::verify_plate))
         .routes(routes!(handlers::replace_history_anomalies))
         .routes(routes!(handlers::second_opinion))

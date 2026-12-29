@@ -16,7 +16,7 @@ function useSnapshot(snapshotImage: string) {
   return { image, isLoading };
 }
 
-export default function SnapshotImage({ snapshotImage, contain = false, compact = false, plate }: { snapshotImage?: string | null; contain?: boolean; compact?: boolean; plate?: string | null }) {
+export default function SnapshotImage({ snapshotImage, contain = false, compact = false, plate, sizeClass }: { snapshotImage?: string | null; contain?: boolean; compact?: boolean; plate?: string | null; sizeClass?: string }) {
   const { image, isLoading } = useSnapshot(snapshotImage ?? '');
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -73,8 +73,9 @@ export default function SnapshotImage({ snapshotImage, contain = false, compact 
     };
   }, [image]);
 
+  const sizeClasses = sizeClass ?? (contain ? (compact ? 'h-20 w-32' : 'h-24 w-40 sm:h-28 sm:w-48') : 'h-16 w-24 sm:h-20 sm:w-36');
   const placeholderClasses =
-    'h-16 w-24 sm:h-20 sm:w-36 bg-slate-100 rounded border flex items-center justify-center text-xs text-slate-400 shrink-0';
+    `${sizeClasses} bg-slate-100 rounded border flex items-center justify-center text-xs text-slate-400 shrink-0`;
 
   if (!snapshotImage) {
     return <div className={placeholderClasses}>No Image</div>;
@@ -96,7 +97,7 @@ export default function SnapshotImage({ snapshotImage, contain = false, compact 
     <>
       <button
         type="button"
-        className={`group relative block shrink-0 overflow-hidden rounded border shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${contain ? (compact ? 'h-20 w-32' : 'h-24 w-40 sm:h-28 sm:w-48') : 'h-16 w-24 sm:h-20 sm:w-36'}`}
+        className={`group relative block shrink-0 overflow-hidden rounded border shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${sizeClasses}`}
         onClick={(e) => {
           e.stopPropagation();
           setPreviewZoom(1);
