@@ -343,12 +343,12 @@ export default function PlateCorrectDialog({
         setFleetCandidates(data?.doubtful ? data.candidates ?? [] : []);
         const candidate = fleetPrefillCandidate(data);
         if (candidate && interactionRef.current === interactionAtStart) {
-          setDecision('revise');
+          // Siapkan kandidat di buffer revisi tanpa memilih Revisi/mengubah keputusan;
+          // operator tetap memilih sendiri apakah OCR sudah benar atau perlu revisi.
           setChars(candidate.plate.split(''));
           setReview(null);
           setError(null);
           setFleetPrefillPlate(candidate.plate);
-          scrollToRevision();
         }
       })
       .catch((err) => {
@@ -883,7 +883,7 @@ export default function PlateCorrectDialog({
                 <>
                   {fleetPrefillPlate && chars.join('') === fleetPrefillPlate && (
                     <p className="rounded-md border border-amber-500/40 bg-background/70 p-2 text-[11px]">
-                      Kandidat history <span className="font-mono font-semibold">{fleetPrefillPlate}</span> sudah diisikan ke kolom revisi — periksa visual lalu Simpan.
+                      Kandidat history <span className="font-mono font-semibold">{fleetPrefillPlate}</span> sudah disiapkan. Pilih <strong>Revisi</strong> bila kandidat ini sesuai, atau <strong>Benar</strong> bila bacaan OCR sudah tepat.
                     </p>
                   )}
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
