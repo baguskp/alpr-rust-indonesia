@@ -234,6 +234,12 @@ const KNOBS: &[Knob] = &[
         min: 1.0,
         max: 10.0,
     },
+    Knob {
+        key: "HISTORY_REFERENCE_MIN_CONFIDENCE",
+        default: 0.95,
+        min: 0.5,
+        max: 1.0,
+    },
 ];
 
 const BOOL_KNOBS: &[&str] = &[
@@ -452,5 +458,7 @@ mod tests {
         let values = super::current_values();
         assert_eq!(values["HISTORY_REFERENCE_WINDOW_MINUTES"], 30.0);
         assert_eq!(values["HISTORY_REFERENCE_MAX_CANDIDATES"], 3.0);
+        assert_eq!(values["HISTORY_REFERENCE_MIN_CONFIDENCE"], 0.95);
+        assert_eq!(values["defaults"]["HISTORY_REFERENCE_MIN_CONFIDENCE"], 0.95);
     }
 }

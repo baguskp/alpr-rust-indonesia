@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  fleetPrefillCandidate,
   referencePlate,
   selectReferenceSuggestion,
+  type HistoryFleetResponse,
   type HistoryReferenceCandidate,
 } from './history-reference-utils.ts';
 
@@ -54,4 +56,28 @@ test('does not suggest an unverified or ambiguous reference', () => {
     candidate({ plate: 'B1234XYZ' }),
     candidate({ id: 2, plate: 'B1234XYW', score: 0.83 }),
   ]), null);
+});
+
+test('prefills only the strongest candidate for a doubtful fleet lookup', () => {
+  const response: HistoryFleetResponse = {
+    doubtful: true,
+    min_confidence: 0.95,
+    suggested: 'W8114UK',
+    candidates: [{
+      sample_id: 10,
+      plate: 'W8114UK',
+      count: 14,
+      verified_count: 12,
+      corrected_count: 2,
+      last_seen: '2026-12-25T10:00:00Z',
+      timestamp: '2026-12-25T10:00:00Z',
+      camera_ids: [1, 4],
+      confidence: 0.96,
+      ocr_distance: 1,
+      score: 0.9,
+    }],
+  };
+  assert.equal(fleetPrefillCandidate(response)?.plate, 'W8114UK');
+  assert.equal(fleetPrefillCandidate({ ...response, doubtful: false }), null);
+  assert.equal(fleetPrefillCandidate({ ...response, suggested: null }), null);
 });

@@ -35,3 +35,38 @@ export function selectReferenceSuggestion(
   const plates = new Set(trusted.map(referencePlate));
   return plates.size === 1 ? trusted[0] : null;
 }
+
+export interface HistoryFleetCandidate {
+  sample_id: number;
+  plate: string;
+  count: number;
+  verified_count: number;
+  corrected_count: number;
+  last_seen: string;
+  timestamp: string;
+  camera_id?: number | null;
+  camera_ids: number[];
+  crop?: string | null;
+  confidence: number;
+  verification_status?: string | null;
+  is_correct?: boolean | null;
+  visual_distance?: number | null;
+  ocr_distance: number;
+  score: number;
+}
+
+export interface HistoryFleetResponse {
+  doubtful: boolean;
+  min_confidence: number;
+  suggested: string | null;
+  candidates: HistoryFleetCandidate[];
+}
+
+export function fleetPrefillCandidate(
+  response: HistoryFleetResponse | null,
+): HistoryFleetCandidate | null {
+  if (!response?.doubtful || !response.suggested) return null;
+  return response.candidates.find((candidate) => candidate.plate === response.suggested)
+    ?? response.candidates[0]
+    ?? null;
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Eye, Save, PencilLine, RotateCcw, Bot, WandSparkles } from 'lucide-react';
 
 import {
@@ -22,8 +22,11 @@ import SnapshotImage from './SnapshotImage';
 import { clampRectifyPoints } from './perspective-rectify-utils';
 import { hasTextEntryFocus, isKeyboardViewportOpen } from '@/lib/keyboard-visibility-utils';
 import {
+  fleetPrefillCandidate,
   referencePlate,
   selectReferenceSuggestion,
+  type HistoryFleetCandidate,
+  type HistoryFleetResponse,
   type HistoryReferenceCandidate,
 } from '@/lib/history-reference-utils';
 import type { AnomalyCategory, HistoryAnomalyCategory } from './HistoryAnomalyTags';
@@ -126,7 +129,7 @@ export default function PlateCorrectDialog({
   const [busy, setBusy] = useState<'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedAnomalyIds, setSelectedAnomalyIds] = useState<number[]>([]);
-  const [decision, setDecision] = useState<'correct' | 'revise' | 'unverifiable'>('correct');
+  const [decision, setDecision] = useState<'correct' | 'revise' | 'unverifiable' | null>(null);
   const [review, setReview] = useState<PlateReviewResult | null>(null);
   const [secondOpinion, setSecondOpinion] = useState<{
     model: string;
@@ -137,6 +140,18 @@ export default function PlateCorrectDialog({
   const [referenceCandidates, setReferenceCandidates] = useState<HistoryReferenceCandidate[]>([]);
   const [referenceLoading, setReferenceLoading] = useState(false);
   const [referenceError, setReferenceError] = useState<string | null>(null);
+  const [fleetCandidates, setFleetCandidates] = useState<HistoryFleetCandidate[]>([]);
+  const [fleetLoading, setFleetLoading] = useState(false);
+  const [fleetError, setFleetError] = useState<string | null>(null);
+  const [fleetPrefillPlate, setFleetPrefillPlate] = useState<string | null>(null);
+  const interactionRef = useRef(0);
+  const revisionRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToRevision = () => {
+    window.setTimeout(() => {
+      revisionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
   const [derivedImage, setDerivedImage] = useState<{
     mode: 'gray' | 'rectify' | 'esrgan';
     url: string;
@@ -161,7 +176,12 @@ export default function PlateCorrectDialog({
       .split('');
     setChars(initial);
     setSelectedAnomalyIds((plate.anomaly_categories ?? []).map((category) => category.id));
-    setDecision(plate.is_correct === false && plate.corrected_plate ? 'revise' : 'correct');
+    setDecision(plate.is_correct === false && plate.corrected_plate ? 'revise' : null);
+    interactionRef.current = 0;
+    setFleetCandidates([]);
+    setFleetLoading(false);
+    setFleetError(null);
+    setFleetPrefillPlate(null);
     setReview(null);
     setError(null);
     setBusy(null);
@@ -301,6 +321,48 @@ export default function PlateCorrectDialog({
     };
   }, [open, plate?.id]);
 
+  useEffect(() => {
+    if (!open || !plate?.id) {
+      setFleetCandidates([]);
+      setFleetError(null);
+      setFleetLoading(false);
+      setFleetPrefillPlate(null);
+      return;
+    }
+
+    let cancelled = false;
+    const interactionAtStart = interactionRef.current;
+    setFleetCandidates([]);
+    setFleetError(null);
+    setFleetPrefillPlate(null);
+    setFleetLoading(true);
+    AXIOS_INSTANCE.get<HistoryFleetResponse>(`/api/history/${plate.id}/history-candidates`)
+      .then((response) => {
+        if (cancelled) return;
+        const data = response.data;
+        setFleetCandidates(data?.doubtful ? data.candidates ?? [] : []);
+        const candidate = fleetPrefillCandidate(data);
+        if (candidate && interactionRef.current === interactionAtStart) {
+          setDecision('revise');
+          setChars(candidate.plate.split(''));
+          setReview(null);
+          setError(null);
+          setFleetPrefillPlate(candidate.plate);
+          scrollToRevision();
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) setFleetError(getErrorMessage(err) || 'Kandidat history tidak tersedia');
+      })
+      .finally(() => {
+        if (!cancelled) setFleetLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, plate?.id]);
+
   const originalName = plate?.plate_crop_original || plate?.snapshot_image || '';
   const rectifiedName = localRectifiedName || plate?.plate_crop || '';
   const fullFrameName = plate?.snapshot_image || '';
@@ -395,18 +457,22 @@ export default function PlateCorrectDialog({
   const keyboardCompact = keyboardOpen && editing && !manualEditor;
 
   const chooseDecision = (next: 'correct' | 'revise' | 'unverifiable') => {
+    interactionRef.current += 1;
     setReview(null);
     setError(null);
     setDecision(next);
     if (next === 'correct') setChars(original);
+    if (next === 'revise') scrollToRevision();
   };
 
   const setCharAt = (i: number, value: string) => {
+    interactionRef.current += 1;
     setReview(null);
     setChars((prev) => replaceCorrectionChar(prev, i, value));
   };
 
   const onTextChange = (value: string) => {
+    interactionRef.current += 1;
     setReview(null);
     setChars(value.toUpperCase().replace(/[^A-Z0-9?]/g, '').split(''));
   };
@@ -419,9 +485,21 @@ export default function PlateCorrectDialog({
   const applyReference = (candidate: HistoryReferenceCandidate) => {
     setDecision('revise');
     onTextChange(referencePlate(candidate));
+    scrollToRevision();
+  };
+
+  const applyFleetCandidate = (candidate: HistoryFleetCandidate) => {
+    setDecision('revise');
+    onTextChange(candidate.plate);
+    setFleetPrefillPlate(candidate.plate);
+    scrollToRevision();
   };
 
   const reviewChanges = () => {
+    if (!decision) {
+      setError('Pilih hasil pemeriksaan terlebih dahulu');
+      return;
+    }
     if (decision === 'revise' && !valid) {
       setError(
         "Plat harus berbentuk: 1–2 huruf + 1–4 angka + 1–3 huruf (boleh '?' untuk yang tidak yakin)",
@@ -510,6 +588,9 @@ export default function PlateCorrectDialog({
     : [group(0, chars.length)];
 
   const badgePlate = plate?.corrected_plate?.trim() || plate?.plate || '';
+  const fastAlprSuggestions = (secondOpinion?.suggestions ?? []).filter(
+    (suggestion) => suggestion.plate !== original.join(''),
+  );
   const selectedAnomalyNames = categories
     .filter((category) => selectedAnomalyIds.includes(category.id))
     .map((category) => category.name);
@@ -522,7 +603,7 @@ export default function PlateCorrectDialog({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
-      <DialogContent className="flex h-[100dvh] max-h-[100dvh] min-h-0 w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[min(90vh,860px)] sm:max-h-[min(90vh,860px)] sm:w-full sm:max-w-4xl sm:rounded-xl">
+      <DialogContent className="flex h-[100dvh] max-h-[100dvh] min-h-0 w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[min(90vh,860px)] sm:max-h-[min(90vh,860px)] sm:w-full sm:max-w-5xl sm:rounded-xl">
         <DialogHeader className="shrink-0 border-b px-4 py-3 pr-10">
           <DialogTitle className="flex items-center gap-2">
             <PencilLine className="h-4 w-4" /> Verifikasi plat
@@ -534,19 +615,137 @@ export default function PlateCorrectDialog({
         </DialogHeader>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:flex-row">
-          {plate?.snapshot_image && (
-            <aside className={`relative z-0 flex max-h-[22vh] min-h-0 shrink-0 flex-col overflow-hidden border-b bg-slate-950/95 p-2 md:max-h-none md:w-[45%] md:border-b-0 md:border-r md:p-3 ${keyboardCompact ? 'hidden md:flex' : ''}`}>
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-slate-800 bg-slate-950 p-1.5">
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <p className="text-[11px] text-slate-400">Full frame</p>
-                  {badgePlate && <PlateBadge plate={badgePlate} size="md" />}
+          {(plate?.snapshot_image || plate?.plate_crop_original || plate?.plate_crop) && (
+            <aside className={`relative z-0 flex max-h-[40vh] min-h-0 shrink-0 flex-col gap-2 overflow-y-auto border-b bg-slate-950/95 p-2 md:max-h-none md:w-[42%] md:border-b-0 md:border-r md:p-3 ${keyboardCompact ? 'hidden md:flex' : ''}`}>
+              {plate?.snapshot_image && (
+                <div className="flex shrink-0 flex-col overflow-hidden rounded-lg border border-slate-800 bg-slate-950 p-1.5">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <p className="text-[11px] text-slate-400">Full frame</p>
+                    {badgePlate && <PlateBadge plate={badgePlate} size="md" />}
+                  </div>
+                  {fullFrameUrl ? (
+                    <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="h-[18vh] md:h-[34vh]" />
+                  ) : (
+                    <div className="flex min-h-24 items-center justify-center text-xs text-slate-500">Memuat gambar…</div>
+                  )}
                 </div>
-                {fullFrameUrl ? (
-                  <ZoomableImage src={fullFrameUrl} alt="Foto full frame" maxHeightClass="max-h-[16vh] md:max-h-[64vh]" />
-                ) : (
-                  <div className="flex min-h-24 items-center justify-center text-xs text-slate-500">Memuat gambar…</div>
-                )}
+              )}
+
+              <div className="grid shrink-0 grid-cols-2 gap-2">
+                <div className="rounded-lg border bg-slate-950 p-2">
+                  <p className="mb-1 text-[11px] text-slate-400">Crop asli Rust</p>
+                  <div className="flex min-h-16 items-center justify-center overflow-hidden">
+                    {imageUrl ? (
+                      <div className="relative inline-block max-w-full">
+                        <img
+                          src={imageUrl}
+                          alt="Crop plat asli Rust"
+                          className="block max-h-20 w-auto max-w-full rounded object-contain sm:max-h-24"
+                          onLoad={(event) => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+                        />
+                        {showRectifyPoints && derivedImage?.points?.length === 4 && imageSize && (
+                          <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${imageSize.width} ${imageSize.height}`} preserveAspectRatio="none">
+                            <polygon points={clampRectifyPoints(derivedImage.points, imageSize.width, imageSize.height).map(([x, y]) => `${x},${y}`).join(' ')} fill="rgba(34,211,238,.16)" stroke="#22d3ee" strokeWidth={Math.max(1, imageSize.width / 240)} />
+                          </svg>
+                        )}
+                      </div>
+                    ) : <span className="text-xs text-slate-500">{originalLoading || snapshotName ? 'Memuat gambar…' : 'Tidak ada crop asli'}</span>}
+                  </div>
+                </div>
+                <div className="rounded-lg border bg-slate-950 p-2">
+                  <p className="mb-1 text-[11px] text-slate-400">Crop rectified</p>
+                  <div className="flex min-h-16 items-center justify-center overflow-hidden">
+                    {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-20 w-auto max-w-full rounded object-contain sm:max-h-24" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
+                  </div>
+                </div>
               </div>
+
+              <details className="shrink-0 rounded-md border bg-muted/20 p-2">
+                <summary className="cursor-pointer select-none text-[11px] font-medium text-muted-foreground">Perbaiki crop</summary>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1 text-xs"
+                    disabled={!plate?.id || derivedBusy !== null}
+                    onClick={() => generateDerivedImage('gray')}
+                  >
+                    {derivedBusy === 'gray' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                    Gray / bersihkan
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1 text-xs"
+                    disabled={!plate?.id || derivedBusy !== null}
+                    onClick={() => generateDerivedImage('esrgan')}
+                  >
+                    {derivedBusy === 'esrgan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                    ESRGAN / perjelas
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1 text-xs"
+                    disabled={!plate?.id || derivedBusy !== null}
+                    onClick={() => generateDerivedImage('rectify')}
+                  >
+                    {derivedBusy === 'rectify' && !manualEditor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
+                    Otomatis flatkan
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1 text-xs"
+                    disabled={!plate?.id || derivedBusy !== null}
+                    onClick={() => {
+                      setManualPoints(defaultCropPoints(manualSource));
+                      setManualEditor(true);
+                    }}
+                  >
+                    <WandSparkles className="h-3.5 w-3.5" />
+                    Atur 4 titik
+                  </Button>
+                </div>
+                {derivedImage?.points?.length === 4 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="mt-1 h-7 px-2 text-[11px]"
+                    onClick={() => setShowRectifyPoints((value) => !value)}
+                  >
+                    {showRectifyPoints ? 'Sembunyikan sudut' : 'Tampilkan sudut'}
+                  </Button>
+                )}
+              </details>
+
+              {derivedImage && (
+                <div className="shrink-0 rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2">
+                  <p className="mb-1 text-[11px] text-muted-foreground">
+                    {derivedImage.saved
+                      ? 'Tersimpan sebagai crop pilihan — crop asli tetap tersedia'
+                      : 'Preview bantuan — gambar asli tetap di atas'}
+                    {derivedImage.method && ` · metode ${derivedImage.method}`}
+                    {typeof derivedImage.score === 'number' && ` · skor ${(derivedImage.score * 100).toFixed(0)}%`}
+                  </p>
+                  <img
+                    src={derivedImage.url}
+                    alt={
+                      derivedImage.mode === 'gray'
+                        ? 'Crop gray bersih'
+                        : derivedImage.mode === 'rectify'
+                          ? 'Crop perspektif diluruskan'
+                          : 'Crop ESRGAN'
+                    }
+                    className="max-h-36 w-auto max-w-full rounded object-contain"
+                  />
+                </div>
+              )}
             </aside>
           )}
           <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain p-3 pb-8 sm:p-4">
@@ -615,125 +814,6 @@ export default function PlateCorrectDialog({
               </div>
             </div>
           )}
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-lg border bg-slate-950 p-2">
-                <p className="mb-1 text-[11px] text-slate-400">Crop asli Rust</p>
-                <div className="flex min-h-16 items-center justify-center overflow-hidden">
-                  {imageUrl ? (
-                    <div className="relative inline-block max-w-full">
-                      <img
-                        src={imageUrl}
-                        alt="Crop plat asli Rust"
-                        className="block max-h-20 w-auto max-w-full rounded object-contain sm:max-h-32"
-                        onLoad={(event) => setImageSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-                      />
-                      {showRectifyPoints && derivedImage?.points?.length === 4 && imageSize && (
-                        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${imageSize.width} ${imageSize.height}`} preserveAspectRatio="none">
-                          <polygon points={clampRectifyPoints(derivedImage.points, imageSize.width, imageSize.height).map(([x, y]) => `${x},${y}`).join(' ')} fill="rgba(34,211,238,.16)" stroke="#22d3ee" strokeWidth={Math.max(1, imageSize.width / 240)} />
-                        </svg>
-                      )}
-                    </div>
-                  ) : <span className="text-xs text-slate-500">{originalLoading || snapshotName ? 'Memuat gambar…' : 'Tidak ada crop asli'}</span>}
-                </div>
-              </div>
-              <div className="relative rounded-lg border bg-slate-950 p-2">
-                <div className="mb-1 flex items-center justify-between gap-1">
-                  <p className="text-[11px] text-slate-400">Crop rectified</p>
-                  {badgePlate && <PlateBadge plate={badgePlate} size="sm" />}
-                </div>
-                <div className="flex min-h-16 items-center justify-center overflow-hidden">
-                  {rectifiedUrl ? <img src={rectifiedUrl} alt="Crop plat rectified" className="block max-h-20 w-auto max-w-full rounded object-contain sm:max-h-32" /> : <span className="text-xs text-slate-500">Belum tersedia</span>}
-                </div>
-              </div>
-            </div>
-            <div className="rounded-md border bg-muted/20 p-2">
-              <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">Perbaiki crop</p>
-              <div className="flex flex-wrap gap-1.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1 text-xs"
-                  disabled={!plate?.id || derivedBusy !== null}
-                  onClick={() => generateDerivedImage('gray')}
-                >
-                  {derivedBusy === 'gray' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
-                  Gray / bersihkan
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1 text-xs"
-                  disabled={!plate?.id || derivedBusy !== null}
-                  onClick={() => generateDerivedImage('esrgan')}
-                >
-                  {derivedBusy === 'esrgan' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
-                  ESRGAN / perjelas
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1 text-xs"
-                  disabled={!plate?.id || derivedBusy !== null}
-                  onClick={() => generateDerivedImage('rectify')}
-                >
-                  {derivedBusy === 'rectify' && !manualEditor ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <WandSparkles className="h-3.5 w-3.5" />}
-                  Otomatis flatkan
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-8 gap-1 text-xs"
-                  disabled={!plate?.id || derivedBusy !== null}
-                  onClick={() => {
-                    setManualPoints(defaultCropPoints(manualSource));
-                    setManualEditor(true);
-                  }}
-                >
-                  <WandSparkles className="h-3.5 w-3.5" />
-                  Atur 4 titik
-                </Button>
-              </div>
-            </div>
-            {derivedImage?.points?.length === 4 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-[11px]"
-                onClick={() => setShowRectifyPoints((value) => !value)}
-              >
-                {showRectifyPoints ? 'Sembunyikan sudut' : 'Tampilkan sudut'}
-              </Button>
-            )}
-            {derivedImage && (
-              <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2">
-                <p className="mb-1 text-[11px] text-muted-foreground">
-                  {derivedImage.saved
-                    ? 'Tersimpan sebagai crop pilihan — crop asli tetap tersedia'
-                    : 'Preview bantuan — gambar asli tetap di atas'}
-                  {derivedImage.method && ` · metode ${derivedImage.method}`}
-                  {typeof derivedImage.score === 'number' && ` · skor ${(derivedImage.score * 100).toFixed(0)}%`}
-                </p>
-                <img
-                  src={derivedImage.url}
-                  alt={
-                    derivedImage.mode === 'gray'
-                      ? 'Crop gray bersih'
-                      : derivedImage.mode === 'rectify'
-                        ? 'Crop perspektif diluruskan'
-                        : 'Crop ESRGAN'
-                  }
-                  className="max-h-52 w-auto max-w-full rounded object-contain"
-                />
-              </div>
-            )}
-          </div>
-
           <div className="rounded-lg border bg-muted/20 p-2.5 sm:p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
@@ -748,9 +828,11 @@ export default function PlateCorrectDialog({
             <p className="mt-1 font-mono text-2xl font-bold tracking-wider sm:text-3xl">
               {formatSpaced(original).text || plate?.plate || '—'}
             </p>
-            <p className="mt-1 text-[11px] text-muted-foreground">
-              Pastikan bacaan di atas sebelum memilih Benar.
-            </p>
+            {plate?.plate_raw && plate.plate_raw.replace(/\s+/g, '').toUpperCase() !== original.join('') && (
+              <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                raw: {plate.plate_raw}
+              </p>
+            )}
           </div>
 
           <div>
@@ -784,100 +866,62 @@ export default function PlateCorrectDialog({
             </div>
           </div>
 
-          {(secondOpinionLoading || secondOpinionError || Boolean(secondOpinion?.suggestions.length)) && (
-            <div className="flex flex-wrap items-center gap-2.5 rounded-lg border border-cyan-500/30 bg-cyan-500/5 px-3 py-2.5 text-xs">
-              <Bot className="h-4 w-4 text-cyan-700 dark:text-cyan-300" />
-              {secondOpinionLoading ? (
-                <span className="flex items-center gap-1.5 text-muted-foreground">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Memeriksa saran model…
-                </span>
-              ) : secondOpinionError ? (
-                <span className="text-muted-foreground">{secondOpinionError}</span>
-              ) : (
-                <>
-                  <span className="font-semibold text-cyan-700 dark:text-cyan-300">Saran FastALPR</span>
-                  {secondOpinion?.suggestions.slice(0, 2).map((suggestion, index) => (
-                    <div key={`${suggestion.plate}-${index}`} className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        className="rounded-lg transition-transform hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
-                        title={`Gunakan saran ${suggestion.plate} dan buka editor revisi`}
-                        aria-label={`Gunakan saran ${suggestion.plate}`}
-                        onClick={() => {
-                          setDecision('revise');
-                          onTextChange(suggestion.plate);
-                        }}
-                      >
-                        <PlateBadge plate={suggestion.plate} size="md" />
-                      </button>
-                      <span className="rounded-full bg-background px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-                        {(suggestion.confidence * 100).toFixed(0)}%
-                      </span>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
-
-          {(referenceLoading || referenceError || referenceCandidates.length > 0) && (
-            <div className="space-y-2 rounded-lg border border-violet-500/30 bg-violet-500/5 p-2.5 sm:p-3">
+          {(fleetLoading || fleetError || fleetCandidates.length > 0) && (
+            <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5 sm:p-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">History sekitar waktu ini</p>
-                  <p className="text-[11px] text-muted-foreground">Tangkapan dekat dari semua kamera dalam rentang yang disetel.</p>
+                  <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Kandidat history (armada)</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    History VERIFIED/CORRECTED lintas kamera; kandidat terkuat diisikan bila ragu.
+                  </p>
                 </div>
-                {referenceLoading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-600" />}
+                {fleetLoading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-600" />}
               </div>
-              {referenceError ? (
-                <p className="text-[11px] text-muted-foreground">{referenceError}</p>
+              {fleetError ? (
+                <p className="text-[11px] text-muted-foreground">{fleetError}</p>
               ) : (
                 <>
-                  {referenceSuggestion && (
-                    <div className="flex flex-col gap-2 rounded-md border border-violet-500/40 bg-background/70 p-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="text-[11px] font-medium text-muted-foreground">Saran plat:</span>
-                        <PlateBadge plate={referencePlate(referenceSuggestion)} size="sm" />
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="h-8 w-full sm:w-auto"
-                        onClick={() => applyReference(referenceSuggestion)}
-                        disabled={busy !== null}
-                      >
-                        Gunakan saran
-                      </Button>
-                    </div>
+                  {fleetPrefillPlate && chars.join('') === fleetPrefillPlate && (
+                    <p className="rounded-md border border-amber-500/40 bg-background/70 p-2 text-[11px]">
+                      Kandidat history <span className="font-mono font-semibold">{fleetPrefillPlate}</span> sudah diisikan ke kolom revisi — periksa visual lalu Simpan.
+                    </p>
                   )}
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                    {referenceCandidates.map((candidate) => (
-                      <div key={candidate.id} className="flex min-w-0 flex-col gap-2 rounded-md border bg-background/60 p-2">
+                    {fleetCandidates.map((candidate) => (
+                      <div
+                        key={candidate.plate}
+                        className={`flex min-w-0 flex-col gap-2 rounded-md border bg-background/60 p-2 ${
+                          fleetPrefillPlate === candidate.plate ? 'border-amber-500/70 ring-1 ring-amber-500/40' : ''
+                        }`}
+                      >
                         {candidate.crop && (
                           <SnapshotImage
                             snapshotImage={candidate.crop}
                             contain
                             compact
-                            plate={referencePlate(candidate)}
+                            plate={candidate.plate}
                           />
                         )}
                         <div className="min-w-0 space-y-1">
-                          <PlateBadge plate={referencePlate(candidate)} size="sm" />
-                          <p className="truncate text-[10px] text-muted-foreground">
-                            {cameraName?.(candidate.camera_id) ?? `Kamera ${candidate.camera_id ?? '-'}`}
+                          <PlateBadge plate={candidate.plate} size="sm" />
+                          <p className="text-[10px] text-muted-foreground">
+                            {candidate.count}× terlihat · {candidate.verified_count} verified / {candidate.corrected_count} corrected
                           </p>
                           <p className="truncate text-[10px] text-muted-foreground">
-                            {new Date(candidate.timestamp).toLocaleString()} · {(candidate.score * 100).toFixed(0)}%
+                            {candidate.camera_ids.map((id) => cameraName?.(id) ?? `Kamera ${id}`).join(', ') || 'Kamera -'}
+                          </p>
+                          <p className="truncate text-[10px] text-muted-foreground">
+                            Terakhir: {new Date(candidate.last_seen).toLocaleString()}
                           </p>
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
                             className="mt-1 h-auto min-h-7 w-full whitespace-normal px-2 py-1 text-[11px] leading-tight"
-                            onClick={() => applyReference(candidate)}
+                            onClick={() => applyFleetCandidate(candidate)}
                             disabled={busy !== null}
                           >
-                            Gunakan sebagai pembanding
+                            Gunakan plat ini
                           </Button>
                         </div>
                       </div>
@@ -888,8 +932,112 @@ export default function PlateCorrectDialog({
             </div>
           )}
 
+          {(secondOpinionLoading || secondOpinionError || fastAlprSuggestions.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/20 px-2.5 py-2 text-[11px]">
+              <Bot className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan-300" />
+              {secondOpinionLoading ? (
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Memeriksa saran model…
+                </span>
+              ) : secondOpinionError ? (
+                <span className="text-muted-foreground">{secondOpinionError}</span>
+              ) : fastAlprSuggestions.length > 0 ? (
+                <>
+                  <span className="font-medium text-muted-foreground">Saran FastALPR:</span>
+                  {fastAlprSuggestions.slice(0, 2).map((suggestion, index) => (
+                    <div key={`${suggestion.plate}-${index}`} className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="rounded-lg transition-transform hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                        title={`Gunakan saran ${suggestion.plate} dan buka editor revisi`}
+                        aria-label={`Gunakan saran ${suggestion.plate}`}
+                        onClick={() => {
+                          setDecision('revise');
+                          onTextChange(suggestion.plate);
+                          scrollToRevision();
+                        }}
+                      >
+                        <PlateBadge plate={suggestion.plate} size="sm" />
+                      </button>
+                      <span className="rounded-full bg-background px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
+                        {(suggestion.confidence * 100).toFixed(0)}%
+                      </span>
+                    </div>
+                  ))}
+                </>
+              ) : null}
+            </div>
+          )}
+
+          {(referenceLoading || referenceError || referenceCandidates.length > 0) && (
+            <details className="rounded-md border border-violet-500/30 bg-violet-500/5 p-2.5">
+              <summary className="flex cursor-pointer select-none items-center justify-between gap-2 text-xs font-semibold text-violet-700 dark:text-violet-300">
+                <span>History sekitar waktu ini{referenceCandidates.length ? ` · ${referenceCandidates.length}` : ''}</span>
+                {referenceLoading && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-600" />}
+              </summary>
+              <div className="mt-2 space-y-2">
+                {referenceError ? (
+                  <p className="text-[11px] text-muted-foreground">{referenceError}</p>
+                ) : (
+                  <>
+                    {referenceSuggestion && (
+                      <div className="flex flex-col gap-2 rounded-md border border-violet-500/40 bg-background/70 p-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="text-[11px] font-medium text-muted-foreground">Saran plat:</span>
+                          <PlateBadge plate={referencePlate(referenceSuggestion)} size="sm" />
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-8 w-full sm:w-auto"
+                          onClick={() => applyReference(referenceSuggestion)}
+                          disabled={busy !== null}
+                        >
+                          Pakai
+                        </Button>
+                      </div>
+                    )}
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {referenceCandidates.map((candidate) => (
+                        <div key={candidate.id} className="flex min-w-0 flex-col gap-2 rounded-md border bg-background/60 p-2">
+                          {candidate.crop && (
+                            <SnapshotImage
+                              snapshotImage={candidate.crop}
+                              contain
+                              compact
+                              plate={referencePlate(candidate)}
+                            />
+                          )}
+                          <div className="min-w-0 space-y-1">
+                            <PlateBadge plate={referencePlate(candidate)} size="sm" />
+                            <p className="truncate text-[10px] text-muted-foreground">
+                              {cameraName?.(candidate.camera_id) ?? `Kamera ${candidate.camera_id ?? '-'}`}
+                            </p>
+                            <p className="truncate text-[10px] text-muted-foreground">
+                              {new Date(candidate.timestamp).toLocaleString()}
+                            </p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="mt-1 h-auto min-h-7 w-full whitespace-normal px-2 py-1 text-[11px] leading-tight"
+                              onClick={() => applyReference(candidate)}
+                              disabled={busy !== null}
+                            >
+                              Pakai
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+            </details>
+          )}
+
           {editing ? (
-            <div className="space-y-3">
+            <div ref={revisionRef} className="space-y-3">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-medium text-muted-foreground">Per bagian (klik & ubah)</p>
@@ -945,14 +1093,19 @@ export default function PlateCorrectDialog({
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">
-              {unverifiable
-                ? 'Teks plat tidak diubah dan tidak dipakai untuk menentukan benar/revisi.'
-                : 'Bacaan OCR dianggap benar. Pilih Revisi bila ada teks yang perlu diperbaiki.'}
+              {decision === null
+                ? 'Pilih hasil pemeriksaan di atas untuk melanjutkan.'
+                : unverifiable
+                  ? 'Teks plat tidak diubah dan tidak dipakai untuk menentukan benar/revisi.'
+                  : 'Bacaan OCR dianggap benar. Pilih Revisi bila ada teks yang perlu diperbaiki.'}
             </p>
           )}
 
-          <div className="space-y-1.5">
-            <p className="text-xs font-semibold">Ketidaksesuaian (opsional)</p>
+          <details className="rounded-lg border bg-muted/20 p-2.5 sm:p-3">
+            <summary className="cursor-pointer select-none text-xs font-semibold">
+              Ketidaksesuaian (opsional){selectedAnomalyIds.length ? ` · ${selectedAnomalyIds.length} dipilih` : ''}
+            </summary>
+            <div className="mt-2 space-y-1.5">
             {categoriesLoading ? (
               <p className="text-[11px] text-muted-foreground">Memuat kategori…</p>
             ) : categories.length ? (
@@ -987,7 +1140,8 @@ export default function PlateCorrectDialog({
             ) : (
               <p className="text-[11px] text-muted-foreground">Belum ada kategori.</p>
             )}
-          </div>
+            </div>
+          </details>
 
           {error && <p className="text-xs text-destructive">{error}</p>}
           </div>
@@ -1016,10 +1170,17 @@ export default function PlateCorrectDialog({
                   Ketidaksesuaian: {selectedAnomalyNames.length ? selectedAnomalyNames.join(', ') : 'tidak ada'}
                 </p>
               </>
+            ) : decision === null ? (
+              <>
+                <p className="font-medium">Belum dipilih</p>
+                <p className="text-[11px] text-muted-foreground">Pilih hasil pemeriksaan di atas.</p>
+              </>
             ) : (
               <>
                 <p className="font-medium">Belum diperiksa</p>
-                <p className="text-[11px] text-muted-foreground">Pilih hasil di atas, lalu klik Periksa.</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Pilihan: {decision === 'correct' ? 'Benar' : decision === 'revise' ? 'Revisi' : 'Tidak dapat diverifikasi'} · klik Periksa.
+                </p>
               </>
             )}
           </div>
@@ -1077,7 +1238,7 @@ export default function PlateCorrectDialog({
                   <Button
                     type="button"
                     className="gap-1"
-                    disabled={busy !== null || (editing && !valid)}
+                    disabled={busy !== null || decision === null || (editing && !valid)}
                     onClick={reviewChanges}
                   >
                     <Eye className="h-4 w-4" /> Periksa

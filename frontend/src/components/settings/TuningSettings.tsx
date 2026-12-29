@@ -43,6 +43,7 @@ type Tuning = {
   SECOND_OPINION_CONCURRENCY: number;
   HISTORY_REFERENCE_WINDOW_MINUTES: number;
   HISTORY_REFERENCE_MAX_CANDIDATES: number;
+  HISTORY_REFERENCE_MIN_CONFIDENCE: number;
   WEBHOOK_TIMEOUT_SECS: number;
   WEBHOOK_RETRY_MAX: number;
   GATE_TIMEOUT_SECS: number;
@@ -194,6 +195,17 @@ export default function TuningSettings() {
             step={1}
             hint="Kandidat terbaik ditampilkan agar nyaman dibaca, terutama di ponsel."
             onCommit={(v) => set({ HISTORY_REFERENCE_MAX_CANDIDATES: v })}
+          />
+          <Row
+            label="Batas confidence dianggap ragu"
+            display={`${Math.round(data.HISTORY_REFERENCE_MIN_CONFIDENCE * 100)}%`}
+            value={data.HISTORY_REFERENCE_MIN_CONFIDENCE}
+            defaultValue={data.defaults?.HISTORY_REFERENCE_MIN_CONFIDENCE}
+            min={0.5}
+            max={1}
+            step={0.01}
+            hint="Bila confidence di bawah nilai ini (atau plat mengandung '?'), kandidat terkuat dari seluruh history diisikan ke kolom koreksi. Tetap harus diperiksa dan disimpan manual."
+            onCommit={(v) => set({ HISTORY_REFERENCE_MIN_CONFIDENCE: v })}
           />
         </div>
 
