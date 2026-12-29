@@ -78,6 +78,47 @@ pub enum AccessPermission {
 #[cfg(test)]
 mod tests {
     use super::{AccessPermission, UserRole};
+    use crate::models::User;
+
+    #[test]
+    fn role_is_authoritative_and_unknown_roles_are_safe() {
+        let base = User {
+            id: Some(1),
+            username: "test".to_string(),
+            password_hash: String::new(),
+            is_admin: true,
+            must_change_password: false,
+            role: "viewer".to_string(),
+            active: true,
+            session_version: 0,
+        };
+        assert_eq!(base.role_enum(), UserRole::Viewer);
+        assert_eq!(
+            User {
+                role: "future-role".to_string(),
+                ..base.clone()
+            }
+            .role_enum(),
+            UserRole::Viewer
+        );
+        assert_eq!(
+            User {
+                role: String::new(),
+                ..base.clone()
+            }
+            .role_enum(),
+            UserRole::Admin
+        );
+        assert_eq!(
+            User {
+                is_admin: false,
+                role: String::new(),
+                ..base
+            }
+            .role_enum(),
+            UserRole::Operator
+        );
+    }
 
     #[test]
     fn parses_only_canonical_roles() {

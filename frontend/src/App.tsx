@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun } from 'lucide-react';
+import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -32,12 +32,14 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { RtspSetupModal } from './components/RtspSetupModal';
+import { ChangePasswordDialog } from './components/ChangePasswordDialog';
 import { useBranding } from '@/lib/branding';
 import CustomActions from './components/CustomActions';
 import Diagnostics from './components/Diagnostics';
+import CharacterAnnotationWorkspace from './components/CharacterAnnotationWorkspace';
 
 export default function App() {
-  const { isAdmin, logout, token } = useAuthStore();
+  const { isAdmin, isOperator, logout, token, mustChangePassword } = useAuthStore();
   const { branding } = useBranding();
 
   useEffect(() => {
@@ -249,6 +251,8 @@ export default function App() {
             <span className="hidden sm:inline">{isDark ? 'Terang' : 'Gelap'}</span>
           </Button>
 
+          <ChangePasswordDialog required={mustChangePassword} />
+
           {/* Logout Confirmation Dialog */}
           <AlertDialog>
             <AlertDialogTrigger>
@@ -282,10 +286,9 @@ export default function App() {
         </div>
       </header>
 
-      {localStorage.getItem('must_change_password') === 'true' && (
+      {mustChangePassword && (
         <div className="mb-4 rounded-md border border-amber-500/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-400">
-          <b>Password default masih dipakai.</b> Hanya mode baca (GET) yang diizinkan sampai Anda
-          menggantinya: <b>Settings → User Access → Change Pwd</b>.
+          <b>Password sementara masih dipakai.</b> Ganti password melalui tombol <b>Password</b> sebelum melakukan perubahan.
         </div>
       )}
 
@@ -295,7 +298,7 @@ export default function App() {
           {/* h-auto! wajib: varian group-data-horizontal/tabs:h-8 di tabs.tsx lebih
               spesifik dari h-auto, sehingga tanpa ! tinggi list terkunci 32px dan
               trigger (39px) terpotong oleh overflow-x-auto di wrapper ini. */}
-          <TabsList className={`w-full grid ${isAdmin ? 'grid-cols-3 sm:grid-cols-7' : 'grid-cols-3'} h-auto! p-1 gap-0.5 sm:gap-1`}>
+          <TabsList className={`w-full grid ${isAdmin ? 'grid-cols-3 sm:grid-cols-7' : isOperator ? 'grid-cols-4' : 'grid-cols-3'} h-auto! p-1 gap-0.5 sm:gap-1`}>
             <TabsTrigger value="live" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
               <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="truncate">Live View</span>
@@ -308,6 +311,12 @@ export default function App() {
               <Car className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="truncate">Allowlist</span>
             </TabsTrigger>
+            {isOperator && (
+              <TabsTrigger value="character" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
+                <ScanLine className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">Character Review</span>
+              </TabsTrigger>
+            )}
             {isAdmin && (
               <TabsTrigger value="actions" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
                 <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -388,11 +397,17 @@ export default function App() {
             isFetching={isFetching}
             isError={isError}
             onReload={refetchHistory}
+            canOperate={isOperator}
           />
         </TabsContent>
         <TabsContent value="allowlist">
-          <Allowlist />
+          <Allowlist readOnly={!isOperator} />
         </TabsContent>
+        {isOperator && (
+          <TabsContent value="character">
+            <CharacterAnnotationWorkspace />
+          </TabsContent>
+        )}
         {isAdmin && (
           <TabsContent value="actions">
             <CustomActions />

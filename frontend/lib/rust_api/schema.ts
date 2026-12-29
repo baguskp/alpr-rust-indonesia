@@ -35,12 +35,160 @@ export interface AllowListEntry {
   plate: string;
 }
 
+export interface AnomalyCategory {
+  id: number;
+  is_active: boolean;
+  name: string;
+}
+
+export interface AnomalyReportSummary {
+  count: number;
+}
+
 export interface AppErrorResponse {
+  /** Hanya dipakai saat serialisasi (utoipa schema), tidak pernah dibaca di kode. */
   error: string;
 }
 
+export type BackupKind = typeof BackupKind[keyof typeof BackupKind];
+
+
+export const BackupKind = {
+  configuration: 'configuration',
+  full: 'full',
+} as const;
+
+export interface BackupExportRequest {
+  type: BackupKind;
+}
+
+export interface Branding {
+  /**
+     * URL logo (relatif), null = pakai ikon bawaan.
+     * @nullable
+     */
+  logo_url?: string | null;
+  subtitle: string;
+  title: string;
+}
+
+export interface BrandingPayload {
+  subtitle: string;
+  title: string;
+}
+
+export interface Camera {
+  /** Gabungkan kandidat OCR menjadi satu transaksi final per kendaraan. */
+  batch_enabled: boolean;
+  /** Jeda tanpa kandidat sebelum batch ditutup (detik). */
+  batch_idle_secs: number;
+  /** Tampilkan area ROI saja (zoom) untuk kamera ini di layar kios. */
+  display_zoom: boolean;
+  enabled: boolean;
+  /**
+     * Area yang diabaikan (poligon bebas): "x1,y1;x2,y2;x3,y3|..." persen.
+     * @nullable
+     */
+  exclude_polygons?: string | null;
+  /**
+     * Area yang diabaikan (kotak): "x1,y1,x2,y2;..." persen.
+     * @nullable
+     */
+  exclude_zones?: string | null;
+  fps: number;
+  id: number;
+  /**
+     * Mesin LPR kamera ini: "rust" | "fastalpr" | "fastalpr-ocr" | None (ikut setelan global).
+     * @nullable
+     */
+  lpr_engine?: string | null;
+  name: string;
+  /**
+     * Area analisis "x1,y1,x2,y2" persen (0-100). None = seluruh frame.
+     * @nullable
+     */
+  roi?: string | null;
+  rtsp_url: string;
+}
+
+export interface CameraPayload {
+  /** Gabungkan kandidat OCR menjadi satu transaksi final per kendaraan. */
+  batch_enabled?: boolean;
+  /**
+     * Jeda tanpa kandidat sebelum batch ditutup (5-120 detik).
+     * @minimum 0
+     */
+  batch_idle_secs?: number;
+  /** Zoom area ROI kamera ini di layar kios. */
+  display_zoom?: boolean;
+  enabled?: boolean;
+  /**
+     * Area yang diabaikan (poligon bebas): "x1,y1;x2,y2;x3,y3|..." persen.
+     * @nullable
+     */
+  exclude_polygons?: string | null;
+  /**
+     * Area yang diabaikan (kotak): "x1,y1,x2,y2;x1,y1,x2,y2" persen. Kosong/null = tidak ada.
+     * @nullable
+     */
+  exclude_zones?: string | null;
+  /** @minimum 0 */
+  fps?: number;
+  /**
+     * Mesin LPR: "rust" | "fastalpr" | "fastalpr-ocr" | null/kosong = ikut setelan global.
+     * @nullable
+     */
+  lpr_engine?: string | null;
+  name: string;
+  /** @nullable */
+  password?: string | null;
+  /**
+     * "x1,y1,x2,y2" persen. Kosong/null = seluruh frame.
+     * @nullable
+     */
+  roi?: string | null;
+  rtsp_url: string;
+  /**
+     * Kredensial RTSP (dienkripsi sebelum disimpan). Kosong = tanpa kredensial.
+     * @nullable
+     */
+  username?: string | null;
+}
+
+export type CameraResponse = Camera & ({
+  /**
+     * Umur frame terakhir (detik). None kalau kamera tidak berjalan.
+     * @minimum 0
+     * @nullable
+     */
+  last_frame_age_secs?: number | null;
+  /** True kalau ingest stream sedang berjalan di proses ini. */
+  running: boolean;
+  /** healthy | degraded | offline | disabled | starting */
+  status: string;
+});
+
 export interface ChangePasswordPayload {
+  force_change?: boolean;
   new_password: string;
+}
+
+export interface CorrectionRow {
+  /** Jumlah passage berbeda yang mengonfirmasi pasangan raw -> corrected. */
+  confirmations: number;
+  /** Plat benar hasil koreksi manusia. */
+  corrected: string;
+  /** Berapa kali koreksi ini sudah dipakai membetulkan bacaan berikutnya. */
+  hits: number;
+  /** True bila memenuhi ambang runtime (>=3 passage dan >=90% dominan). */
+  qualifying: boolean;
+  /** Bacaan OCR yang salah (plat hasil normalisasi). */
+  raw: string;
+  updated_at: string;
+}
+
+export interface CreateAnomalyCategoryPayload {
+  name: string;
 }
 
 export interface CreateCustomAction {
@@ -49,18 +197,40 @@ export interface CreateCustomAction {
   auth_type: string;
   /** @nullable */
   body_template?: string | null;
+  /**
+     * Batasi ke satu kamera (per titik). Kosong = semua kamera.
+     * @nullable
+     */
+  camera_id?: number | null;
   /** @nullable */
   delay_seconds?: number | null;
   /** Optional custom headers */
   headers?: unknown;
+  /**
+     * "gate" (buka gerbang, kritis) atau "webhook" (notifikasi/integrasi).
+     * Kosong = "gate" (perilaku lama).
+     * @nullable
+     */
+  kind?: string | null;
   method: string;
   name: string;
   url: string;
 }
 
+export type UserRole = typeof UserRole[keyof typeof UserRole];
+
+
+export const UserRole = {
+  admin: 'admin',
+  operator: 'operator',
+  viewer: 'viewer',
+} as const;
+
 export interface CreateUserPayload {
-  is_admin: boolean;
+  /** @nullable */
+  is_admin?: boolean | null;
   password: string;
+  role?: null | UserRole;
   username: string;
 }
 
@@ -68,14 +238,19 @@ export interface CustomActionResponse {
   auth_type: string;
   /** @nullable */
   body_template?: string | null;
-  /** @nullable */
+  /**
+     * Kamera yang memicu action ini (None = semua kamera).
+     * @nullable
+     */
   camera_id?: number | null;
   /** @nullable */
   delay_seconds?: number | null;
-  enabled?: boolean;
+  /** false = dijeda (tidak dijalankan saat ada event). */
+  enabled: boolean;
   headers?: unknown;
   id: number;
-  kind?: string;
+  /** "gate" atau "webhook" */
+  kind: string;
   /** @nullable */
   last_error?: string | null;
   /** @nullable */
@@ -84,33 +259,171 @@ export interface CustomActionResponse {
   last_response?: string | null;
   /** @nullable */
   last_run_at?: string | null;
-  /** @nullable */
+  /**
+     * Hasil eksekusi terakhir (otomatis atau replay history).
+     * @nullable
+     */
   last_status?: number | null;
   method: string;
   name: string;
   url: string;
 }
 
+export interface DerivedImageResponse {
+  filename: string;
+  /** @nullable */
+  method?: string | null;
+  /** @nullable */
+  points?: number[][] | null;
+  /** @nullable */
+  score?: number | null;
+}
+
+export interface DisplayConfig {
+  /** Tampilkan kotak ROI di atas video (zoom diatur per kamera). */
+  show_roi: boolean;
+}
+
+export interface GateEnabledPayload {
+  gate_enabled: boolean;
+}
+
+export interface HistoryFleetCandidate {
+  /** @nullable */
+  camera_id?: number | null;
+  camera_ids: number[];
+  confidence: number;
+  /** @minimum 0 */
+  corrected_count: number;
+  /** @minimum 0 */
+  count: number;
+  /** @nullable */
+  crop?: string | null;
+  /** @nullable */
+  is_correct?: boolean | null;
+  last_seen: string;
+  /** @minimum 0 */
+  ocr_distance: number;
+  plate: string;
+  sample_id: number;
+  score: number;
+  timestamp: string;
+  /** @nullable */
+  verification_status?: string | null;
+  /** @minimum 0 */
+  verified_count: number;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  visual_distance?: number | null;
+}
+
+export interface HistoryFleetResponse {
+  candidates: HistoryFleetCandidate[];
+  doubtful: boolean;
+  min_confidence: number;
+  /** @nullable */
+  suggested?: string | null;
+}
+
+export interface HistoryFleetSearchResponse {
+  candidates: HistoryFleetCandidate[];
+  query: string;
+}
+
 export interface LoginResponse {
+  /** True kalau akun masih memakai password default (hanya GET yang diizinkan). */
+  must_change_password: boolean;
+  role: string;
   token: string;
 }
 
+export interface LprEnginePayload {
+  engine: string;
+}
+
+export interface LprEngineResponse {
+  /** "rust" atau "fastalpr" (setelan global, dipakai kamera tanpa pilihan sendiri) */
+  engine: string;
+}
+
 export interface PlateRead {
+  anomaly_categories?: AnomalyCategory[];
+  /** @nullable */
+  bbox?: string | null;
+  /** @nullable */
+  camera_id?: number | null;
+  /** @nullable */
+  captured_at?: string | null;
   confidence: number;
+  /**
+     * Plat yang seharusnya (dipakai saat is_correct = 0).
+     * @nullable
+     */
+  corrected_plate?: string | null;
+  /** @nullable */
+  created_at?: string | null;
+  /** CONFIRMED | UNCERTAIN | VERIFIED | CORRECTED | REJECTED | UNCONFIRMED */
+  detection_status: string;
+  /** @nullable */
+  engine?: string | null;
   /** @nullable */
   id?: number | null;
+  /**
+     * NULL = belum diverifikasi, 1 = benar, 0 = salah.
+     * @nullable
+     */
+  is_correct?: boolean | null;
+  /**
+     * Model OCR saat baris dibaca (null untuk data lama).
+     * @nullable
+     */
+  ocr_model?: string | null;
   plate: string;
+  /**
+     * Crop pilihan utama (rectified bila tersedia) untuk verifikasi/dataset/notifikasi.
+     * @nullable
+     */
+  plate_crop?: string | null;
+  /**
+     * File crop hasil Real-ESRGAN untuk visualisasi; bukan sumber bukti asli.
+     * @nullable
+     */
+  plate_crop_enhanced?: string | null;
+  /**
+     * Crop asli yang tidak pernah ditimpa; bukti sumber.
+     * @nullable
+     */
+  plate_crop_original?: string | null;
+  /**
+     * Teks OCR mentah sebelum normalisasi.
+     * @nullable
+     */
+  plate_raw?: string | null;
+  /** @nullable */
+  processed_at?: string | null;
+  /** @nullable */
+  processing_latency_ms?: number | null;
+  /** @nullable */
+  queue_latency_ms?: number | null;
+  /**
+     * Probabilitas per karakter untuk `plate_raw` (JSON array).
+     * @nullable
+     */
+  raw_scores?: string | null;
   /** @nullable */
   snapshot_image?: string | null;
   /** @nullable */
-  plate_crop?: string | null;
-  /** @nullable */
-  plate_crop_original?: string | null;
-  /** @nullable */
-  plate_crop_enhanced?: string | null;
-  /** @nullable */
-  verification_status?: string | null;
+  source_timestamp?: string | null;
   timestamp: string;
+  /**
+     * Status verifikasi manusia: VERIFIED | CORRECTED | UNVERIFIABLE.
+     * @nullable
+     */
+  verification_status?: string | null;
+  /** @nullable */
+  verified_at?: string | null;
   was_allowed: boolean;
 }
 
@@ -125,24 +438,113 @@ export interface PaginatedHistoryResponse {
   total_pages: number;
 }
 
+export interface ReplaceAnomalyMarksPayload {
+  category_ids: number[];
+}
+
+/**
+ * Verifikasi manusia: plat benar / salah, plat yang seharusnya, atau tidak dapat diverifikasi.
+ */
+export interface SecondOpinionSuggestion {
+  confidence: number;
+  plate: string;
+  raw: string;
+}
+
+export interface SecondOpinionResponse {
+  model: string;
+  suggestions: SecondOpinionSuggestion[];
+}
+
+export interface SelectModelPayload {
+  /** id dari GET /api/ocr-train/models (termasuk candidate-<folder>) */
+  id: string;
+}
+
+export interface SetActionEnabledPayload {
+  enabled: boolean;
+}
+
+export interface SimilarGroupItem {
+  /** @nullable */
+  camera_id?: number | null;
+  confidence: number;
+  crop: string;
+  id: number;
+  plate: string;
+  timestamp: string;
+  /** @nullable */
+  verification_status?: string | null;
+}
+
+export interface SimilarHistoryGroup {
+  items: SimilarGroupItem[];
+}
+
+export interface SimilarHistoryItem {
+  /** @nullable */
+  camera_id?: number | null;
+  confidence: number;
+  /** @nullable */
+  corrected_plate?: string | null;
+  /** @nullable */
+  crop?: string | null;
+  id: number;
+  /** @nullable */
+  is_correct?: boolean | null;
+  plate: string;
+  score: number;
+  timestamp: string;
+  /** @nullable */
+  verification_status?: string | null;
+  /** @minimum 0 */
+  visual_distance: number;
+}
+
+export interface TestActionHistoryItem {
+  body: string;
+  /** @nullable */
+  camera_id?: number | null;
+  /** @nullable */
+  error?: string | null;
+  ok: boolean;
+  plate: string;
+  plate_read_id: number;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  status?: number | null;
+}
+
+export interface TestActionHistoryPayload {
+  /**
+     * Jumlah history terbaru yang diuji (default 3, maks 10).
+     * @minimum 0
+     * @nullable
+     */
+  limit?: number | null;
+}
+
+export interface TestActionHistoryResponse {
+  results: TestActionHistoryItem[];
+}
+
 export interface TestActionResponse {
   body: string;
   /** @minimum 0 */
   status: number;
 }
 
-export interface UpdateFrameratePayload {
-  /** @minimum 0 */
-  framerate: number;
+export interface UpdateAnomalyCategoryPayload {
+  /** @nullable */
+  is_active?: boolean | null;
+  /** @nullable */
+  name?: string | null;
 }
 
 export interface UpdateMinConfidencePayload {
   min_confidence: number;
-}
-
-export interface UpdateRTSPUrlPayload {
-  /** @nullable */
-  rtsp_url?: string | null;
 }
 
 export interface UpdateTrimHistoryPayload {
@@ -161,15 +563,58 @@ export interface UpdateTrimSnapshotsPayload {
   trim_snapshots_mb?: number | null;
 }
 
+export interface UpdateUserRolePayload {
+  role: UserRole;
+}
+
+export interface UpdateUserStatusPayload {
+  active: boolean;
+}
+
+export interface UploadModelPayload {
+  /** Isi file kamus (charset_nospace.txt): satu karakter per baris. */
+  dict: string;
+  /** Isi file .onnx di-encode base64 (maks ~25 MB). */
+  onnx_base64: string;
+}
+
+export interface UpscaleEnabledPayload {
+  upscale_enabled: boolean;
+}
+
 export interface UserLoginRequest {
   password: string;
   username: string;
 }
 
 export interface UserResponse {
+  active: boolean;
   id: number;
   is_admin: boolean;
+  must_change_password: boolean;
+  role: string;
   username: string;
+}
+
+export interface VerifyPlatePayload {
+  /**
+     * Kategori ketidaksesuaian yang dipilih bersama hasil review.
+     * @nullable
+     */
+  anomaly_category_ids?: number[] | null;
+  /** true = plat terbaca benar, false = salah (isi corrected_plate). */
+  correct: boolean;
+  /** @nullable */
+  corrected_plate?: string | null;
+  /**
+     * Setel "unverifiable" bila foto terlalu blur untuk dinilai.
+     * @nullable
+     */
+  verification_status?: string | null;
+}
+
+export interface WebhookEnabledPayload {
+  webhook_enabled: boolean;
 }
 
 export type GetHistoryHandlerParams = {
@@ -182,23 +627,116 @@ page?: number;
  */
 per_page?: number;
 plate?: string;
+/**
+ * Filter kamera.
+ */
 camera_id?: number;
+/**
+ * Tanggal awal (YYYY-MM-DD), inklusif.
+ */
 from?: string;
+/**
+ * Tanggal akhir (YYYY-MM-DD), inklusif.
+ */
 to?: string;
+/**
+ * Filter status: unverified | verified | corrected | uncertain | unverifiable ('?').
+ */
 status?: string;
+/**
+ * Batas confidence minimum (0..1 atau persen), inklusif.
+ */
+min_confidence?: number;
+/**
+ * Batas confidence maksimum (0..1 atau persen), inklusif.
+ */
 max_confidence?: number;
+/**
+ * Filter kategori ketidaksesuaian; nilai 0 berarti semua record bertanda.
+ */
+anomaly_category_id?: number;
+/**
+ * Pengurutan: time_desc, time_asc, confidence_desc, confidence_asc.
+ */
 sort?: string;
 };
 
-export type UpdateFramerate200 = { [key: string]: unknown };
+export type DownloadAnomalyReportParams = {
+from?: string;
+to?: string;
+camera_id?: number;
+category_id?: number;
+plate?: string;
+};
+
+export type AnomalyReportSummaryParams = {
+from?: string;
+to?: string;
+camera_id?: number;
+category_id?: number;
+plate?: string;
+};
+
+export type ExportDatasetParams = {
+camera_id?: number;
+/**
+ * @minimum 0
+ */
+limit?: number;
+};
+
+export type ExportDatasetZipParams = {
+camera_id?: number;
+/**
+ * Tanggal awal (YYYY-MM-DD), inklusif.
+ */
+from?: string;
+/**
+ * Tanggal akhir (YYYY-MM-DD), inklusif.
+ */
+to?: string;
+/**
+ * Cari plat (LIKE).
+ */
+plate?: string;
+/**
+ * Filter status: verified | corrected | uncertain (opsional).
+ */
+status?: string;
+/**
+ * Hanya yang confidence < nilai ini (0..1 atau persen).
+ */
+max_confidence?: number;
+/**
+ * @minimum 0
+ */
+limit?: number;
+};
+
+export type HistoryFleetSearchParams = {
+q?: string;
+};
+
+export type UpdateGateEnabled200 = { [key: string]: unknown };
 
 export type UpdateMinConfidence200 = { [key: string]: unknown };
-
-export type UpdateRtspUrl200 = { [key: string]: unknown };
 
 export type UpdateTrimHistory200 = { [key: string]: unknown };
 
 export type UpdateTrimSnapshots200 = { [key: string]: unknown };
+
+export type UpdateTuningBody = { [key: string]: unknown };
+
+export type UpdateUpscaleEnabled200 = { [key: string]: unknown };
+
+export type UpdateWebhookEnabled200 = { [key: string]: unknown };
+
+export type MjpegStreamHandlerParams = {
+/**
+ * Id kamera. Kalau kosong, dipakai kamera aktif dengan id terkecil.
+ */
+camera_id?: number;
+};
 
 export type WebsocketHandlerParams = {
 /**
@@ -575,6 +1113,212 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getDeleteAllowListMutationOptions(options), queryClient);
     }
 
+export const listAnomalyCategories = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<AnomalyCategory[]>(
+      {url: `/api/anomaly-categories`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getListAnomalyCategoriesQueryKey = () => {
+    return [
+    `/api/anomaly-categories`
+    ] as const;
+    }
+
+
+export const getListAnomalyCategoriesQueryOptions = <TData = Awaited<ReturnType<typeof listAnomalyCategories>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnomalyCategories>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnomalyCategoriesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnomalyCategories>>> = ({ signal }) => listAnomalyCategories(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnomalyCategories>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnomalyCategoriesQueryResult = NonNullable<Awaited<ReturnType<typeof listAnomalyCategories>>>
+export type ListAnomalyCategoriesQueryError = AppErrorResponse
+
+
+export function useListAnomalyCategories<TData = Awaited<ReturnType<typeof listAnomalyCategories>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnomalyCategories>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnomalyCategories>>,
+          TError,
+          Awaited<ReturnType<typeof listAnomalyCategories>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAnomalyCategories<TData = Awaited<ReturnType<typeof listAnomalyCategories>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnomalyCategories>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnomalyCategories>>,
+          TError,
+          Awaited<ReturnType<typeof listAnomalyCategories>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAnomalyCategories<TData = Awaited<ReturnType<typeof listAnomalyCategories>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnomalyCategories>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useListAnomalyCategories<TData = Awaited<ReturnType<typeof listAnomalyCategories>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnomalyCategories>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnomalyCategoriesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const createAnomalyCategory = (
+    createAnomalyCategoryPayload: CreateAnomalyCategoryPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<AnomalyCategory>(
+      {url: `/api/anomaly-categories`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: createAnomalyCategoryPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getCreateAnomalyCategoryMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnomalyCategory>>, TError,{data: CreateAnomalyCategoryPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAnomalyCategory>>, TError,{data: CreateAnomalyCategoryPayload}, TContext> => {
+
+const mutationKey = ['createAnomalyCategory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAnomalyCategory>>, {data: CreateAnomalyCategoryPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAnomalyCategory(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAnomalyCategoryMutationResult = NonNullable<Awaited<ReturnType<typeof createAnomalyCategory>>>
+    export type CreateAnomalyCategoryMutationBody = CreateAnomalyCategoryPayload
+    export type CreateAnomalyCategoryMutationError = AppErrorResponse
+
+    export const useCreateAnomalyCategory = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnomalyCategory>>, TError,{data: CreateAnomalyCategoryPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAnomalyCategory>>,
+        TError,
+        {data: CreateAnomalyCategoryPayload},
+        TContext
+      > => {
+      return useMutation(getCreateAnomalyCategoryMutationOptions(options), queryClient);
+    }
+
+export const updateAnomalyCategory = (
+    id: number,
+    updateAnomalyCategoryPayload: UpdateAnomalyCategoryPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<AnomalyCategory>(
+      {url: `/api/anomaly-categories/${id}`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: updateAnomalyCategoryPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateAnomalyCategoryMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnomalyCategory>>, TError,{id: number;data: UpdateAnomalyCategoryPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAnomalyCategory>>, TError,{id: number;data: UpdateAnomalyCategoryPayload}, TContext> => {
+
+const mutationKey = ['updateAnomalyCategory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAnomalyCategory>>, {id: number;data: UpdateAnomalyCategoryPayload}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateAnomalyCategory(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAnomalyCategoryMutationResult = NonNullable<Awaited<ReturnType<typeof updateAnomalyCategory>>>
+    export type UpdateAnomalyCategoryMutationBody = UpdateAnomalyCategoryPayload
+    export type UpdateAnomalyCategoryMutationError = AppErrorResponse
+
+    export const useUpdateAnomalyCategory = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnomalyCategory>>, TError,{id: number;data: UpdateAnomalyCategoryPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAnomalyCategory>>,
+        TError,
+        {id: number;data: UpdateAnomalyCategoryPayload},
+        TContext
+      > => {
+      return useMutation(getUpdateAnomalyCategoryMutationOptions(options), queryClient);
+    }
+
 export const loginUser = (
     userLoginRequest: UserLoginRequest,
  options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
@@ -632,6 +1376,1180 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getLoginUserMutationOptions(options), queryClient);
+    }
+
+export const currentUser = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<UserResponse>(
+      {url: `/api/auth/me`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getCurrentUserQueryKey = () => {
+    return [
+    `/api/auth/me`
+    ] as const;
+    }
+
+
+export const getCurrentUserQueryOptions = <TData = Awaited<ReturnType<typeof currentUser>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentUser>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCurrentUserQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof currentUser>>> = ({ signal }) => currentUser(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof currentUser>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CurrentUserQueryResult = NonNullable<Awaited<ReturnType<typeof currentUser>>>
+export type CurrentUserQueryError = AppErrorResponse
+
+
+export function useCurrentUser<TData = Awaited<ReturnType<typeof currentUser>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentUser>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof currentUser>>,
+          TError,
+          Awaited<ReturnType<typeof currentUser>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCurrentUser<TData = Awaited<ReturnType<typeof currentUser>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentUser>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof currentUser>>,
+          TError,
+          Awaited<ReturnType<typeof currentUser>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCurrentUser<TData = Awaited<ReturnType<typeof currentUser>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentUser>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCurrentUser<TData = Awaited<ReturnType<typeof currentUser>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof currentUser>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCurrentUserQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const downloadBackup = (
+    id: string,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Blob>(
+      {url: `/api/backup/download/${id}`, method: 'GET',
+        responseType: 'blob', signal
+    },
+      options);
+    }
+
+
+
+
+export const getDownloadBackupQueryKey = (id: string,) => {
+    return [
+    `/api/backup/download/${id}`
+    ] as const;
+    }
+
+
+export const getDownloadBackupQueryOptions = <TData = Awaited<ReturnType<typeof downloadBackup>>, TError = unknown>(id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadBackup>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadBackupQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadBackup>>> = ({ signal }) => downloadBackup(id, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadBackup>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DownloadBackupQueryResult = NonNullable<Awaited<ReturnType<typeof downloadBackup>>>
+export type DownloadBackupQueryError = unknown
+
+
+export function useDownloadBackup<TData = Awaited<ReturnType<typeof downloadBackup>>, TError = unknown>(
+ id: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadBackup>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadBackup>>,
+          TError,
+          Awaited<ReturnType<typeof downloadBackup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadBackup<TData = Awaited<ReturnType<typeof downloadBackup>>, TError = unknown>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadBackup>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof downloadBackup>>,
+          TError,
+          Awaited<ReturnType<typeof downloadBackup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDownloadBackup<TData = Awaited<ReturnType<typeof downloadBackup>>, TError = unknown>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadBackup>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useDownloadBackup<TData = Awaited<ReturnType<typeof downloadBackup>>, TError = unknown>(
+ id: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadBackup>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDownloadBackupQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const startBackupExport = (
+    backupExportRequest: BackupExportRequest,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/backup/export`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: backupExportRequest, signal
+    },
+      options);
+    }
+
+
+
+
+export const getStartBackupExportMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startBackupExport>>, TError,{data: BackupExportRequest}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof startBackupExport>>, TError,{data: BackupExportRequest}, TContext> => {
+
+const mutationKey = ['startBackupExport'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startBackupExport>>, {data: BackupExportRequest}> = (props) => {
+          const {data} = props ?? {};
+
+          return  startBackupExport(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartBackupExportMutationResult = NonNullable<Awaited<ReturnType<typeof startBackupExport>>>
+    export type StartBackupExportMutationBody = BackupExportRequest
+    export type StartBackupExportMutationError = unknown
+
+    export const useStartBackupExport = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startBackupExport>>, TError,{data: BackupExportRequest}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof startBackupExport>>,
+        TError,
+        {data: BackupExportRequest},
+        TContext
+      > => {
+      return useMutation(getStartBackupExportMutationOptions(options), queryClient);
+    }
+
+export const restoreConfiguration = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/backup/restore/configuration`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getRestoreConfigurationMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreConfiguration>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreConfiguration>>, TError,void, TContext> => {
+
+const mutationKey = ['restoreConfiguration'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreConfiguration>>, void> = () => {
+
+
+          return  restoreConfiguration(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreConfigurationMutationResult = NonNullable<Awaited<ReturnType<typeof restoreConfiguration>>>
+
+    export type RestoreConfigurationMutationError = unknown
+
+    export const useRestoreConfiguration = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreConfiguration>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof restoreConfiguration>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getRestoreConfigurationMutationOptions(options), queryClient);
+    }
+
+export const backupStatus = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/backup/status`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getBackupStatusQueryKey = () => {
+    return [
+    `/api/backup/status`
+    ] as const;
+    }
+
+
+export const getBackupStatusQueryOptions = <TData = Awaited<ReturnType<typeof backupStatus>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof backupStatus>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getBackupStatusQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof backupStatus>>> = ({ signal }) => backupStatus(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof backupStatus>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type BackupStatusQueryResult = NonNullable<Awaited<ReturnType<typeof backupStatus>>>
+export type BackupStatusQueryError = unknown
+
+
+export function useBackupStatus<TData = Awaited<ReturnType<typeof backupStatus>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof backupStatus>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof backupStatus>>,
+          TError,
+          Awaited<ReturnType<typeof backupStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useBackupStatus<TData = Awaited<ReturnType<typeof backupStatus>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof backupStatus>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof backupStatus>>,
+          TError,
+          Awaited<ReturnType<typeof backupStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useBackupStatus<TData = Awaited<ReturnType<typeof backupStatus>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof backupStatus>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useBackupStatus<TData = Awaited<ReturnType<typeof backupStatus>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof backupStatus>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getBackupStatusQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const validateBackup = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/backup/validate`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getValidateBackupMutationOptions = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateBackup>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof validateBackup>>, TError,void, TContext> => {
+
+const mutationKey = ['validateBackup'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof validateBackup>>, void> = () => {
+
+
+          return  validateBackup(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ValidateBackupMutationResult = NonNullable<Awaited<ReturnType<typeof validateBackup>>>
+
+    export type ValidateBackupMutationError = unknown
+
+    export const useValidateBackup = <TError = unknown,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof validateBackup>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof validateBackup>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getValidateBackupMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Publik: dipakai halaman login, header dashboard, dan layar kios.
+ */
+export const getBranding = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Branding>(
+      {url: `/api/branding`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetBrandingQueryKey = () => {
+    return [
+    `/api/branding`
+    ] as const;
+    }
+
+
+export const getGetBrandingQueryOptions = <TData = Awaited<ReturnType<typeof getBranding>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBranding>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetBrandingQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getBranding>>> = ({ signal }) => getBranding(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getBranding>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetBrandingQueryResult = NonNullable<Awaited<ReturnType<typeof getBranding>>>
+export type GetBrandingQueryError = unknown
+
+
+export function useGetBranding<TData = Awaited<ReturnType<typeof getBranding>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBranding>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBranding>>,
+          TError,
+          Awaited<ReturnType<typeof getBranding>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBranding<TData = Awaited<ReturnType<typeof getBranding>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBranding>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getBranding>>,
+          TError,
+          Awaited<ReturnType<typeof getBranding>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetBranding<TData = Awaited<ReturnType<typeof getBranding>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBranding>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Publik: dipakai halaman login, header dashboard, dan layar kios.
+ */
+
+export function useGetBranding<TData = Awaited<ReturnType<typeof getBranding>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getBranding>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetBrandingQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getLogo = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Blob>(
+      {url: `/api/branding/logo`, method: 'GET',
+        responseType: 'blob', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetLogoQueryKey = () => {
+    return [
+    `/api/branding/logo`
+    ] as const;
+    }
+
+
+export const getGetLogoQueryOptions = <TData = Awaited<ReturnType<typeof getLogo>>, TError = void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogo>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetLogoQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLogo>>> = ({ signal }) => getLogo(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLogo>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetLogoQueryResult = NonNullable<Awaited<ReturnType<typeof getLogo>>>
+export type GetLogoQueryError = void
+
+
+export function useGetLogo<TData = Awaited<ReturnType<typeof getLogo>>, TError = void>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogo>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLogo>>,
+          TError,
+          Awaited<ReturnType<typeof getLogo>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetLogo<TData = Awaited<ReturnType<typeof getLogo>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogo>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLogo>>,
+          TError,
+          Awaited<ReturnType<typeof getLogo>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetLogo<TData = Awaited<ReturnType<typeof getLogo>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogo>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetLogo<TData = Awaited<ReturnType<typeof getLogo>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLogo>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetLogoQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const listCameras = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<CameraResponse[]>(
+      {url: `/api/cameras`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getListCamerasQueryKey = () => {
+    return [
+    `/api/cameras`
+    ] as const;
+    }
+
+
+export const getListCamerasQueryOptions = <TData = Awaited<ReturnType<typeof listCameras>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCameras>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListCamerasQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCameras>>> = ({ signal }) => listCameras(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCameras>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListCamerasQueryResult = NonNullable<Awaited<ReturnType<typeof listCameras>>>
+export type ListCamerasQueryError = AppErrorResponse
+
+
+export function useListCameras<TData = Awaited<ReturnType<typeof listCameras>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCameras>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCameras>>,
+          TError,
+          Awaited<ReturnType<typeof listCameras>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListCameras<TData = Awaited<ReturnType<typeof listCameras>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCameras>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCameras>>,
+          TError,
+          Awaited<ReturnType<typeof listCameras>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListCameras<TData = Awaited<ReturnType<typeof listCameras>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCameras>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useListCameras<TData = Awaited<ReturnType<typeof listCameras>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCameras>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListCamerasQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const createCamera = (
+    cameraPayload: CameraPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<CameraResponse>(
+      {url: `/api/cameras`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: cameraPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getCreateCameraMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCamera>>, TError,{data: CameraPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof createCamera>>, TError,{data: CameraPayload}, TContext> => {
+
+const mutationKey = ['createCamera'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createCamera>>, {data: CameraPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createCamera(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateCameraMutationResult = NonNullable<Awaited<ReturnType<typeof createCamera>>>
+    export type CreateCameraMutationBody = CameraPayload
+    export type CreateCameraMutationError = AppErrorResponse
+
+    export const useCreateCamera = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCamera>>, TError,{data: CameraPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createCamera>>,
+        TError,
+        {data: CameraPayload},
+        TContext
+      > => {
+      return useMutation(getCreateCameraMutationOptions(options), queryClient);
+    }
+
+export const updateCamera = (
+    id: number,
+    cameraPayload: CameraPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<CameraResponse>(
+      {url: `/api/cameras/${id}`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: cameraPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateCameraMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCamera>>, TError,{id: number;data: CameraPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateCamera>>, TError,{id: number;data: CameraPayload}, TContext> => {
+
+const mutationKey = ['updateCamera'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateCamera>>, {id: number;data: CameraPayload}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateCamera(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateCameraMutationResult = NonNullable<Awaited<ReturnType<typeof updateCamera>>>
+    export type UpdateCameraMutationBody = CameraPayload
+    export type UpdateCameraMutationError = AppErrorResponse
+
+    export const useUpdateCamera = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCamera>>, TError,{id: number;data: CameraPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateCamera>>,
+        TError,
+        {id: number;data: CameraPayload},
+        TContext
+      > => {
+      return useMutation(getUpdateCameraMutationOptions(options), queryClient);
+    }
+
+export const deleteCamera = (
+    id: number,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/cameras/${id}`, method: 'DELETE', signal
+    },
+      options);
+    }
+
+
+
+
+export const getDeleteCameraMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCamera>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteCamera>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['deleteCamera'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteCamera>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  deleteCamera(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteCameraMutationResult = NonNullable<Awaited<ReturnType<typeof deleteCamera>>>
+
+    export type DeleteCameraMutationError = AppErrorResponse
+
+    export const useDeleteCamera = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCamera>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteCamera>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getDeleteCameraMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Ambil satu frame untuk pemilih ROI di UI (drag area analisis).
+ */
+export const getCameraFrame = (
+    id: number,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Blob>(
+      {url: `/api/cameras/${id}/frame`, method: 'GET',
+        responseType: 'blob', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetCameraFrameQueryKey = (id: number,) => {
+    return [
+    `/api/cameras/${id}/frame`
+    ] as const;
+    }
+
+
+export const getGetCameraFrameQueryOptions = <TData = Awaited<ReturnType<typeof getCameraFrame>>, TError = AppErrorResponse>(id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCameraFrame>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCameraFrameQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCameraFrame>>> = ({ signal }) => getCameraFrame(id, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCameraFrame>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetCameraFrameQueryResult = NonNullable<Awaited<ReturnType<typeof getCameraFrame>>>
+export type GetCameraFrameQueryError = AppErrorResponse
+
+
+export function useGetCameraFrame<TData = Awaited<ReturnType<typeof getCameraFrame>>, TError = AppErrorResponse>(
+ id: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCameraFrame>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCameraFrame>>,
+          TError,
+          Awaited<ReturnType<typeof getCameraFrame>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetCameraFrame<TData = Awaited<ReturnType<typeof getCameraFrame>>, TError = AppErrorResponse>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCameraFrame>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getCameraFrame>>,
+          TError,
+          Awaited<ReturnType<typeof getCameraFrame>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetCameraFrame<TData = Awaited<ReturnType<typeof getCameraFrame>>, TError = AppErrorResponse>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCameraFrame>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Ambil satu frame untuk pemilih ROI di UI (drag area analisis).
+ */
+
+export function useGetCameraFrame<TData = Awaited<ReturnType<typeof getCameraFrame>>, TError = AppErrorResponse>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getCameraFrame>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetCameraFrameQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const listCorrections = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<CorrectionRow[]>(
+      {url: `/api/corrections`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getListCorrectionsQueryKey = () => {
+    return [
+    `/api/corrections`
+    ] as const;
+    }
+
+
+export const getListCorrectionsQueryOptions = <TData = Awaited<ReturnType<typeof listCorrections>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCorrections>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListCorrectionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCorrections>>> = ({ signal }) => listCorrections(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCorrections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListCorrectionsQueryResult = NonNullable<Awaited<ReturnType<typeof listCorrections>>>
+export type ListCorrectionsQueryError = AppErrorResponse
+
+
+export function useListCorrections<TData = Awaited<ReturnType<typeof listCorrections>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCorrections>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCorrections>>,
+          TError,
+          Awaited<ReturnType<typeof listCorrections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListCorrections<TData = Awaited<ReturnType<typeof listCorrections>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCorrections>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listCorrections>>,
+          TError,
+          Awaited<ReturnType<typeof listCorrections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListCorrections<TData = Awaited<ReturnType<typeof listCorrections>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCorrections>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useListCorrections<TData = Awaited<ReturnType<typeof listCorrections>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listCorrections>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListCorrectionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const clearCorrections = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/corrections/clear`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getClearCorrectionsMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCorrections>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof clearCorrections>>, TError,void, TContext> => {
+
+const mutationKey = ['clearCorrections'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearCorrections>>, void> = () => {
+
+
+          return  clearCorrections(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClearCorrectionsMutationResult = NonNullable<Awaited<ReturnType<typeof clearCorrections>>>
+
+    export type ClearCorrectionsMutationError = AppErrorResponse
+
+    export const useClearCorrections = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearCorrections>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof clearCorrections>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getClearCorrectionsMutationOptions(options), queryClient);
+    }
+
+export const deleteCorrection = (
+    raw: string,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/corrections/${raw}`, method: 'DELETE', signal
+    },
+      options);
+    }
+
+
+
+
+export const getDeleteCorrectionMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCorrection>>, TError,{raw: string}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteCorrection>>, TError,{raw: string}, TContext> => {
+
+const mutationKey = ['deleteCorrection'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteCorrection>>, {raw: string}> = (props) => {
+          const {raw} = props ?? {};
+
+          return  deleteCorrection(raw,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteCorrectionMutationResult = NonNullable<Awaited<ReturnType<typeof deleteCorrection>>>
+
+    export type DeleteCorrectionMutationError = AppErrorResponse
+
+    export const useDeleteCorrection = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteCorrection>>, TError,{raw: string}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteCorrection>>,
+        TError,
+        {raw: string},
+        TContext
+      > => {
+      return useMutation(getDeleteCorrectionMutationOptions(options), queryClient);
     }
 
 export const getCustomActions = (
@@ -839,6 +2757,72 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getTestCustomActionMutationOptions(options), queryClient);
     }
 
+/**
+ * @summary Perbarui action yang sudah ada. `auth_data` kosong = kredensial lama dipertahankan.
+ */
+export const updateCustomAction = (
+    id: number,
+    createCustomAction: CreateCustomAction,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<CustomActionResponse>(
+      {url: `/api/custom-actions/${id}`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: createCustomAction, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateCustomActionMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCustomAction>>, TError,{id: number;data: CreateCustomAction}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateCustomAction>>, TError,{id: number;data: CreateCustomAction}, TContext> => {
+
+const mutationKey = ['updateCustomAction'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateCustomAction>>, {id: number;data: CreateCustomAction}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateCustomAction(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateCustomActionMutationResult = NonNullable<Awaited<ReturnType<typeof updateCustomAction>>>
+    export type UpdateCustomActionMutationBody = CreateCustomAction
+    export type UpdateCustomActionMutationError = AppErrorResponse
+
+    /**
+ * @summary Perbarui action yang sudah ada. `auth_data` kosong = kredensial lama dipertahankan.
+ */
+export const useUpdateCustomAction = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCustomAction>>, TError,{id: number;data: CreateCustomAction}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateCustomAction>>,
+        TError,
+        {id: number;data: CreateCustomAction},
+        TContext
+      > => {
+      return useMutation(getUpdateCustomActionMutationOptions(options), queryClient);
+    }
+
 export const deleteCustomAction = (
     id: number,
  options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
@@ -895,6 +2879,478 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getDeleteCustomActionMutationOptions(options), queryClient);
     }
+
+/**
+ * @summary Aktifkan / jeda (pause) satu action tanpa mengubah isinya.
+ */
+export const setCustomActionEnabled = (
+    id: number,
+    setActionEnabledPayload: SetActionEnabledPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/custom-actions/${id}/enabled`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: setActionEnabledPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getSetCustomActionEnabledMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCustomActionEnabled>>, TError,{id: number;data: SetActionEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof setCustomActionEnabled>>, TError,{id: number;data: SetActionEnabledPayload}, TContext> => {
+
+const mutationKey = ['setCustomActionEnabled'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setCustomActionEnabled>>, {id: number;data: SetActionEnabledPayload}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  setCustomActionEnabled(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetCustomActionEnabledMutationResult = NonNullable<Awaited<ReturnType<typeof setCustomActionEnabled>>>
+    export type SetCustomActionEnabledMutationBody = SetActionEnabledPayload
+    export type SetCustomActionEnabledMutationError = AppErrorResponse
+
+    /**
+ * @summary Aktifkan / jeda (pause) satu action tanpa mengubah isinya.
+ */
+export const useSetCustomActionEnabled = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setCustomActionEnabled>>, TError,{id: number;data: SetActionEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setCustomActionEnabled>>,
+        TError,
+        {id: number;data: SetActionEnabledPayload},
+        TContext
+      > => {
+      return useMutation(getSetCustomActionEnabledMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Test action yang SUDAH tersimpan, memakai kredensial aslinya (auth_data di dekripsi di sini).
+ */
+export const testSavedAction = (
+    id: number,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<TestActionResponse>(
+      {url: `/api/custom-actions/${id}/test`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getTestSavedActionMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSavedAction>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof testSavedAction>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['testSavedAction'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testSavedAction>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  testSavedAction(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TestSavedActionMutationResult = NonNullable<Awaited<ReturnType<typeof testSavedAction>>>
+
+    export type TestSavedActionMutationError = AppErrorResponse
+
+    /**
+ * @summary Test action yang SUDAH tersimpan, memakai kredensial aslinya (auth_data di dekripsi di sini).
+ */
+export const useTestSavedAction = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSavedAction>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof testSavedAction>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getTestSavedActionMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Uji action memakai crop asli dari N history terakhir (default 3).
+Berguna untuk action yang memakai `${PLATE_CROP}`, karena Test biasa
+tidak memiliki file crop kamera.
+ */
+export const testSavedActionHistory = (
+    id: number,
+    testActionHistoryPayload: TestActionHistoryPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<TestActionHistoryResponse>(
+      {url: `/api/custom-actions/${id}/test-history`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: testActionHistoryPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getTestSavedActionHistoryMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSavedActionHistory>>, TError,{id: number;data: TestActionHistoryPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof testSavedActionHistory>>, TError,{id: number;data: TestActionHistoryPayload}, TContext> => {
+
+const mutationKey = ['testSavedActionHistory'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof testSavedActionHistory>>, {id: number;data: TestActionHistoryPayload}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  testSavedActionHistory(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TestSavedActionHistoryMutationResult = NonNullable<Awaited<ReturnType<typeof testSavedActionHistory>>>
+    export type TestSavedActionHistoryMutationBody = TestActionHistoryPayload
+    export type TestSavedActionHistoryMutationError = AppErrorResponse
+
+    /**
+ * @summary Uji action memakai crop asli dari N history terakhir (default 3).
+Berguna untuk action yang memakai `${PLATE_CROP}`, karena Test biasa
+tidak memiliki file crop kamera.
+ */
+export const useTestSavedActionHistory = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof testSavedActionHistory>>, TError,{id: number;data: TestActionHistoryPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof testSavedActionHistory>>,
+        TError,
+        {id: number;data: TestActionHistoryPayload},
+        TContext
+      > => {
+      return useMutation(getTestSavedActionHistoryMutationOptions(options), queryClient);
+    }
+
+export const diagnostics = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/diagnostics`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getDiagnosticsQueryKey = () => {
+    return [
+    `/api/diagnostics`
+    ] as const;
+    }
+
+
+export const getDiagnosticsQueryOptions = <TData = Awaited<ReturnType<typeof diagnostics>>, TError = void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof diagnostics>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDiagnosticsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof diagnostics>>> = ({ signal }) => diagnostics(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof diagnostics>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DiagnosticsQueryResult = NonNullable<Awaited<ReturnType<typeof diagnostics>>>
+export type DiagnosticsQueryError = void
+
+
+export function useDiagnostics<TData = Awaited<ReturnType<typeof diagnostics>>, TError = void>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof diagnostics>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof diagnostics>>,
+          TError,
+          Awaited<ReturnType<typeof diagnostics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDiagnostics<TData = Awaited<ReturnType<typeof diagnostics>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof diagnostics>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof diagnostics>>,
+          TError,
+          Awaited<ReturnType<typeof diagnostics>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDiagnostics<TData = Awaited<ReturnType<typeof diagnostics>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof diagnostics>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useDiagnostics<TData = Awaited<ReturnType<typeof diagnostics>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof diagnostics>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDiagnosticsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+/**
+ * @summary Dibaca halaman kios (boleh memakai display key).
+ */
+export const getDisplayConfig = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<DisplayConfig>(
+      {url: `/api/display-config`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetDisplayConfigQueryKey = () => {
+    return [
+    `/api/display-config`
+    ] as const;
+    }
+
+
+export const getGetDisplayConfigQueryOptions = <TData = Awaited<ReturnType<typeof getDisplayConfig>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayConfig>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDisplayConfigQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDisplayConfig>>> = ({ signal }) => getDisplayConfig(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDisplayConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetDisplayConfigQueryResult = NonNullable<Awaited<ReturnType<typeof getDisplayConfig>>>
+export type GetDisplayConfigQueryError = AppErrorResponse
+
+
+export function useGetDisplayConfig<TData = Awaited<ReturnType<typeof getDisplayConfig>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDisplayConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getDisplayConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDisplayConfig<TData = Awaited<ReturnType<typeof getDisplayConfig>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDisplayConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getDisplayConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDisplayConfig<TData = Awaited<ReturnType<typeof getDisplayConfig>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayConfig>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Dibaca halaman kios (boleh memakai display key).
+ */
+
+export function useGetDisplayConfig<TData = Awaited<ReturnType<typeof getDisplayConfig>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayConfig>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetDisplayConfigQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+/**
+ * @summary Endpoint tanpa auth untuk Docker HEALTHCHECK / monitoring.
+ */
+export const health = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/health`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getHealthQueryKey = () => {
+    return [
+    `/api/health`
+    ] as const;
+    }
+
+
+export const getHealthQueryOptions = <TData = Awaited<ReturnType<typeof health>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getHealthQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof health>>> = ({ signal }) => health(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type HealthQueryResult = NonNullable<Awaited<ReturnType<typeof health>>>
+export type HealthQueryError = unknown
+
+
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof health>>,
+          TError,
+          Awaited<ReturnType<typeof health>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof health>>,
+          TError,
+          Awaited<ReturnType<typeof health>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Endpoint tanpa auth untuk Docker HEALTHCHECK / monitoring.
+ */
+
+export function useHealth<TData = Awaited<ReturnType<typeof health>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof health>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getHealthQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getHistoryHandler = (
     params?: GetHistoryHandlerParams,
@@ -984,14 +3440,15 @@ export function useGetHistoryHandler<TData = Awaited<ReturnType<typeof getHistor
 
 
 
-export const getFramerate = (
-
+export const downloadAnomalyReport = (
+    params?: DownloadAnomalyReportParams,
  options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
 ) => {
 
 
-      return customAxios<UpdateFrameratePayload>(
-      {url: `/api/settings/framerate`, method: 'GET', signal
+      return customAxios<unknown>(
+      {url: `/api/history/anomaly-report`, method: 'GET',
+        params, signal
     },
       options);
     }
@@ -999,66 +3456,66 @@ export const getFramerate = (
 
 
 
-export const getGetFramerateQueryKey = () => {
+export const getDownloadAnomalyReportQueryKey = (params?: DownloadAnomalyReportParams,) => {
     return [
-    `/api/settings/framerate`
+    `/api/history/anomaly-report`, ...(params ? [params] : [])
     ] as const;
     }
 
 
-export const getGetFramerateQueryOptions = <TData = Awaited<ReturnType<typeof getFramerate>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFramerate>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+export const getDownloadAnomalyReportQueryOptions = <TData = Awaited<ReturnType<typeof downloadAnomalyReport>>, TError = AppErrorResponse>(params?: DownloadAnomalyReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnomalyReport>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetFramerateQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getDownloadAnomalyReportQueryKey(params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getFramerate>>> = ({ signal }) => getFramerate(requestOptions, signal);
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadAnomalyReport>>> = ({ signal }) => downloadAnomalyReport(params, requestOptions, signal);
 
 
 
 
 
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getFramerate>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadAnomalyReport>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetFramerateQueryResult = NonNullable<Awaited<ReturnType<typeof getFramerate>>>
-export type GetFramerateQueryError = AppErrorResponse
+export type DownloadAnomalyReportQueryResult = NonNullable<Awaited<ReturnType<typeof downloadAnomalyReport>>>
+export type DownloadAnomalyReportQueryError = AppErrorResponse
 
 
-export function useGetFramerate<TData = Awaited<ReturnType<typeof getFramerate>>, TError = AppErrorResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFramerate>>, TError, TData>> & Pick<
+export function useDownloadAnomalyReport<TData = Awaited<ReturnType<typeof downloadAnomalyReport>>, TError = AppErrorResponse>(
+ params: undefined |  DownloadAnomalyReportParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnomalyReport>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getFramerate>>,
+          Awaited<ReturnType<typeof downloadAnomalyReport>>,
           TError,
-          Awaited<ReturnType<typeof getFramerate>>
+          Awaited<ReturnType<typeof downloadAnomalyReport>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetFramerate<TData = Awaited<ReturnType<typeof getFramerate>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFramerate>>, TError, TData>> & Pick<
+export function useDownloadAnomalyReport<TData = Awaited<ReturnType<typeof downloadAnomalyReport>>, TError = AppErrorResponse>(
+ params?: DownloadAnomalyReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnomalyReport>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getFramerate>>,
+          Awaited<ReturnType<typeof downloadAnomalyReport>>,
           TError,
-          Awaited<ReturnType<typeof getFramerate>>
+          Awaited<ReturnType<typeof downloadAnomalyReport>>
         > , 'initialData'
       >, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetFramerate<TData = Awaited<ReturnType<typeof getFramerate>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFramerate>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+export function useDownloadAnomalyReport<TData = Awaited<ReturnType<typeof downloadAnomalyReport>>, TError = AppErrorResponse>(
+ params?: DownloadAnomalyReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnomalyReport>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 
-export function useGetFramerate<TData = Awaited<ReturnType<typeof getFramerate>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getFramerate>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+export function useDownloadAnomalyReport<TData = Awaited<ReturnType<typeof downloadAnomalyReport>>, TError = AppErrorResponse>(
+ params?: DownloadAnomalyReportParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof downloadAnomalyReport>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetFramerateQueryOptions(options)
+  const queryOptions = getDownloadAnomalyReportQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -1071,16 +3528,15 @@ export function useGetFramerate<TData = Awaited<ReturnType<typeof getFramerate>>
 
 
 
-export const updateFramerate = (
-    updateFrameratePayload: UpdateFrameratePayload,
+export const anomalyReportSummary = (
+    params?: AnomalyReportSummaryParams,
  options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
 ) => {
 
 
-      return customAxios<UpdateFramerate200>(
-      {url: `/api/settings/framerate`, method: 'PUT',
-      headers: {'Content-Type': 'application/json', },
-      data: updateFrameratePayload, signal
+      return customAxios<AnomalyReportSummary>(
+      {url: `/api/history/anomaly-report/summary`, method: 'GET',
+        params, signal
     },
       options);
     }
@@ -1088,11 +3544,553 @@ export const updateFramerate = (
 
 
 
-export const getUpdateFramerateMutationOptions = <TError = AppErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateFramerate>>, TError,{data: UpdateFrameratePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
-): UseMutationOptions<Awaited<ReturnType<typeof updateFramerate>>, TError,{data: UpdateFrameratePayload}, TContext> => {
+export const getAnomalyReportSummaryQueryKey = (params?: AnomalyReportSummaryParams,) => {
+    return [
+    `/api/history/anomaly-report/summary`, ...(params ? [params] : [])
+    ] as const;
+    }
 
-const mutationKey = ['updateFramerate'];
+
+export const getAnomalyReportSummaryQueryOptions = <TData = Awaited<ReturnType<typeof anomalyReportSummary>>, TError = AppErrorResponse>(params?: AnomalyReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof anomalyReportSummary>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAnomalyReportSummaryQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof anomalyReportSummary>>> = ({ signal }) => anomalyReportSummary(params, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof anomalyReportSummary>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AnomalyReportSummaryQueryResult = NonNullable<Awaited<ReturnType<typeof anomalyReportSummary>>>
+export type AnomalyReportSummaryQueryError = AppErrorResponse
+
+
+export function useAnomalyReportSummary<TData = Awaited<ReturnType<typeof anomalyReportSummary>>, TError = AppErrorResponse>(
+ params: undefined |  AnomalyReportSummaryParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof anomalyReportSummary>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof anomalyReportSummary>>,
+          TError,
+          Awaited<ReturnType<typeof anomalyReportSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnomalyReportSummary<TData = Awaited<ReturnType<typeof anomalyReportSummary>>, TError = AppErrorResponse>(
+ params?: AnomalyReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof anomalyReportSummary>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof anomalyReportSummary>>,
+          TError,
+          Awaited<ReturnType<typeof anomalyReportSummary>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAnomalyReportSummary<TData = Awaited<ReturnType<typeof anomalyReportSummary>>, TError = AppErrorResponse>(
+ params?: AnomalyReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof anomalyReportSummary>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useAnomalyReportSummary<TData = Awaited<ReturnType<typeof anomalyReportSummary>>, TError = AppErrorResponse>(
+ params?: AnomalyReportSummaryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof anomalyReportSummary>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAnomalyReportSummaryQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const exportCropCorrections = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Blob>(
+      {url: `/api/history/crop-corrections/export`, method: 'GET',
+        responseType: 'blob', signal
+    },
+      options);
+    }
+
+
+
+
+export const getExportCropCorrectionsQueryKey = () => {
+    return [
+    `/api/history/crop-corrections/export`
+    ] as const;
+    }
+
+
+export const getExportCropCorrectionsQueryOptions = <TData = Awaited<ReturnType<typeof exportCropCorrections>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportCropCorrections>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getExportCropCorrectionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportCropCorrections>>> = ({ signal }) => exportCropCorrections(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportCropCorrections>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ExportCropCorrectionsQueryResult = NonNullable<Awaited<ReturnType<typeof exportCropCorrections>>>
+export type ExportCropCorrectionsQueryError = AppErrorResponse
+
+
+export function useExportCropCorrections<TData = Awaited<ReturnType<typeof exportCropCorrections>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportCropCorrections>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportCropCorrections>>,
+          TError,
+          Awaited<ReturnType<typeof exportCropCorrections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useExportCropCorrections<TData = Awaited<ReturnType<typeof exportCropCorrections>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportCropCorrections>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportCropCorrections>>,
+          TError,
+          Awaited<ReturnType<typeof exportCropCorrections>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useExportCropCorrections<TData = Awaited<ReturnType<typeof exportCropCorrections>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportCropCorrections>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useExportCropCorrections<TData = Awaited<ReturnType<typeof exportCropCorrections>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportCropCorrections>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getExportCropCorrectionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+/**
+ * @summary Export dataset untuk retrain OCR: file crop + label terverifikasi manusia.
+ */
+export const exportDataset = (
+    params?: ExportDatasetParams,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<unknown>(
+      {url: `/api/history/dataset`, method: 'GET',
+        params, signal
+    },
+      options);
+    }
+
+
+
+
+export const getExportDatasetQueryKey = (params?: ExportDatasetParams,) => {
+    return [
+    `/api/history/dataset`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getExportDatasetQueryOptions = <TData = Awaited<ReturnType<typeof exportDataset>>, TError = AppErrorResponse>(params?: ExportDatasetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDataset>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getExportDatasetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportDataset>>> = ({ signal }) => exportDataset(params, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportDataset>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ExportDatasetQueryResult = NonNullable<Awaited<ReturnType<typeof exportDataset>>>
+export type ExportDatasetQueryError = AppErrorResponse
+
+
+export function useExportDataset<TData = Awaited<ReturnType<typeof exportDataset>>, TError = AppErrorResponse>(
+ params: undefined |  ExportDatasetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDataset>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportDataset>>,
+          TError,
+          Awaited<ReturnType<typeof exportDataset>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useExportDataset<TData = Awaited<ReturnType<typeof exportDataset>>, TError = AppErrorResponse>(
+ params?: ExportDatasetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDataset>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportDataset>>,
+          TError,
+          Awaited<ReturnType<typeof exportDataset>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useExportDataset<TData = Awaited<ReturnType<typeof exportDataset>>, TError = AppErrorResponse>(
+ params?: ExportDatasetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDataset>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Export dataset untuk retrain OCR: file crop + label terverifikasi manusia.
+ */
+
+export function useExportDataset<TData = Awaited<ReturnType<typeof exportDataset>>, TError = AppErrorResponse>(
+ params?: ExportDatasetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDataset>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getExportDatasetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+/**
+ * @summary Export dataset latih sebagai ZIP (CSV + gambar crop) mengikuti filter History.
+ */
+export const exportDatasetZip = (
+    params?: ExportDatasetZipParams,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Blob>(
+      {url: `/api/history/dataset-zip`, method: 'GET',
+        params,
+        responseType: 'blob', signal
+    },
+      options);
+    }
+
+
+
+
+export const getExportDatasetZipQueryKey = (params?: ExportDatasetZipParams,) => {
+    return [
+    `/api/history/dataset-zip`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getExportDatasetZipQueryOptions = <TData = Awaited<ReturnType<typeof exportDatasetZip>>, TError = AppErrorResponse>(params?: ExportDatasetZipParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDatasetZip>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getExportDatasetZipQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof exportDatasetZip>>> = ({ signal }) => exportDatasetZip(params, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof exportDatasetZip>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ExportDatasetZipQueryResult = NonNullable<Awaited<ReturnType<typeof exportDatasetZip>>>
+export type ExportDatasetZipQueryError = AppErrorResponse
+
+
+export function useExportDatasetZip<TData = Awaited<ReturnType<typeof exportDatasetZip>>, TError = AppErrorResponse>(
+ params: undefined |  ExportDatasetZipParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDatasetZip>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportDatasetZip>>,
+          TError,
+          Awaited<ReturnType<typeof exportDatasetZip>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useExportDatasetZip<TData = Awaited<ReturnType<typeof exportDatasetZip>>, TError = AppErrorResponse>(
+ params?: ExportDatasetZipParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDatasetZip>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof exportDatasetZip>>,
+          TError,
+          Awaited<ReturnType<typeof exportDatasetZip>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useExportDatasetZip<TData = Awaited<ReturnType<typeof exportDatasetZip>>, TError = AppErrorResponse>(
+ params?: ExportDatasetZipParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDatasetZip>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Export dataset latih sebagai ZIP (CSV + gambar crop) mengikuti filter History.
+ */
+
+export function useExportDatasetZip<TData = Awaited<ReturnType<typeof exportDatasetZip>>, TError = AppErrorResponse>(
+ params?: ExportDatasetZipParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportDatasetZip>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getExportDatasetZipQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const historyFleetSearch = (
+    params?: HistoryFleetSearchParams,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<HistoryFleetSearchResponse>(
+      {url: `/api/history/fleet-search`, method: 'GET',
+        params, signal
+    },
+      options);
+    }
+
+
+
+
+export const getHistoryFleetSearchQueryKey = (params?: HistoryFleetSearchParams,) => {
+    return [
+    `/api/history/fleet-search`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getHistoryFleetSearchQueryOptions = <TData = Awaited<ReturnType<typeof historyFleetSearch>>, TError = unknown>(params?: HistoryFleetSearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyFleetSearch>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getHistoryFleetSearchQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof historyFleetSearch>>> = ({ signal }) => historyFleetSearch(params, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof historyFleetSearch>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type HistoryFleetSearchQueryResult = NonNullable<Awaited<ReturnType<typeof historyFleetSearch>>>
+export type HistoryFleetSearchQueryError = unknown
+
+
+export function useHistoryFleetSearch<TData = Awaited<ReturnType<typeof historyFleetSearch>>, TError = unknown>(
+ params: undefined |  HistoryFleetSearchParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyFleetSearch>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof historyFleetSearch>>,
+          TError,
+          Awaited<ReturnType<typeof historyFleetSearch>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHistoryFleetSearch<TData = Awaited<ReturnType<typeof historyFleetSearch>>, TError = unknown>(
+ params?: HistoryFleetSearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyFleetSearch>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof historyFleetSearch>>,
+          TError,
+          Awaited<ReturnType<typeof historyFleetSearch>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHistoryFleetSearch<TData = Awaited<ReturnType<typeof historyFleetSearch>>, TError = unknown>(
+ params?: HistoryFleetSearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyFleetSearch>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useHistoryFleetSearch<TData = Awaited<ReturnType<typeof historyFleetSearch>>, TError = unknown>(
+ params?: HistoryFleetSearchParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyFleetSearch>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getHistoryFleetSearchQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const similarHistoryGroups = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<SimilarHistoryGroup[]>(
+      {url: `/api/history/similar-groups`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getSimilarHistoryGroupsQueryKey = () => {
+    return [
+    `/api/history/similar-groups`
+    ] as const;
+    }
+
+
+export const getSimilarHistoryGroupsQueryOptions = <TData = Awaited<ReturnType<typeof similarHistoryGroups>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistoryGroups>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSimilarHistoryGroupsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof similarHistoryGroups>>> = ({ signal }) => similarHistoryGroups(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof similarHistoryGroups>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SimilarHistoryGroupsQueryResult = NonNullable<Awaited<ReturnType<typeof similarHistoryGroups>>>
+export type SimilarHistoryGroupsQueryError = unknown
+
+
+export function useSimilarHistoryGroups<TData = Awaited<ReturnType<typeof similarHistoryGroups>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistoryGroups>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof similarHistoryGroups>>,
+          TError,
+          Awaited<ReturnType<typeof similarHistoryGroups>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSimilarHistoryGroups<TData = Awaited<ReturnType<typeof similarHistoryGroups>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistoryGroups>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof similarHistoryGroups>>,
+          TError,
+          Awaited<ReturnType<typeof similarHistoryGroups>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSimilarHistoryGroups<TData = Awaited<ReturnType<typeof similarHistoryGroups>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistoryGroups>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useSimilarHistoryGroups<TData = Awaited<ReturnType<typeof similarHistoryGroups>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistoryGroups>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSimilarHistoryGroupsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const replaceHistoryAnomalies = (
+    id: number,
+    replaceAnomalyMarksPayload: ReplaceAnomalyMarksPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<AnomalyCategory[]>(
+      {url: `/api/history/${id}/anomalies`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: replaceAnomalyMarksPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getReplaceHistoryAnomaliesMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceHistoryAnomalies>>, TError,{id: number;data: ReplaceAnomalyMarksPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof replaceHistoryAnomalies>>, TError,{id: number;data: ReplaceAnomalyMarksPayload}, TContext> => {
+
+const mutationKey = ['replaceHistoryAnomalies'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -1102,10 +4100,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateFramerate>>, {data: UpdateFrameratePayload}> = (props) => {
-          const {data} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceHistoryAnomalies>>, {id: number;data: ReplaceAnomalyMarksPayload}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  updateFramerate(data,requestOptions)
+          return  replaceHistoryAnomalies(id,data,requestOptions)
         }
 
 
@@ -1115,19 +4113,1996 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type UpdateFramerateMutationResult = NonNullable<Awaited<ReturnType<typeof updateFramerate>>>
-    export type UpdateFramerateMutationBody = UpdateFrameratePayload
-    export type UpdateFramerateMutationError = AppErrorResponse
+    export type ReplaceHistoryAnomaliesMutationResult = NonNullable<Awaited<ReturnType<typeof replaceHistoryAnomalies>>>
+    export type ReplaceHistoryAnomaliesMutationBody = ReplaceAnomalyMarksPayload
+    export type ReplaceHistoryAnomaliesMutationError = AppErrorResponse
 
-    export const useUpdateFramerate = <TError = AppErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateFramerate>>, TError,{data: UpdateFrameratePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+    export const useReplaceHistoryAnomalies = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceHistoryAnomalies>>, TError,{id: number;data: ReplaceAnomalyMarksPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof updateFramerate>>,
+        Awaited<ReturnType<typeof replaceHistoryAnomalies>>,
         TError,
-        {data: UpdateFrameratePayload},
+        {id: number;data: ReplaceAnomalyMarksPayload},
         TContext
       > => {
-      return useMutation(getUpdateFramerateMutationOptions(options), queryClient);
+      return useMutation(getReplaceHistoryAnomaliesMutationOptions(options), queryClient);
+    }
+
+export const enhanceHistoryImage = (
+    id: number,
+    mode: string,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<DerivedImageResponse>(
+      {url: `/api/history/${id}/enhance/${mode}`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getEnhanceHistoryImageMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enhanceHistoryImage>>, TError,{id: number;mode: string}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof enhanceHistoryImage>>, TError,{id: number;mode: string}, TContext> => {
+
+const mutationKey = ['enhanceHistoryImage'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof enhanceHistoryImage>>, {id: number;mode: string}> = (props) => {
+          const {id,mode} = props ?? {};
+
+          return  enhanceHistoryImage(id,mode,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EnhanceHistoryImageMutationResult = NonNullable<Awaited<ReturnType<typeof enhanceHistoryImage>>>
+
+    export type EnhanceHistoryImageMutationError = AppErrorResponse
+
+    export const useEnhanceHistoryImage = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof enhanceHistoryImage>>, TError,{id: number;mode: string}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof enhanceHistoryImage>>,
+        TError,
+        {id: number;mode: string},
+        TContext
+      > => {
+      return useMutation(getEnhanceHistoryImageMutationOptions(options), queryClient);
+    }
+
+export const historyCandidates = (
+    id: number,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<HistoryFleetResponse>(
+      {url: `/api/history/${id}/history-candidates`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getHistoryCandidatesQueryKey = (id: number,) => {
+    return [
+    `/api/history/${id}/history-candidates`
+    ] as const;
+    }
+
+
+export const getHistoryCandidatesQueryOptions = <TData = Awaited<ReturnType<typeof historyCandidates>>, TError = unknown>(id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyCandidates>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getHistoryCandidatesQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof historyCandidates>>> = ({ signal }) => historyCandidates(id, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof historyCandidates>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type HistoryCandidatesQueryResult = NonNullable<Awaited<ReturnType<typeof historyCandidates>>>
+export type HistoryCandidatesQueryError = unknown
+
+
+export function useHistoryCandidates<TData = Awaited<ReturnType<typeof historyCandidates>>, TError = unknown>(
+ id: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyCandidates>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof historyCandidates>>,
+          TError,
+          Awaited<ReturnType<typeof historyCandidates>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHistoryCandidates<TData = Awaited<ReturnType<typeof historyCandidates>>, TError = unknown>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyCandidates>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof historyCandidates>>,
+          TError,
+          Awaited<ReturnType<typeof historyCandidates>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useHistoryCandidates<TData = Awaited<ReturnType<typeof historyCandidates>>, TError = unknown>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyCandidates>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useHistoryCandidates<TData = Awaited<ReturnType<typeof historyCandidates>>, TError = unknown>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof historyCandidates>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getHistoryCandidatesQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const secondOpinion = (
+    id: number,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<SecondOpinionResponse>(
+      {url: `/api/history/${id}/second-opinion`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getSecondOpinionMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof secondOpinion>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof secondOpinion>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['secondOpinion'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof secondOpinion>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  secondOpinion(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SecondOpinionMutationResult = NonNullable<Awaited<ReturnType<typeof secondOpinion>>>
+
+    export type SecondOpinionMutationError = AppErrorResponse
+
+    export const useSecondOpinion = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof secondOpinion>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof secondOpinion>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getSecondOpinionMutationOptions(options), queryClient);
+    }
+
+export const similarHistory = (
+    id: number,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<SimilarHistoryItem[]>(
+      {url: `/api/history/${id}/similar`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getSimilarHistoryQueryKey = (id: number,) => {
+    return [
+    `/api/history/${id}/similar`
+    ] as const;
+    }
+
+
+export const getSimilarHistoryQueryOptions = <TData = Awaited<ReturnType<typeof similarHistory>>, TError = unknown>(id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistory>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSimilarHistoryQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof similarHistory>>> = ({ signal }) => similarHistory(id, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof similarHistory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SimilarHistoryQueryResult = NonNullable<Awaited<ReturnType<typeof similarHistory>>>
+export type SimilarHistoryQueryError = unknown
+
+
+export function useSimilarHistory<TData = Awaited<ReturnType<typeof similarHistory>>, TError = unknown>(
+ id: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof similarHistory>>,
+          TError,
+          Awaited<ReturnType<typeof similarHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSimilarHistory<TData = Awaited<ReturnType<typeof similarHistory>>, TError = unknown>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof similarHistory>>,
+          TError,
+          Awaited<ReturnType<typeof similarHistory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSimilarHistory<TData = Awaited<ReturnType<typeof similarHistory>>, TError = unknown>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistory>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useSimilarHistory<TData = Awaited<ReturnType<typeof similarHistory>>, TError = unknown>(
+ id: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof similarHistory>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSimilarHistoryQueryOptions(id,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const verifyPlate = (
+    id: number,
+    verifyPlatePayload: VerifyPlatePayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<PlateRead>(
+      {url: `/api/history/${id}/verify`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: verifyPlatePayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getVerifyPlateMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyPlate>>, TError,{id: number;data: VerifyPlatePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof verifyPlate>>, TError,{id: number;data: VerifyPlatePayload}, TContext> => {
+
+const mutationKey = ['verifyPlate'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof verifyPlate>>, {id: number;data: VerifyPlatePayload}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  verifyPlate(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type VerifyPlateMutationResult = NonNullable<Awaited<ReturnType<typeof verifyPlate>>>
+    export type VerifyPlateMutationBody = VerifyPlatePayload
+    export type VerifyPlateMutationError = AppErrorResponse
+
+    export const useVerifyPlate = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof verifyPlate>>, TError,{id: number;data: VerifyPlatePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof verifyPlate>>,
+        TError,
+        {id: number;data: VerifyPlatePayload},
+        TContext
+      > => {
+      return useMutation(getVerifyPlateMutationOptions(options), queryClient);
+    }
+
+export const ocrTrainExport = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/export`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainExportMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainExport>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof ocrTrainExport>>, TError,void, TContext> => {
+
+const mutationKey = ['ocrTrainExport'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ocrTrainExport>>, void> = () => {
+
+
+          return  ocrTrainExport(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OcrTrainExportMutationResult = NonNullable<Awaited<ReturnType<typeof ocrTrainExport>>>
+
+    export type OcrTrainExportMutationError = AppErrorResponse
+
+    export const useOcrTrainExport = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainExport>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ocrTrainExport>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getOcrTrainExportMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Pasang model hasil latihan ke backend tanpa langkah manual (copy + env + restart).
+ */
+export const ocrTrainInstall = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/install`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainInstallMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainInstall>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof ocrTrainInstall>>, TError,void, TContext> => {
+
+const mutationKey = ['ocrTrainInstall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ocrTrainInstall>>, void> = () => {
+
+
+          return  ocrTrainInstall(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OcrTrainInstallMutationResult = NonNullable<Awaited<ReturnType<typeof ocrTrainInstall>>>
+
+    export type OcrTrainInstallMutationError = AppErrorResponse
+
+    /**
+ * @summary Pasang model hasil latihan ke backend tanpa langkah manual (copy + env + restart).
+ */
+export const useOcrTrainInstall = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainInstall>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ocrTrainInstall>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getOcrTrainInstallMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Daftar model OCR tersedia + status aktif (bisa diunduh / dipilih dari UI).
+ */
+export const ocrTrainModels = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/models`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainModelsQueryKey = () => {
+    return [
+    `/api/ocr-train/models`
+    ] as const;
+    }
+
+
+export const getOcrTrainModelsQueryOptions = <TData = Awaited<ReturnType<typeof ocrTrainModels>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModels>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getOcrTrainModelsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof ocrTrainModels>>> = ({ signal }) => ocrTrainModels(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModels>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type OcrTrainModelsQueryResult = NonNullable<Awaited<ReturnType<typeof ocrTrainModels>>>
+export type OcrTrainModelsQueryError = AppErrorResponse
+
+
+export function useOcrTrainModels<TData = Awaited<ReturnType<typeof ocrTrainModels>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModels>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainModels>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainModels>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainModels<TData = Awaited<ReturnType<typeof ocrTrainModels>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModels>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainModels>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainModels>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainModels<TData = Awaited<ReturnType<typeof ocrTrainModels>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModels>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Daftar model OCR tersedia + status aktif (bisa diunduh / dipilih dari UI).
+ */
+
+export function useOcrTrainModels<TData = Awaited<ReturnType<typeof ocrTrainModels>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModels>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getOcrTrainModelsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+/**
+ * @summary Pilih model OCR aktif dari daftar bawaan/unggahan (rollback cukup pilih 'legacy').
+ */
+export const ocrTrainModelSelect = (
+    selectModelPayload: SelectModelPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/models/select`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: selectModelPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainModelSelectMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainModelSelect>>, TError,{data: SelectModelPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof ocrTrainModelSelect>>, TError,{data: SelectModelPayload}, TContext> => {
+
+const mutationKey = ['ocrTrainModelSelect'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ocrTrainModelSelect>>, {data: SelectModelPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  ocrTrainModelSelect(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OcrTrainModelSelectMutationResult = NonNullable<Awaited<ReturnType<typeof ocrTrainModelSelect>>>
+    export type OcrTrainModelSelectMutationBody = SelectModelPayload
+    export type OcrTrainModelSelectMutationError = AppErrorResponse
+
+    /**
+ * @summary Pilih model OCR aktif dari daftar bawaan/unggahan (rollback cukup pilih 'legacy').
+ */
+export const useOcrTrainModelSelect = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainModelSelect>>, TError,{data: SelectModelPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ocrTrainModelSelect>>,
+        TError,
+        {data: SelectModelPayload},
+        TContext
+      > => {
+      return useMutation(getOcrTrainModelSelectMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Unduh file model (.onnx) atau kamus (dict) dari daftar model tersedia.
+ */
+export const ocrTrainModelDownload = (
+    id: string,
+    kind: string,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/models/${id}/${kind}`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainModelDownloadQueryKey = (id: string,
+    kind: string,) => {
+    return [
+    `/api/ocr-train/models/${id}/${kind}`
+    ] as const;
+    }
+
+
+export const getOcrTrainModelDownloadQueryOptions = <TData = Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError = AppErrorResponse>(id: string,
+    kind: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getOcrTrainModelDownloadQueryKey(id,kind);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof ocrTrainModelDownload>>> = ({ signal }) => ocrTrainModelDownload(id,kind, requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined && kind !== null && kind !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type OcrTrainModelDownloadQueryResult = NonNullable<Awaited<ReturnType<typeof ocrTrainModelDownload>>>
+export type OcrTrainModelDownloadQueryError = AppErrorResponse
+
+
+export function useOcrTrainModelDownload<TData = Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError = AppErrorResponse>(
+ id: string,
+    kind: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainModelDownload>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainModelDownload>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainModelDownload<TData = Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError = AppErrorResponse>(
+ id: string,
+    kind: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainModelDownload>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainModelDownload>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainModelDownload<TData = Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError = AppErrorResponse>(
+ id: string,
+    kind: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Unduh file model (.onnx) atau kamus (dict) dari daftar model tersedia.
+ */
+
+export function useOcrTrainModelDownload<TData = Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError = AppErrorResponse>(
+ id: string,
+    kind: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainModelDownload>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getOcrTrainModelDownloadQueryOptions(id,kind,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const ocrTrainStart = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/start`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainStartMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainStart>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof ocrTrainStart>>, TError,void, TContext> => {
+
+const mutationKey = ['ocrTrainStart'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ocrTrainStart>>, void> = () => {
+
+
+          return  ocrTrainStart(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OcrTrainStartMutationResult = NonNullable<Awaited<ReturnType<typeof ocrTrainStart>>>
+
+    export type OcrTrainStartMutationError = AppErrorResponse
+
+    export const useOcrTrainStart = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainStart>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ocrTrainStart>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getOcrTrainStartMutationOptions(options), queryClient);
+    }
+
+export const ocrTrainStatus = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/status`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainStatusQueryKey = () => {
+    return [
+    `/api/ocr-train/status`
+    ] as const;
+    }
+
+
+export const getOcrTrainStatusQueryOptions = <TData = Awaited<ReturnType<typeof ocrTrainStatus>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainStatus>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getOcrTrainStatusQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof ocrTrainStatus>>> = ({ signal }) => ocrTrainStatus(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof ocrTrainStatus>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type OcrTrainStatusQueryResult = NonNullable<Awaited<ReturnType<typeof ocrTrainStatus>>>
+export type OcrTrainStatusQueryError = AppErrorResponse
+
+
+export function useOcrTrainStatus<TData = Awaited<ReturnType<typeof ocrTrainStatus>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainStatus>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainStatus>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainStatus<TData = Awaited<ReturnType<typeof ocrTrainStatus>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainStatus>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainStatus>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainStatus>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainStatus<TData = Awaited<ReturnType<typeof ocrTrainStatus>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainStatus>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useOcrTrainStatus<TData = Awaited<ReturnType<typeof ocrTrainStatus>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainStatus>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getOcrTrainStatusQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const ocrTrainStop = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/stop`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainStopMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainStop>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof ocrTrainStop>>, TError,void, TContext> => {
+
+const mutationKey = ['ocrTrainStop'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ocrTrainStop>>, void> = () => {
+
+
+          return  ocrTrainStop(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OcrTrainStopMutationResult = NonNullable<Awaited<ReturnType<typeof ocrTrainStop>>>
+
+    export type OcrTrainStopMutationError = AppErrorResponse
+
+    export const useOcrTrainStop = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainStop>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ocrTrainStop>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getOcrTrainStopMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Paket trainer.zip (server trainer, skrip setup, font, dataset contoh) untuk dijalankan di PC ber-GPU.
+ */
+export const ocrTrainPack = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/trainer-pack`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainPackQueryKey = () => {
+    return [
+    `/api/ocr-train/trainer-pack`
+    ] as const;
+    }
+
+
+export const getOcrTrainPackQueryOptions = <TData = Awaited<ReturnType<typeof ocrTrainPack>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainPack>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getOcrTrainPackQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof ocrTrainPack>>> = ({ signal }) => ocrTrainPack(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof ocrTrainPack>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type OcrTrainPackQueryResult = NonNullable<Awaited<ReturnType<typeof ocrTrainPack>>>
+export type OcrTrainPackQueryError = AppErrorResponse
+
+
+export function useOcrTrainPack<TData = Awaited<ReturnType<typeof ocrTrainPack>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainPack>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainPack>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainPack>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainPack<TData = Awaited<ReturnType<typeof ocrTrainPack>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainPack>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ocrTrainPack>>,
+          TError,
+          Awaited<ReturnType<typeof ocrTrainPack>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useOcrTrainPack<TData = Awaited<ReturnType<typeof ocrTrainPack>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainPack>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Paket trainer.zip (server trainer, skrip setup, font, dataset contoh) untuk dijalankan di PC ber-GPU.
+ */
+
+export function useOcrTrainPack<TData = Awaited<ReturnType<typeof ocrTrainPack>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ocrTrainPack>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getOcrTrainPackQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+/**
+ * @summary Rollback: hapus override model kustom (tune.PLATE_OCR_*) lalu restart.
+ */
+export const ocrTrainUninstall = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/uninstall`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainUninstallMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainUninstall>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof ocrTrainUninstall>>, TError,void, TContext> => {
+
+const mutationKey = ['ocrTrainUninstall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ocrTrainUninstall>>, void> = () => {
+
+
+          return  ocrTrainUninstall(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OcrTrainUninstallMutationResult = NonNullable<Awaited<ReturnType<typeof ocrTrainUninstall>>>
+
+    export type OcrTrainUninstallMutationError = AppErrorResponse
+
+    /**
+ * @summary Rollback: hapus override model kustom (tune.PLATE_OCR_*) lalu restart.
+ */
+export const useOcrTrainUninstall = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainUninstall>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ocrTrainUninstall>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getOcrTrainUninstallMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Pasang model hasil training yang diunggah langsung dari browser (untuk deployment
+cloud / tanpa service trainer di host).
+ */
+export const ocrTrainUploadModel = (
+    uploadModelPayload: UploadModelPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ocr-train/upload-model`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: uploadModelPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getOcrTrainUploadModelMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainUploadModel>>, TError,{data: UploadModelPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof ocrTrainUploadModel>>, TError,{data: UploadModelPayload}, TContext> => {
+
+const mutationKey = ['ocrTrainUploadModel'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof ocrTrainUploadModel>>, {data: UploadModelPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  ocrTrainUploadModel(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type OcrTrainUploadModelMutationResult = NonNullable<Awaited<ReturnType<typeof ocrTrainUploadModel>>>
+    export type OcrTrainUploadModelMutationBody = UploadModelPayload
+    export type OcrTrainUploadModelMutationError = AppErrorResponse
+
+    /**
+ * @summary Pasang model hasil training yang diunggah langsung dari browser (untuk deployment
+cloud / tanpa service trainer di host).
+ */
+export const useOcrTrainUploadModel = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof ocrTrainUploadModel>>, TError,{data: UploadModelPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof ocrTrainUploadModel>>,
+        TError,
+        {data: UploadModelPayload},
+        TContext
+      > => {
+      return useMutation(getOcrTrainUploadModelMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Readiness: dipakai Docker HEALTHCHECK. Berbeda dari /api/health yang detail.
+ */
+export const ready = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/ready`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getReadyQueryKey = () => {
+    return [
+    `/api/ready`
+    ] as const;
+    }
+
+
+export const getReadyQueryOptions = <TData = Awaited<ReturnType<typeof ready>>, TError = void>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ready>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getReadyQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof ready>>> = ({ signal }) => ready(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof ready>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ReadyQueryResult = NonNullable<Awaited<ReturnType<typeof ready>>>
+export type ReadyQueryError = void
+
+
+export function useReady<TData = Awaited<ReturnType<typeof ready>>, TError = void>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof ready>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ready>>,
+          TError,
+          Awaited<ReturnType<typeof ready>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReady<TData = Awaited<ReturnType<typeof ready>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ready>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof ready>>,
+          TError,
+          Awaited<ReturnType<typeof ready>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useReady<TData = Awaited<ReturnType<typeof ready>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ready>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Readiness: dipakai Docker HEALTHCHECK. Berbeda dari /api/health yang detail.
+ */
+
+export function useReady<TData = Awaited<ReturnType<typeof ready>>, TError = void>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof ready>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getReadyQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const updateBranding = (
+    brandingPayload: BrandingPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Branding>(
+      {url: `/api/settings/branding`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: brandingPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateBrandingMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBranding>>, TError,{data: BrandingPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateBranding>>, TError,{data: BrandingPayload}, TContext> => {
+
+const mutationKey = ['updateBranding'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateBranding>>, {data: BrandingPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateBranding(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateBrandingMutationResult = NonNullable<Awaited<ReturnType<typeof updateBranding>>>
+    export type UpdateBrandingMutationBody = BrandingPayload
+    export type UpdateBrandingMutationError = AppErrorResponse
+
+    export const useUpdateBranding = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateBranding>>, TError,{data: BrandingPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateBranding>>,
+        TError,
+        {data: BrandingPayload},
+        TContext
+      > => {
+      return useMutation(getUpdateBrandingMutationOptions(options), queryClient);
+    }
+
+/**
+ * @summary Upload logo (body = bytes gambar PNG/JPEG/WebP, maks 512 KB). SVG ditolak.
+ */
+export const uploadLogo = (
+    uploadLogoBody: Blob,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Branding>(
+      {url: `/api/settings/branding/logo`, method: 'POST',
+      headers: {'Content-Type': 'image/*', },
+      data: uploadLogoBody, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUploadLogoMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadLogo>>, TError,{data: Blob}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof uploadLogo>>, TError,{data: Blob}, TContext> => {
+
+const mutationKey = ['uploadLogo'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof uploadLogo>>, {data: Blob}> = (props) => {
+          const {data} = props ?? {};
+
+          return  uploadLogo(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UploadLogoMutationResult = NonNullable<Awaited<ReturnType<typeof uploadLogo>>>
+    export type UploadLogoMutationBody = Blob
+    export type UploadLogoMutationError = AppErrorResponse
+
+    /**
+ * @summary Upload logo (body = bytes gambar PNG/JPEG/WebP, maks 512 KB). SVG ditolak.
+ */
+export const useUploadLogo = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof uploadLogo>>, TError,{data: Blob}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof uploadLogo>>,
+        TError,
+        {data: Blob},
+        TContext
+      > => {
+      return useMutation(getUploadLogoMutationOptions(options), queryClient);
+    }
+
+export const deleteLogo = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<Branding>(
+      {url: `/api/settings/branding/logo`, method: 'DELETE', signal
+    },
+      options);
+    }
+
+
+
+
+export const getDeleteLogoMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteLogo>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteLogo>>, TError,void, TContext> => {
+
+const mutationKey = ['deleteLogo'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteLogo>>, void> = () => {
+
+
+          return  deleteLogo(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteLogoMutationResult = NonNullable<Awaited<ReturnType<typeof deleteLogo>>>
+
+    export type DeleteLogoMutationError = AppErrorResponse
+
+    export const useDeleteLogo = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteLogo>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteLogo>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getDeleteLogoMutationOptions(options), queryClient);
+    }
+
+export const updateDisplayConfig = (
+    displayConfig: DisplayConfig,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<DisplayConfig>(
+      {url: `/api/settings/display-config`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: displayConfig, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateDisplayConfigMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDisplayConfig>>, TError,{data: DisplayConfig}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateDisplayConfig>>, TError,{data: DisplayConfig}, TContext> => {
+
+const mutationKey = ['updateDisplayConfig'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateDisplayConfig>>, {data: DisplayConfig}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateDisplayConfig(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateDisplayConfigMutationResult = NonNullable<Awaited<ReturnType<typeof updateDisplayConfig>>>
+    export type UpdateDisplayConfigMutationBody = DisplayConfig
+    export type UpdateDisplayConfigMutationError = AppErrorResponse
+
+    export const useUpdateDisplayConfig = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateDisplayConfig>>, TError,{data: DisplayConfig}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateDisplayConfig>>,
+        TError,
+        {data: DisplayConfig},
+        TContext
+      > => {
+      return useMutation(getUpdateDisplayConfigMutationOptions(options), queryClient);
+    }
+
+export const getDisplayKey = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/settings/display-key`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetDisplayKeyQueryKey = () => {
+    return [
+    `/api/settings/display-key`
+    ] as const;
+    }
+
+
+export const getGetDisplayKeyQueryOptions = <TData = Awaited<ReturnType<typeof getDisplayKey>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayKey>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetDisplayKeyQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getDisplayKey>>> = ({ signal }) => getDisplayKey(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getDisplayKey>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetDisplayKeyQueryResult = NonNullable<Awaited<ReturnType<typeof getDisplayKey>>>
+export type GetDisplayKeyQueryError = AppErrorResponse
+
+
+export function useGetDisplayKey<TData = Awaited<ReturnType<typeof getDisplayKey>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayKey>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDisplayKey>>,
+          TError,
+          Awaited<ReturnType<typeof getDisplayKey>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDisplayKey<TData = Awaited<ReturnType<typeof getDisplayKey>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayKey>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getDisplayKey>>,
+          TError,
+          Awaited<ReturnType<typeof getDisplayKey>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetDisplayKey<TData = Awaited<ReturnType<typeof getDisplayKey>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayKey>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetDisplayKey<TData = Awaited<ReturnType<typeof getDisplayKey>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getDisplayKey>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetDisplayKeyQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const createDisplayKey = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/settings/display-key`, method: 'POST', signal
+    },
+      options);
+    }
+
+
+
+
+export const getCreateDisplayKeyMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createDisplayKey>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof createDisplayKey>>, TError,void, TContext> => {
+
+const mutationKey = ['createDisplayKey'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createDisplayKey>>, void> = () => {
+
+
+          return  createDisplayKey(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateDisplayKeyMutationResult = NonNullable<Awaited<ReturnType<typeof createDisplayKey>>>
+
+    export type CreateDisplayKeyMutationError = AppErrorResponse
+
+    export const useCreateDisplayKey = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createDisplayKey>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createDisplayKey>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getCreateDisplayKeyMutationOptions(options), queryClient);
+    }
+
+export const deleteDisplayKey = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/settings/display-key`, method: 'DELETE', signal
+    },
+      options);
+    }
+
+
+
+
+export const getDeleteDisplayKeyMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteDisplayKey>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteDisplayKey>>, TError,void, TContext> => {
+
+const mutationKey = ['deleteDisplayKey'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteDisplayKey>>, void> = () => {
+
+
+          return  deleteDisplayKey(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteDisplayKeyMutationResult = NonNullable<Awaited<ReturnType<typeof deleteDisplayKey>>>
+
+    export type DeleteDisplayKeyMutationError = AppErrorResponse
+
+    export const useDeleteDisplayKey = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteDisplayKey>>, TError,void, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteDisplayKey>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getDeleteDisplayKeyMutationOptions(options), queryClient);
+    }
+
+export const getGateEnabled = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<GateEnabledPayload>(
+      {url: `/api/settings/gate`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetGateEnabledQueryKey = () => {
+    return [
+    `/api/settings/gate`
+    ] as const;
+    }
+
+
+export const getGetGateEnabledQueryOptions = <TData = Awaited<ReturnType<typeof getGateEnabled>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGateEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetGateEnabledQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getGateEnabled>>> = ({ signal }) => getGateEnabled(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getGateEnabled>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetGateEnabledQueryResult = NonNullable<Awaited<ReturnType<typeof getGateEnabled>>>
+export type GetGateEnabledQueryError = AppErrorResponse
+
+
+export function useGetGateEnabled<TData = Awaited<ReturnType<typeof getGateEnabled>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGateEnabled>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGateEnabled>>,
+          TError,
+          Awaited<ReturnType<typeof getGateEnabled>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetGateEnabled<TData = Awaited<ReturnType<typeof getGateEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGateEnabled>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getGateEnabled>>,
+          TError,
+          Awaited<ReturnType<typeof getGateEnabled>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetGateEnabled<TData = Awaited<ReturnType<typeof getGateEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGateEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetGateEnabled<TData = Awaited<ReturnType<typeof getGateEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getGateEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetGateEnabledQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const updateGateEnabled = (
+    gateEnabledPayload: GateEnabledPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<UpdateGateEnabled200>(
+      {url: `/api/settings/gate`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: gateEnabledPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateGateEnabledMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateGateEnabled>>, TError,{data: GateEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateGateEnabled>>, TError,{data: GateEnabledPayload}, TContext> => {
+
+const mutationKey = ['updateGateEnabled'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateGateEnabled>>, {data: GateEnabledPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateGateEnabled(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateGateEnabledMutationResult = NonNullable<Awaited<ReturnType<typeof updateGateEnabled>>>
+    export type UpdateGateEnabledMutationBody = GateEnabledPayload
+    export type UpdateGateEnabledMutationError = AppErrorResponse
+
+    export const useUpdateGateEnabled = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateGateEnabled>>, TError,{data: GateEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateGateEnabled>>,
+        TError,
+        {data: GateEnabledPayload},
+        TContext
+      > => {
+      return useMutation(getUpdateGateEnabledMutationOptions(options), queryClient);
+    }
+
+export const getLprEngine = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<LprEngineResponse>(
+      {url: `/api/settings/lpr-engine`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetLprEngineQueryKey = () => {
+    return [
+    `/api/settings/lpr-engine`
+    ] as const;
+    }
+
+
+export const getGetLprEngineQueryOptions = <TData = Awaited<ReturnType<typeof getLprEngine>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLprEngine>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetLprEngineQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getLprEngine>>> = ({ signal }) => getLprEngine(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getLprEngine>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetLprEngineQueryResult = NonNullable<Awaited<ReturnType<typeof getLprEngine>>>
+export type GetLprEngineQueryError = AppErrorResponse
+
+
+export function useGetLprEngine<TData = Awaited<ReturnType<typeof getLprEngine>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLprEngine>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLprEngine>>,
+          TError,
+          Awaited<ReturnType<typeof getLprEngine>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetLprEngine<TData = Awaited<ReturnType<typeof getLprEngine>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLprEngine>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getLprEngine>>,
+          TError,
+          Awaited<ReturnType<typeof getLprEngine>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetLprEngine<TData = Awaited<ReturnType<typeof getLprEngine>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLprEngine>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetLprEngine<TData = Awaited<ReturnType<typeof getLprEngine>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getLprEngine>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetLprEngineQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const updateLprEngine = (
+    lprEnginePayload: LprEnginePayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<LprEngineResponse>(
+      {url: `/api/settings/lpr-engine`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: lprEnginePayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateLprEngineMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateLprEngine>>, TError,{data: LprEnginePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateLprEngine>>, TError,{data: LprEnginePayload}, TContext> => {
+
+const mutationKey = ['updateLprEngine'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateLprEngine>>, {data: LprEnginePayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateLprEngine(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateLprEngineMutationResult = NonNullable<Awaited<ReturnType<typeof updateLprEngine>>>
+    export type UpdateLprEngineMutationBody = LprEnginePayload
+    export type UpdateLprEngineMutationError = AppErrorResponse
+
+    export const useUpdateLprEngine = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateLprEngine>>, TError,{data: LprEnginePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateLprEngine>>,
+        TError,
+        {data: LprEnginePayload},
+        TContext
+      > => {
+      return useMutation(getUpdateLprEngineMutationOptions(options), queryClient);
     }
 
 export const getMinConfidence = (
@@ -1274,152 +6249,6 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getUpdateMinConfidenceMutationOptions(options), queryClient);
-    }
-
-export const getRtspUrl = (
-
- options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
-) => {
-
-
-      return customAxios<UpdateRTSPUrlPayload>(
-      {url: `/api/settings/rtsp_url`, method: 'GET', signal
-    },
-      options);
-    }
-
-
-
-
-export const getGetRtspUrlQueryKey = () => {
-    return [
-    `/api/settings/rtsp_url`
-    ] as const;
-    }
-
-
-export const getGetRtspUrlQueryOptions = <TData = Awaited<ReturnType<typeof getRtspUrl>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRtspUrl>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetRtspUrlQueryKey();
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getRtspUrl>>> = ({ signal }) => getRtspUrl(requestOptions, signal);
-
-
-
-
-
-   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getRtspUrl>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetRtspUrlQueryResult = NonNullable<Awaited<ReturnType<typeof getRtspUrl>>>
-export type GetRtspUrlQueryError = AppErrorResponse
-
-
-export function useGetRtspUrl<TData = Awaited<ReturnType<typeof getRtspUrl>>, TError = AppErrorResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRtspUrl>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRtspUrl>>,
-          TError,
-          Awaited<ReturnType<typeof getRtspUrl>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof customAxios>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetRtspUrl<TData = Awaited<ReturnType<typeof getRtspUrl>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRtspUrl>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getRtspUrl>>,
-          TError,
-          Awaited<ReturnType<typeof getRtspUrl>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof customAxios>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetRtspUrl<TData = Awaited<ReturnType<typeof getRtspUrl>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRtspUrl>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-
-export function useGetRtspUrl<TData = Awaited<ReturnType<typeof getRtspUrl>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getRtspUrl>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetRtspUrlQueryOptions(options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const updateRtspUrl = (
-    updateRTSPUrlPayload: UpdateRTSPUrlPayload,
- options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
-) => {
-
-
-      return customAxios<UpdateRtspUrl200>(
-      {url: `/api/settings/rtsp_url`, method: 'PUT',
-      headers: {'Content-Type': 'application/json', },
-      data: updateRTSPUrlPayload, signal
-    },
-      options);
-    }
-
-
-
-
-export const getUpdateRtspUrlMutationOptions = <TError = AppErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRtspUrl>>, TError,{data: UpdateRTSPUrlPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
-): UseMutationOptions<Awaited<ReturnType<typeof updateRtspUrl>>, TError,{data: UpdateRTSPUrlPayload}, TContext> => {
-
-const mutationKey = ['updateRtspUrl'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateRtspUrl>>, {data: UpdateRTSPUrlPayload}> = (props) => {
-          const {data} = props ?? {};
-
-          return  updateRtspUrl(data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type UpdateRtspUrlMutationResult = NonNullable<Awaited<ReturnType<typeof updateRtspUrl>>>
-    export type UpdateRtspUrlMutationBody = UpdateRTSPUrlPayload
-    export type UpdateRtspUrlMutationError = AppErrorResponse
-
-    export const useUpdateRtspUrl = <TError = AppErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateRtspUrl>>, TError,{data: UpdateRTSPUrlPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof updateRtspUrl>>,
-        TError,
-        {data: UpdateRTSPUrlPayload},
-        TContext
-      > => {
-      return useMutation(getUpdateRtspUrlMutationOptions(options), queryClient);
     }
 
 export const getTrimHistory = (
@@ -1714,6 +6543,450 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getUpdateTrimSnapshotsMutationOptions(options), queryClient);
     }
 
+export const getTuning = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/settings/tuning`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetTuningQueryKey = () => {
+    return [
+    `/api/settings/tuning`
+    ] as const;
+    }
+
+
+export const getGetTuningQueryOptions = <TData = Awaited<ReturnType<typeof getTuning>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTuning>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetTuningQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getTuning>>> = ({ signal }) => getTuning(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getTuning>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetTuningQueryResult = NonNullable<Awaited<ReturnType<typeof getTuning>>>
+export type GetTuningQueryError = AppErrorResponse
+
+
+export function useGetTuning<TData = Awaited<ReturnType<typeof getTuning>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTuning>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTuning>>,
+          TError,
+          Awaited<ReturnType<typeof getTuning>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTuning<TData = Awaited<ReturnType<typeof getTuning>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTuning>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getTuning>>,
+          TError,
+          Awaited<ReturnType<typeof getTuning>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetTuning<TData = Awaited<ReturnType<typeof getTuning>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTuning>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetTuning<TData = Awaited<ReturnType<typeof getTuning>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getTuning>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetTuningQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+/**
+ * @summary Simpan sebagian/seluruh parameter tuning. Berlaku langsung (tanpa restart).
+ */
+export const updateTuning = (
+    updateTuningBody: UpdateTuningBody,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<void>(
+      {url: `/api/settings/tuning`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: updateTuningBody, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateTuningMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTuning>>, TError,{data: UpdateTuningBody}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateTuning>>, TError,{data: UpdateTuningBody}, TContext> => {
+
+const mutationKey = ['updateTuning'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTuning>>, {data: UpdateTuningBody}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateTuning(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateTuningMutationResult = NonNullable<Awaited<ReturnType<typeof updateTuning>>>
+    export type UpdateTuningMutationBody = UpdateTuningBody
+    export type UpdateTuningMutationError = AppErrorResponse
+
+    /**
+ * @summary Simpan sebagian/seluruh parameter tuning. Berlaku langsung (tanpa restart).
+ */
+export const useUpdateTuning = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTuning>>, TError,{data: UpdateTuningBody}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateTuning>>,
+        TError,
+        {data: UpdateTuningBody},
+        TContext
+      > => {
+      return useMutation(getUpdateTuningMutationOptions(options), queryClient);
+    }
+
+export const getUpscaleEnabled = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<UpscaleEnabledPayload>(
+      {url: `/api/settings/upscale`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetUpscaleEnabledQueryKey = () => {
+    return [
+    `/api/settings/upscale`
+    ] as const;
+    }
+
+
+export const getGetUpscaleEnabledQueryOptions = <TData = Awaited<ReturnType<typeof getUpscaleEnabled>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpscaleEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetUpscaleEnabledQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUpscaleEnabled>>> = ({ signal }) => getUpscaleEnabled(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUpscaleEnabled>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetUpscaleEnabledQueryResult = NonNullable<Awaited<ReturnType<typeof getUpscaleEnabled>>>
+export type GetUpscaleEnabledQueryError = AppErrorResponse
+
+
+export function useGetUpscaleEnabled<TData = Awaited<ReturnType<typeof getUpscaleEnabled>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpscaleEnabled>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUpscaleEnabled>>,
+          TError,
+          Awaited<ReturnType<typeof getUpscaleEnabled>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetUpscaleEnabled<TData = Awaited<ReturnType<typeof getUpscaleEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpscaleEnabled>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUpscaleEnabled>>,
+          TError,
+          Awaited<ReturnType<typeof getUpscaleEnabled>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetUpscaleEnabled<TData = Awaited<ReturnType<typeof getUpscaleEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpscaleEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetUpscaleEnabled<TData = Awaited<ReturnType<typeof getUpscaleEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUpscaleEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetUpscaleEnabledQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const updateUpscaleEnabled = (
+    upscaleEnabledPayload: UpscaleEnabledPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<UpdateUpscaleEnabled200>(
+      {url: `/api/settings/upscale`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: upscaleEnabledPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateUpscaleEnabledMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUpscaleEnabled>>, TError,{data: UpscaleEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateUpscaleEnabled>>, TError,{data: UpscaleEnabledPayload}, TContext> => {
+
+const mutationKey = ['updateUpscaleEnabled'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateUpscaleEnabled>>, {data: UpscaleEnabledPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateUpscaleEnabled(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateUpscaleEnabledMutationResult = NonNullable<Awaited<ReturnType<typeof updateUpscaleEnabled>>>
+    export type UpdateUpscaleEnabledMutationBody = UpscaleEnabledPayload
+    export type UpdateUpscaleEnabledMutationError = AppErrorResponse
+
+    export const useUpdateUpscaleEnabled = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUpscaleEnabled>>, TError,{data: UpscaleEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateUpscaleEnabled>>,
+        TError,
+        {data: UpscaleEnabledPayload},
+        TContext
+      > => {
+      return useMutation(getUpdateUpscaleEnabledMutationOptions(options), queryClient);
+    }
+
+export const getWebhookEnabled = (
+
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<WebhookEnabledPayload>(
+      {url: `/api/settings/webhook`, method: 'GET', signal
+    },
+      options);
+    }
+
+
+
+
+export const getGetWebhookEnabledQueryKey = () => {
+    return [
+    `/api/settings/webhook`
+    ] as const;
+    }
+
+
+export const getGetWebhookEnabledQueryOptions = <TData = Awaited<ReturnType<typeof getWebhookEnabled>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetWebhookEnabledQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getWebhookEnabled>>> = ({ signal }) => getWebhookEnabled(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getWebhookEnabled>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetWebhookEnabledQueryResult = NonNullable<Awaited<ReturnType<typeof getWebhookEnabled>>>
+export type GetWebhookEnabledQueryError = AppErrorResponse
+
+
+export function useGetWebhookEnabled<TData = Awaited<ReturnType<typeof getWebhookEnabled>>, TError = AppErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEnabled>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWebhookEnabled>>,
+          TError,
+          Awaited<ReturnType<typeof getWebhookEnabled>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetWebhookEnabled<TData = Awaited<ReturnType<typeof getWebhookEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEnabled>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getWebhookEnabled>>,
+          TError,
+          Awaited<ReturnType<typeof getWebhookEnabled>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetWebhookEnabled<TData = Awaited<ReturnType<typeof getWebhookEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useGetWebhookEnabled<TData = Awaited<ReturnType<typeof getWebhookEnabled>>, TError = AppErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getWebhookEnabled>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetWebhookEnabledQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const updateWebhookEnabled = (
+    webhookEnabledPayload: WebhookEnabledPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<UpdateWebhookEnabled200>(
+      {url: `/api/settings/webhook`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: webhookEnabledPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateWebhookEnabledMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWebhookEnabled>>, TError,{data: WebhookEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateWebhookEnabled>>, TError,{data: WebhookEnabledPayload}, TContext> => {
+
+const mutationKey = ['updateWebhookEnabled'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateWebhookEnabled>>, {data: WebhookEnabledPayload}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateWebhookEnabled(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateWebhookEnabledMutationResult = NonNullable<Awaited<ReturnType<typeof updateWebhookEnabled>>>
+    export type UpdateWebhookEnabledMutationBody = WebhookEnabledPayload
+    export type UpdateWebhookEnabledMutationError = AppErrorResponse
+
+    export const useUpdateWebhookEnabled = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateWebhookEnabled>>, TError,{data: WebhookEnabledPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateWebhookEnabled>>,
+        TError,
+        {data: WebhookEnabledPayload},
+        TContext
+      > => {
+      return useMutation(getUpdateWebhookEnabledMutationOptions(options), queryClient);
+    }
+
 export const getSnapshot = (
     id: string,
  options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
@@ -1802,14 +7075,14 @@ export function useGetSnapshot<TData = Awaited<ReturnType<typeof getSnapshot>>, 
 
 
 
-export const mjpegStreamHandler = (
+export const stats = (
 
  options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
 ) => {
 
 
-      return customAxios<number[]>(
-      {url: `/api/stream`, method: 'GET', signal
+      return customAxios<void>(
+      {url: `/api/stats`, method: 'GET', signal
     },
       options);
     }
@@ -1817,23 +7090,111 @@ export const mjpegStreamHandler = (
 
 
 
-export const getMjpegStreamHandlerQueryKey = () => {
+export const getStatsQueryKey = () => {
     return [
-    `/api/stream`
+    `/api/stats`
     ] as const;
     }
 
 
-export const getMjpegStreamHandlerQueryOptions = <TData = Awaited<ReturnType<typeof mjpegStreamHandler>>, TError = AppErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+export const getStatsQueryOptions = <TData = Awaited<ReturnType<typeof stats>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof stats>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getMjpegStreamHandlerQueryKey();
+  const queryKey =  queryOptions?.queryKey ?? getStatsQueryKey();
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof mjpegStreamHandler>>> = ({ signal }) => mjpegStreamHandler(requestOptions, signal);
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof stats>>> = ({ signal }) => stats(requestOptions, signal);
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof stats>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type StatsQueryResult = NonNullable<Awaited<ReturnType<typeof stats>>>
+export type StatsQueryError = unknown
+
+
+export function useStats<TData = Awaited<ReturnType<typeof stats>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof stats>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof stats>>,
+          TError,
+          Awaited<ReturnType<typeof stats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStats<TData = Awaited<ReturnType<typeof stats>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof stats>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof stats>>,
+          TError,
+          Awaited<ReturnType<typeof stats>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useStats<TData = Awaited<ReturnType<typeof stats>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof stats>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useStats<TData = Awaited<ReturnType<typeof stats>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof stats>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getStatsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const mjpegStreamHandler = (
+    params?: MjpegStreamHandlerParams,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<number[]>(
+      {url: `/api/stream`, method: 'GET',
+        params, signal
+    },
+      options);
+    }
+
+
+
+
+export const getMjpegStreamHandlerQueryKey = (params?: MjpegStreamHandlerParams,) => {
+    return [
+    `/api/stream`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getMjpegStreamHandlerQueryOptions = <TData = Awaited<ReturnType<typeof mjpegStreamHandler>>, TError = AppErrorResponse>(params?: MjpegStreamHandlerParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getMjpegStreamHandlerQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof mjpegStreamHandler>>> = ({ signal }) => mjpegStreamHandler(params, requestOptions, signal);
 
 
 
@@ -1847,7 +7208,7 @@ export type MjpegStreamHandlerQueryError = AppErrorResponse
 
 
 export function useMjpegStreamHandler<TData = Awaited<ReturnType<typeof mjpegStreamHandler>>, TError = AppErrorResponse>(
-  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>> & Pick<
+ params: undefined |  MjpegStreamHandlerParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof mjpegStreamHandler>>,
           TError,
@@ -1857,7 +7218,7 @@ export function useMjpegStreamHandler<TData = Awaited<ReturnType<typeof mjpegStr
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useMjpegStreamHandler<TData = Awaited<ReturnType<typeof mjpegStreamHandler>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>> & Pick<
+ params?: MjpegStreamHandlerParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof mjpegStreamHandler>>,
           TError,
@@ -1867,16 +7228,16 @@ export function useMjpegStreamHandler<TData = Awaited<ReturnType<typeof mjpegStr
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useMjpegStreamHandler<TData = Awaited<ReturnType<typeof mjpegStreamHandler>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ params?: MjpegStreamHandlerParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 
 export function useMjpegStreamHandler<TData = Awaited<ReturnType<typeof mjpegStreamHandler>>, TError = AppErrorResponse>(
-  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
+ params?: MjpegStreamHandlerParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof mjpegStreamHandler>>, TError, TData>>, request?: SecondParameter<typeof customAxios>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getMjpegStreamHandlerQueryOptions(options)
+  const queryOptions = getMjpegStreamHandlerQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -2035,63 +7396,6 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getCreateUserMutationOptions(options), queryClient);
     }
 
-export const deleteUser = (
-    id: number,
- options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
-) => {
-
-
-      return customAxios<void>(
-      {url: `/api/users/${id}`, method: 'DELETE', signal
-    },
-      options);
-    }
-
-
-
-
-export const getDeleteUserMutationOptions = <TError = AppErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteUser>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
-): UseMutationOptions<Awaited<ReturnType<typeof deleteUser>>, TError,{id: number}, TContext> => {
-
-const mutationKey = ['deleteUser'];
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteUser>>, {id: number}> = (props) => {
-          const {id} = props ?? {};
-
-          return  deleteUser(id,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type DeleteUserMutationResult = NonNullable<Awaited<ReturnType<typeof deleteUser>>>
-
-    export type DeleteUserMutationError = AppErrorResponse
-
-    export const useDeleteUser = <TError = AppErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteUser>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customAxios>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof deleteUser>>,
-        TError,
-        {id: number},
-        TContext
-      > => {
-      return useMutation(getDeleteUserMutationOptions(options), queryClient);
-    }
-
 export const changePassword = (
     id: number,
     changePasswordPayload: ChangePasswordPayload,
@@ -2150,6 +7454,126 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getChangePasswordMutationOptions(options), queryClient);
+    }
+
+export const updateUserRole = (
+    id: number,
+    updateUserRolePayload: UpdateUserRolePayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<UserResponse>(
+      {url: `/api/users/${id}/role`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: updateUserRolePayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateUserRoleMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUserRole>>, TError,{id: number;data: UpdateUserRolePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateUserRole>>, TError,{id: number;data: UpdateUserRolePayload}, TContext> => {
+
+const mutationKey = ['updateUserRole'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateUserRole>>, {id: number;data: UpdateUserRolePayload}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateUserRole(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateUserRoleMutationResult = NonNullable<Awaited<ReturnType<typeof updateUserRole>>>
+    export type UpdateUserRoleMutationBody = UpdateUserRolePayload
+    export type UpdateUserRoleMutationError = AppErrorResponse
+
+    export const useUpdateUserRole = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUserRole>>, TError,{id: number;data: UpdateUserRolePayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateUserRole>>,
+        TError,
+        {id: number;data: UpdateUserRolePayload},
+        TContext
+      > => {
+      return useMutation(getUpdateUserRoleMutationOptions(options), queryClient);
+    }
+
+export const updateUserStatus = (
+    id: number,
+    updateUserStatusPayload: UpdateUserStatusPayload,
+ options?: SecondParameter<typeof customAxios>,signal?: AbortSignal
+) => {
+
+
+      return customAxios<UserResponse>(
+      {url: `/api/users/${id}/status`, method: 'PATCH',
+      headers: {'Content-Type': 'application/json', },
+      data: updateUserStatusPayload, signal
+    },
+      options);
+    }
+
+
+
+
+export const getUpdateUserStatusMutationOptions = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUserStatus>>, TError,{id: number;data: UpdateUserStatusPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateUserStatus>>, TError,{id: number;data: UpdateUserStatusPayload}, TContext> => {
+
+const mutationKey = ['updateUserStatus'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateUserStatus>>, {id: number;data: UpdateUserStatusPayload}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateUserStatus(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateUserStatusMutationResult = NonNullable<Awaited<ReturnType<typeof updateUserStatus>>>
+    export type UpdateUserStatusMutationBody = UpdateUserStatusPayload
+    export type UpdateUserStatusMutationError = AppErrorResponse
+
+    export const useUpdateUserStatus = <TError = AppErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateUserStatus>>, TError,{id: number;data: UpdateUserStatusPayload}, TContext>, request?: SecondParameter<typeof customAxios>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateUserStatus>>,
+        TError,
+        {id: number;data: UpdateUserStatusPayload},
+        TContext
+      > => {
+      return useMutation(getUpdateUserStatusMutationOptions(options), queryClient);
     }
 
 export const websocketHandler = (

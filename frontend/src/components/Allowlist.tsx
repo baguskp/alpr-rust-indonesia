@@ -20,7 +20,7 @@ import {
 
 type SearchField = 'all' | 'plate' | 'name' | 'metadata';
 
-export default function Allowlist() {
+export default function Allowlist({ readOnly = false }: { readOnly?: boolean }) {
   const queryClient = useQueryClient();
   const { data: list, isLoading, isError, refetch } = useGetAllowList();
   
@@ -150,7 +150,7 @@ export default function Allowlist() {
       <CardHeader className="flex flex-col md:flex-row md:items-center justify-between space-y-4 md:space-y-0 pb-6 gap-4">
         <div>
           <CardTitle>Authorized Vehicles</CardTitle>
-          <CardDescription>Manage plates that have automatic gate access.</CardDescription>
+          <CardDescription>{readOnly ? 'View plates that have automatic gate access.' : 'Manage plates that have automatic gate access.'}</CardDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {/* Hidden file input for import */}
@@ -161,22 +161,24 @@ export default function Allowlist() {
             ref={fileInputRef} 
             onChange={handleImport} 
           />
-          <Button 
-            variant="outline" 
-            className="gap-2" 
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isImporting}
-          >
-            {isImporting ? <Loader2 className="size-4 animate-spin" /> : <Upload size={16} />}
-            Import CSV
-          </Button>
+          {!readOnly && <>
+            <Button
+              variant="outline"
+              className="gap-2"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isImporting}
+            >
+              {isImporting ? <Loader2 className="size-4 animate-spin" /> : <Upload size={16} />}
+              Import CSV
+            </Button>
 
-          <Button variant="outline" className="gap-2" onClick={handleExport}>
-            <Download size={16} />
-            Export CSV
-          </Button>
+            <Button variant="outline" className="gap-2" onClick={handleExport}>
+              <Download size={16} />
+              Export CSV
+            </Button>
+          </>}
 
-          <Dialog open={open} onOpenChange={setOpen}>
+          {!readOnly && <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger>
               <Button className="gap-2"><Plus size={16} /> Add Plate</Button>
             </DialogTrigger>
@@ -226,7 +228,7 @@ export default function Allowlist() {
                 </Button>
               </div>
             </DialogContent>
-          </Dialog>
+          </Dialog>}
         </div>
       </CardHeader>
       <CardContent>
@@ -318,22 +320,24 @@ export default function Allowlist() {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex items-center justify-end gap-2">
-                        <Button
-                          variant={item.enabled ? "outline" : "default"}
-                          size="sm"
-                          onClick={() => handleToggleStatus(item)}
-                          disabled={isAdding}
-                        >
-                          {item.enabled ? 'Disable' : 'Enable'}
-                        </Button>
-                        <Button 
-                          variant="ghost" 
-                          size="icon" 
-                          onClick={() => handleDelete(item.plate)}
-                          disabled={isDeleting}
-                        >
-                          <Trash2 size={16} className={isDeleting ? "text-muted-foreground" : "text-destructive"} />
-                        </Button>
+                        {!readOnly && <>
+                          <Button
+                            variant={item.enabled ? "outline" : "default"}
+                            size="sm"
+                            onClick={() => handleToggleStatus(item)}
+                            disabled={isAdding}
+                          >
+                            {item.enabled ? 'Disable' : 'Enable'}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => handleDelete(item.plate)}
+                            disabled={isDeleting}
+                          >
+                            <Trash2 size={16} className={isDeleting ? "text-muted-foreground" : "text-destructive"} />
+                          </Button>
+                        </>}
                       </div>
                     </TableCell>
                   </TableRow>

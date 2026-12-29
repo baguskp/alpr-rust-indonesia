@@ -470,11 +470,14 @@ pub struct User {
 
 impl User {
     pub fn role_enum(&self) -> UserRole {
-        UserRole::parse(&self.role).unwrap_or(if self.is_admin {
-            UserRole::Admin
-        } else {
-            UserRole::Operator
-        })
+        if self.role.trim().is_empty() {
+            return if self.is_admin {
+                UserRole::Admin
+            } else {
+                UserRole::Operator
+            };
+        }
+        UserRole::parse(&self.role).unwrap_or(UserRole::Viewer)
     }
 }
 

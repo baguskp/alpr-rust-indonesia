@@ -93,6 +93,7 @@ function VerifyCell({
   categoriesLoading,
   cameraName,
   onFindSimilar,
+  readOnly = false,
 }: {
   plate: PlateReadWithCamera;
   onDone?: () => void;
@@ -100,6 +101,7 @@ function VerifyCell({
   categoriesLoading: boolean;
   cameraName?: (cameraId?: number | null) => string;
   onFindSimilar?: () => void;
+  readOnly?: boolean;
 }) {
   const verificationStatus = plate.verification_status?.toUpperCase();
   const verified = plate.is_correct !== null && plate.is_correct !== undefined;
@@ -145,35 +147,39 @@ function VerifyCell({
           {status.icon}
           {status.label}
         </span>
-        <div className="flex flex-wrap gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 px-2 text-[11px]"
-            onClick={() => setCorrectOpen(true)}
-          >
-            Periksa ulang
-          </Button>
-          {onFindSimilar && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 px-2 text-[11px]"
-              onClick={onFindSimilar}
-            >
-              <Search size={12} /> Cari mirip
-            </Button>
-          )}
-        </div>
-        <PlateCorrectDialog
-          plate={plate}
-          open={correctOpen}
-          onOpenChange={setCorrectOpen}
-          onDone={onDone}
-          categories={categories}
-          categoriesLoading={categoriesLoading}
-          cameraName={cameraName}
-        />
+        {!readOnly && (
+          <>
+            <div className="flex flex-wrap gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-[11px]"
+                onClick={() => setCorrectOpen(true)}
+              >
+                Periksa ulang
+              </Button>
+              {onFindSimilar && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1 px-2 text-[11px]"
+                  onClick={onFindSimilar}
+                >
+                  <Search size={12} /> Cari mirip
+                </Button>
+              )}
+            </div>
+            <PlateCorrectDialog
+              plate={plate}
+              open={correctOpen}
+              onOpenChange={setCorrectOpen}
+              onDone={onDone}
+              categories={categories}
+              categoriesLoading={categoriesLoading}
+              cameraName={cameraName}
+            />
+          </>
+        )}
       </div>
     );
   }
@@ -184,36 +190,40 @@ function VerifyCell({
         <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
           <AlertCircle size={14} /> Belum diverifikasi
         </span>
-        <div className="flex flex-wrap gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 px-2 text-[11px]"
-            onClick={() => setCorrectOpen(true)}
-          >
-            Periksa
-          </Button>
-          {onFindSimilar && (
+        {!readOnly && (
+          <div className="flex flex-wrap gap-1">
             <Button
-              variant="ghost"
+              variant="outline"
               size="sm"
-              className="h-7 gap-1 px-2 text-[11px]"
-              onClick={onFindSimilar}
+              className="h-7 px-2 text-[11px]"
+              onClick={() => setCorrectOpen(true)}
             >
-              <Search size={12} /> Cari mirip
+              Periksa
             </Button>
-          )}
-        </div>
+            {onFindSimilar && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 gap-1 px-2 text-[11px]"
+                onClick={onFindSimilar}
+              >
+                <Search size={12} /> Cari mirip
+              </Button>
+            )}
+          </div>
+        )}
       </div>
-      <PlateCorrectDialog
-        plate={plate}
-        open={correctOpen}
-        onOpenChange={setCorrectOpen}
-        onDone={onDone}
-        categories={categories}
-        categoriesLoading={categoriesLoading}
-        cameraName={cameraName}
-      />
+      {!readOnly && (
+        <PlateCorrectDialog
+          plate={plate}
+          open={correctOpen}
+          onOpenChange={setCorrectOpen}
+          onDone={onDone}
+          categories={categories}
+          categoriesLoading={categoriesLoading}
+          cameraName={cameraName}
+        />
+      )}
     </>
   );
 }
@@ -380,6 +390,7 @@ interface HistoryProps {
   isFetching?: boolean;
   isError?: boolean;
   onReload?: () => void;
+  canOperate?: boolean;
 }
 
 export default function History({
@@ -411,6 +422,7 @@ export default function History({
   isFetching = false,
   isError = false,
   onReload,
+  canOperate = true,
 }: HistoryProps) {
   const [searchInput, setSearchInput] = useState(search);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -552,6 +564,7 @@ export default function History({
   };
 
   const toggleSelected = (id: number) => {
+    if (!canOperate) return;
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -897,16 +910,18 @@ export default function History({
             <Download className="h-4 w-4" />
             Buat laporan ketidaksesuaian
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            onClick={() => void findSimilarGroups()}
-          >
-            <Search className="h-4 w-4" />
-            Cari kelompok mirip
-          </Button>
-          <details className="relative">
+          {canOperate && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={() => void findSimilarGroups()}
+            >
+              <Search className="h-4 w-4" />
+              Cari kelompok mirip
+            </Button>
+          )}
+          {canOperate && <details className="relative">
             <summary className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm font-medium hover:bg-accent">
               <Download className="h-4 w-4" /> Export ▾
             </summary>
@@ -923,7 +938,7 @@ export default function History({
                 Export koreksi crop
               </button>
             </div>
-          </details>
+          </details>}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -1131,7 +1146,7 @@ export default function History({
         {zipError && <p className="text-xs text-destructive">Export ZIP gagal: {zipError}</p>}
         {cropExportError && <p className="text-xs text-destructive">Export koreksi crop gagal: {cropExportError}</p>}
         {bulkUnverifiableError && <p role="alert" className="text-xs text-destructive">{bulkUnverifiableError}</p>}
-        {selectedIds.size > 0 && (
+        {canOperate && selectedIds.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2">
             <span className="text-sm">{selectedIds.size} data dipilih</span>
             <Button size="sm" onClick={() => { setBulkPlate(''); setBulkError(null); setBulkOpen(true); }}>
@@ -1181,10 +1196,12 @@ export default function History({
           ) : plates.length > 0 ? (
             plates.map((p) => (
               <div key={p.id} className="flex flex-col items-stretch gap-3 rounded-lg border bg-card p-3 shadow-sm sm:flex-row sm:items-center">
-                <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <input type="checkbox" checked={selectedIds.has(p.id as number)} onChange={() => toggleSelected(p.id as number)} />
-                  Pilih
-                </label>
+                {canOperate && (
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input type="checkbox" checked={selectedIds.has(p.id as number)} onChange={() => toggleSelected(p.id as number)} />
+                    Pilih
+                  </label>
+                )}
                 <SnapshotImage
                   snapshotImage={
                     (p as PlateReadWithCamera).plate_crop_original ??
@@ -1214,7 +1231,8 @@ export default function History({
                       categories={anomalyCategories}
                       categoriesLoading={anomalyCategoriesLoading}
                       cameraName={cameraName}
-                      onFindSimilar={() => void openFleetSimilar(p as PlateReadWithCamera)}
+                      onFindSimilar={canOperate ? () => void openFleetSimilar(p as PlateReadWithCamera) : undefined}
+                      readOnly={!canOperate}
                     />
                   </div>
                   <HistoryAnomalyTags
@@ -1223,6 +1241,7 @@ export default function History({
                     current={(p as PlateReadWithCamera).anomaly_categories}
                     loading={anomalyCategoriesLoading}
                     onSaved={onReload}
+                    readOnly={!canOperate}
                   />
                 </div>
               </div>
@@ -1280,7 +1299,9 @@ export default function History({
                 plates.map((p) => (
                   <TableRow key={p.id}>
                     <TableCell>
-                      <input type="checkbox" checked={selectedIds.has(p.id as number)} onChange={() => toggleSelected(p.id as number)} aria-label={`Pilih ${displayedPlate(p as PlateReadWithCamera)}`} />
+                      {canOperate && (
+                        <input type="checkbox" checked={selectedIds.has(p.id as number)} onChange={() => toggleSelected(p.id as number)} aria-label={`Pilih ${displayedPlate(p as PlateReadWithCamera)}`} />
+                      )}
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
@@ -1331,7 +1352,8 @@ export default function History({
                         categories={anomalyCategories}
                         categoriesLoading={anomalyCategoriesLoading}
                         cameraName={cameraName}
-                        onFindSimilar={() => void openFleetSimilar(p as PlateReadWithCamera)}
+                        onFindSimilar={canOperate ? () => void openFleetSimilar(p as PlateReadWithCamera) : undefined}
+                        readOnly={!canOperate}
                       />
                     </TableCell>
                     <TableCell>
@@ -1341,6 +1363,7 @@ export default function History({
                         current={(p as PlateReadWithCamera).anomaly_categories}
                         loading={anomalyCategoriesLoading}
                         onSaved={onReload}
+                        readOnly={!canOperate}
                       />
                     </TableCell>
                   </TableRow>
@@ -1469,7 +1492,7 @@ export default function History({
                   <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                     {group.items.map((item) => (
                       <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded border bg-muted/20 p-2">
-                        <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleSelected(item.id)} />
+                        {canOperate && <input type="checkbox" checked={selectedIds.has(item.id)} onChange={() => toggleSelected(item.id)} />}
                         <SnapshotImage snapshotImage={item.crop} contain compact plate={item.plate} />
                         <span className="min-w-0">
                           <span className="block truncate font-mono text-sm font-bold">{item.plate}</span>

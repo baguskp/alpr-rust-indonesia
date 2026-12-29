@@ -1,12 +1,17 @@
 import { create } from 'zustand'
 import { queryClient } from '../main';
+import { normalizeRole, type UserRole } from '@/lib/auth-access-utils'
 
 interface AuthState {
   token: string | null
   username: string | null
+  role: UserRole | null
   isAuthenticated: boolean
   isAdmin: boolean
-  setCredentials: (token: string, username?: string) => void
+  isOperator: boolean
+  isViewer: boolean
+  mustChangePassword: boolean
+  setCredentials: (token: string, username?: string, mustChangePassword?: boolean) => void
   logout: () => void
 }
 
@@ -38,9 +43,10 @@ const isTokenExpired = (token: string | null): boolean => {
 /**
  * Helper to extract `is_admin` claim from token.
  */
-const checkIsAdmin = (token: string | null): boolean => {
+const roleFromToken = (token: string | null): UserRole | null => {
   const payload = parseJwtPayload(token)
-  return Boolean(payload?.is_admin)
+  if (!payload) return null
+  return normalizeRole(payload.role, Boolean(payload.is_admin))
 }
 
 /**
@@ -49,40 +55,70 @@ const checkIsAdmin = (token: string | null): boolean => {
 const getInitialAuthState = () => {
   const token = localStorage.getItem('token')
   const username = localStorage.getItem('username')
+  const mustChangePassword = localStorage.getItem('must_change_password') === 'true'
 
   if (token && !isTokenExpired(token)) {
     return {
       token,
       username,
+      role: roleFromToken(token),
       isAuthenticated: true,
-      isAdmin: checkIsAdmin(token),
+      isAdmin: roleFromToken(token) === 'admin',
+      isOperator: roleFromToken(token) === 'admin' || roleFromToken(token) === 'operator',
+      isViewer: roleFromToken(token) === 'viewer',
+      mustChangePassword,
     }
   }
 
   localStorage.removeItem('token')
   localStorage.removeItem('username')
 
-  return { token: null, username: null, isAuthenticated: false, isAdmin: false }
+  return {
+    token: null,
+    username: null,
+    role: null,
+    isAuthenticated: false,
+    isAdmin: false,
+    isOperator: false,
+    isViewer: false,
+    mustChangePassword: false,
+  }
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
   ...getInitialAuthState(),
 
-  setCredentials: (token, username) => {
+  setCredentials: (token, username, mustChangePassword = false) => {
     localStorage.setItem('token', token)
+    localStorage.setItem('must_change_password', String(mustChangePassword))
     if (username) localStorage.setItem('username', username)
+    const role = roleFromToken(token)
     set({
       token,
       username: username ?? null,
+      role,
       isAuthenticated: true,
-      isAdmin: checkIsAdmin(token),
+      isAdmin: role === 'admin',
+      isOperator: role === 'admin' || role === 'operator',
+      isViewer: role === 'viewer',
+      mustChangePassword,
     })
   },
 
   logout: () => {
     localStorage.removeItem('token')
     localStorage.removeItem('username')
-    set({ token: null, username: null, isAuthenticated: false, isAdmin: false })
+    localStorage.removeItem('must_change_password')
+    set({
+      token: null,
+      username: null,
+      role: null,
+      isAuthenticated: false,
+      isAdmin: false,
+      isOperator: false,
+      isViewer: false,
+      mustChangePassword: false,
+    })
   },
 }))
 

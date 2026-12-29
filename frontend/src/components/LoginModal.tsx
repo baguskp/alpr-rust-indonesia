@@ -36,15 +36,13 @@ export function LoginModal() {
       setError(null)
       try {
         const res = await loginUser(value)
-        setCredentials(res.token, value.username)
-        localStorage.setItem(
-          'must_change_password',
-          String(Boolean((res as { must_change_password?: boolean }).must_change_password)),
+        setCredentials(
+          res.token,
+          value.username,
+          Boolean((res as { must_change_password?: boolean }).must_change_password),
         )
         queryClient.invalidateQueries()
       } catch (err) {
-        console.error("Login failed:", err)
-        
         if (err instanceof AxiosError) {
           if (err.response?.status === 401) {
             setError("Invalid username or password. Please try again.")

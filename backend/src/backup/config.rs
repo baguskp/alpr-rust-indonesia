@@ -26,15 +26,17 @@ pub struct ConfigUser {
 
 impl ConfigUser {
     fn canonical_role(&self) -> &'static str {
-        self.role
-            .as_deref()
-            .and_then(UserRole::parse)
-            .unwrap_or(if self.is_admin {
-                UserRole::Admin
-            } else {
-                UserRole::Operator
-            })
-            .as_str()
+        match self.role.as_deref() {
+            Some(role) => UserRole::parse(role).unwrap_or(UserRole::Viewer),
+            None => {
+                if self.is_admin {
+                    UserRole::Admin
+                } else {
+                    UserRole::Operator
+                }
+            }
+        }
+        .as_str()
     }
 }
 
@@ -423,6 +425,22 @@ mod tests {
         assert!(user.active);
         assert!(!user.must_change_password);
         assert_eq!(user.session_version, 0);
+    }
+
+    #[test]
+    fn unknown_user_backup_role_is_safe() {
+        let user = ConfigUser {
+            id: 9,
+            username: "unknown-role".into(),
+            password_hash: "hash".into(),
+            is_admin: true,
+            must_change_password: false,
+            role: Some("future-role".into()),
+            active: true,
+            session_version: 0,
+        };
+
+        assert_eq!(user.canonical_role(), "viewer");
     }
 
     #[test]

@@ -34,12 +34,14 @@ export default function HistoryAnomalyTags({
   current = [],
   loading = false,
   onSaved,
+  readOnly = false,
 }: {
   plateReadId: number;
   categories: AnomalyCategory[];
   current?: HistoryAnomalyCategory[];
   loading?: boolean;
   onSaved?: () => void;
+  readOnly?: boolean;
 }) {
   const currentIds = current.map((category) => category.id);
   const currentKey = [...currentIds].sort((a, b) => a - b).join(',');
@@ -86,63 +88,65 @@ export default function HistoryAnomalyTags({
           </Badge>
         )) : <span className="text-muted-foreground">—</span>}
       </div>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger>
-          <Button variant="ghost" size="sm" className="h-7 px-1.5 text-[11px] text-primary">
-            {current.length ? 'Ubah' : 'Tandai'}
-          </Button>
-        </DialogTrigger>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Ketidaksesuaian</DialogTitle>
-            <DialogDescription>
-              Pilih satu atau beberapa kategori untuk catatan History ini.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              autoFocus
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Cari kategori…"
-              className="pl-9"
-            />
-          </div>
-          <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
-            {loading ? (
-              <span className="flex items-center gap-1 p-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" /> Memuat kategori…
-              </span>
-            ) : available.length ? (
-              available.map((category) => (
-                <label key={category.id} className="flex cursor-pointer items-start gap-2 rounded px-2 py-2 text-sm hover:bg-muted/60">
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.includes(category.id)}
-                    onChange={(event) => setSelectedIds((previous) => event.target.checked
-                      ? [...new Set([...previous, category.id])]
-                      : previous.filter((id) => id !== category.id))}
-                  />
-                  <span>{category.name}{!category.is_active ? ' · nonaktif' : ''}</span>
-                </label>
-              ))
-            ) : (
-              <p className="p-2 text-sm text-muted-foreground">
-                {categories.length ? 'Kategori tidak ditemukan.' : 'Belum ada kategori. Kelola di Settings.'}
-              </p>
-            )}
-          </div>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>Batal</Button>
-            <Button disabled={loading || busy || !dirty} onClick={() => void save()}>
-              {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
-              Simpan
+      {!readOnly && (
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger>
+            <Button variant="ghost" size="sm" className="h-7 px-1.5 text-[11px] text-primary">
+              {current.length ? 'Ubah' : 'Tandai'}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </DialogTrigger>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Ketidaksesuaian</DialogTitle>
+              <DialogDescription>
+                Pilih satu atau beberapa kategori untuk catatan History ini.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                autoFocus
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Cari kategori…"
+                className="pl-9"
+              />
+            </div>
+            <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
+              {loading ? (
+                <span className="flex items-center gap-1 p-2 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" /> Memuat kategori…
+                </span>
+              ) : available.length ? (
+                available.map((category) => (
+                  <label key={category.id} className="flex cursor-pointer items-start gap-2 rounded px-2 py-2 text-sm hover:bg-muted/60">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(category.id)}
+                      onChange={(event) => setSelectedIds((previous) => event.target.checked
+                        ? [...new Set([...previous, category.id])]
+                        : previous.filter((id) => id !== category.id))}
+                    />
+                    <span>{category.name}{!category.is_active ? ' · nonaktif' : ''}</span>
+                  </label>
+                ))
+              ) : (
+                <p className="p-2 text-sm text-muted-foreground">
+                  {categories.length ? 'Kategori tidak ditemukan.' : 'Belum ada kategori. Kelola di Settings.'}
+                </p>
+              )}
+            </div>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>Batal</Button>
+              <Button disabled={loading || busy || !dirty} onClick={() => void save()}>
+                {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+                Simpan
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

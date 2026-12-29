@@ -1084,6 +1084,7 @@ pub struct HistoryFleetSearchResponse {
 }
 
 #[derive(Debug, Deserialize, IntoParams, Default)]
+#[into_params(parameter_in = Query)]
 pub struct HistoryFleetSearchParams {
     pub q: Option<String>,
 }

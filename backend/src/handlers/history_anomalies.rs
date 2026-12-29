@@ -335,6 +335,7 @@ const REPORT_TOO_LARGE: &str =
     "Laporan melebihi batas 10.000 record atau 25 MiB; persempit filter tanggal, kamera, kategori, atau plat.";
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams, ToSchema)]
+#[into_params(parameter_in = Query)]
 pub struct AnomalyReportFilters {
     pub from: Option<String>,
     pub to: Option<String>,

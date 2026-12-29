@@ -255,69 +255,6 @@ pub async fn login_user(
 }
 
 #[utoipa::path(
-    delete,
-    path = "/api/users/{id}",
-    params(
-        ("id" = i64, Path, description = "Database ID of the user")
-    ),
-    responses(
-        (status = 200, description = "User deleted successfully"),
-        (status = 400, description = "Bad Request (Cannot delete the last admin)", body = AppErrorResponse),
-        (status = 401, description = "Unauthorized", body = AppErrorResponse),
-        (status = 403, description = "Forbidden (Admin only)", body = AppErrorResponse),
-        (status = 404, description = "User not found", body = AppErrorResponse),
-        (status = 500, description = "Server error", body = AppErrorResponse)
-    ),
-    security(
-        ("bearer_auth" = [])
-    ),
-    tag = "Users"
-)]
-pub async fn delete_user(
-    State(state): State<AppState>,
-    Extension(_user): Extension<User>,
-    Path(id): Path<i64>,
-) -> Result<StatusCode, AppError> {
-    let mut tx = state
-        .db
-        .begin()
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-
-    let target_user = sqlx::query!("SELECT is_admin FROM users WHERE id = ?", id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-
-    let user_to_delete = match target_user {
-        Some(user) => user,
-        None => return Err(AppError::not_found("User not found")),
-    };
-
-    if user_to_delete.is_admin {
-        let admin_count = sqlx::query_scalar!("SELECT COUNT(*) FROM users WHERE is_admin = 1")
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?;
-
-        if admin_count <= 1 {
-            return Err(AppError::bad_request("Cannot delete the last admin user"));
-        }
-    }
-
-    sqlx::query!("DELETE FROM users WHERE id = ?", id)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-
-    tx.commit()
-        .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
-
-    Ok(StatusCode::OK)
-}
-
-#[utoipa::path(
     put,
     path = "/api/users/{id}/password",
     request_body = ChangePasswordPayload,

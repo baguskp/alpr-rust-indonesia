@@ -33,7 +33,7 @@ export function useMjpegStream(props?: UseMjpegStreamProps) {
     status: queryStatus,
     error,
     refetch,
-  } = useMjpegStreamHandler({
+  } = useMjpegStreamHandler(undefined, {
     query: {
       queryKey,
       gcTime: 0,
