@@ -1,7 +1,12 @@
 use serde::{Deserialize, Serialize};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+use crate::auth::UserRole;
 use super::package::BackupError;
+
+fn default_active() -> bool {
+    true
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
 pub struct ConfigUser {
@@ -9,7 +14,28 @@ pub struct ConfigUser {
     pub username: String,
     pub password_hash: String,
     pub is_admin: bool,
+    #[serde(default)]
     pub must_change_password: bool,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default = "default_active")]
+    pub active: bool,
+    #[serde(default)]
+    pub session_version: i64,
+}
+
+impl ConfigUser {
+    fn canonical_role(&self) -> &'static str {
+        self.role
+            .as_deref()
+            .and_then(UserRole::parse)
+            .unwrap_or(if self.is_admin {
+                UserRole::Admin
+            } else {
+                UserRole::Operator
+            })
+            .as_str()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
@@ -125,9 +151,9 @@ pub struct RestoreMapping {
 
 pub async fn export_configuration(pool: &SqlitePool) -> Result<ConfigurationSnapshot, BackupError> {
     Ok(ConfigurationSnapshot {
-        format_version: 1,
+        format_version: 2,
         schema_version: current_schema_version(pool).await?,
-        users: sqlx::query_as("SELECT id, username, password_hash, is_admin, must_change_password FROM users ORDER BY id")
+        users: sqlx::query_as("SELECT id, username, password_hash, is_admin, must_change_password, role, active, session_version FROM users ORDER BY id")
             .fetch_all(pool)
             .await?,
         settings: sqlx::query_as("SELECT key, value FROM settings ORDER BY key")
@@ -183,7 +209,7 @@ pub async fn restore_configuration(
     tx: &mut Transaction<'_, Sqlite>,
     snapshot: &ConfigurationSnapshot,
 ) -> Result<RestoreMapping, BackupError> {
-    if snapshot.format_version != 1 {
+    if !matches!(snapshot.format_version, 1 | 2) {
         return Err(BackupError::Invalid(
             "unsupported configuration format".into(),
         ));
@@ -259,12 +285,15 @@ pub async fn restore_configuration(
             .await?;
     }
     for user in &snapshot.users {
-        sqlx::query("INSERT INTO users (id, username, password_hash, is_admin, must_change_password) VALUES (?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO users (id, username, password_hash, is_admin, must_change_password, role, active, session_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(user.id)
             .bind(&user.username)
             .bind(&user.password_hash)
             .bind(user.is_admin)
             .bind(user.must_change_password)
+            .bind(user.canonical_role())
+            .bind(user.active)
+            .bind(user.session_version)
             .execute(&mut **tx)
             .await?;
     }
@@ -378,5 +407,41 @@ mod tests {
         assert!(json.get("settings").is_some());
         assert!(json.get("plate_reads").is_none());
         assert!(json.get("snapshots").is_none());
+    }
+
+    #[test]
+    fn legacy_user_backup_derives_role_and_safe_defaults() {
+        let user: ConfigUser = serde_json::from_value(serde_json::json!({
+            "id": 7,
+            "username": "legacy-admin",
+            "password_hash": "hash",
+            "is_admin": true
+        }))
+        .unwrap();
+
+        assert_eq!(user.canonical_role(), "admin");
+        assert!(user.active);
+        assert!(!user.must_change_password);
+        assert_eq!(user.session_version, 0);
+    }
+
+    #[test]
+    fn version_two_user_backup_round_trips_account_state() {
+        let user = ConfigUser {
+            id: 8,
+            username: "disabled-viewer".into(),
+            password_hash: "hash".into(),
+            is_admin: false,
+            must_change_password: true,
+            role: Some("viewer".into()),
+            active: false,
+            session_version: 4,
+        };
+        let decoded: ConfigUser = serde_json::from_value(serde_json::to_value(user).unwrap()).unwrap();
+
+        assert_eq!(decoded.canonical_role(), "viewer");
+        assert!(!decoded.active);
+        assert!(decoded.must_change_password);
+        assert_eq!(decoded.session_version, 4);
     }
 }
