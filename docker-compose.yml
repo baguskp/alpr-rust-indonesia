@@ -127,6 +127,20 @@ services:
     depends_on:
       - backend
 
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --protocol quic run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TOKEN:-}
+    depends_on:
+      - frontend
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   backend_data:
   backend_snapshots:
