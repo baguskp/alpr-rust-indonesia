@@ -1,8 +1,8 @@
 use axum::{
+    Json,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -10,8 +10,8 @@ use serde_json::json;
 use crate::{
     crypto::{decrypt_data, encrypt_data},
     display_groups::{
-        display_url, generate_display_token, hash_display_token, validate_group_name,
-        validate_group_slug,
+        display_url, generate_display_token, hash_display_token, traffic_display_url,
+        validate_group_name, validate_group_slug,
     },
     error::AppError,
     models::{CameraGroup, CameraGroupInput},
@@ -35,12 +35,13 @@ pub struct CameraGroupResponse {
     #[serde(flatten)]
     group: CameraGroup,
     display_url: Option<String>,
+    traffic_display_url: Option<String>,
 }
 
-async fn display_url_for_group(
+async fn display_urls_for_group(
     state: &AppState,
     group: &CameraGroup,
-) -> Result<Option<String>, AppError> {
+) -> Result<(Option<String>, Option<String>), AppError> {
     let encrypted = sqlx::query_scalar::<_, Option<String>>(
         "SELECT display_token_enc FROM camera_groups WHERE id = ?",
     )
@@ -49,16 +50,19 @@ async fn display_url_for_group(
     .await
     .map_err(|error| AppError::internal(error.to_string()))?;
     let Some(encrypted) = encrypted else {
-        return Ok(None);
+        return Ok((None, None));
     };
     let Ok(token) = decrypt_data(&encrypted, &state.encryption_key) else {
         tracing::warn!(
             group_id = group.id,
             "token display terenkripsi tidak dapat dibuka"
         );
-        return Ok(None);
+        return Ok((None, None));
     };
-    Ok(Some(display_url(&group.slug, &token)))
+    Ok((
+        Some(display_url(&group.slug, &token)),
+        Some(traffic_display_url(&group.slug, &token)),
+    ))
 }
 
 async fn get_group(state: &AppState, id: i64) -> Result<CameraGroup, AppError> {
@@ -83,8 +87,12 @@ pub async fn list_camera_groups(
     .map_err(|error| AppError::internal(error.to_string()))?;
     let mut responses = Vec::with_capacity(groups.len());
     for group in groups {
-        let display_url = display_url_for_group(&state, &group).await?;
-        responses.push(CameraGroupResponse { group, display_url });
+        let (display_url, traffic_display_url) = display_urls_for_group(&state, &group).await?;
+        responses.push(CameraGroupResponse {
+            group,
+            display_url,
+            traffic_display_url,
+        });
     }
     Ok(Json(responses))
 }
@@ -122,6 +130,7 @@ pub async fn create_camera_group(
             "group": group,
             "display_token": token,
             "display_url": display_url(&slug, &token),
+            "traffic_display_url": traffic_display_url(&slug, &token),
         })),
     ))
 }
@@ -165,6 +174,7 @@ pub async fn regenerate_camera_group_token(
         "group": get_group(&state, id).await?,
         "display_token": token,
         "display_url": display_url(&group.slug, &token),
+        "traffic_display_url": traffic_display_url(&group.slug, &token),
     })))
 }
 

@@ -1,9 +1,9 @@
 use axum::{
+    Router,
     extract::DefaultBodyLimit,
     http::HeaderValue,
     middleware,
     routing::{get, patch, post},
-    Router,
 };
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use utoipa::OpenApi;
@@ -43,6 +43,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/display/groups/{slug}/events",
             get(handlers::get_display_events),
         )
+        .routes(routes!(handlers::get_traffic_display))
         .route(
             "/api/display/groups/{slug}/image/{filename}",
             get(handlers::get_display_image),
@@ -86,7 +87,10 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::export_dataset_zip))
         .routes(routes!(handlers::export_crop_corrections))
         .routes(routes!(handlers::verify_traffic_crossing))
-        .routes(routes!(handlers::add_allow_list, handlers::delete_allow_list))
+        .routes(routes!(
+            handlers::add_allow_list,
+            handlers::delete_allow_list
+        ))
         .routes(routes!(
             handlers::export_allow_list_csv,
             handlers::import_allow_list_csv

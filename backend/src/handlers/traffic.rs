@@ -1,7 +1,7 @@
 use axum::{
+    Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
-    Extension, Json,
 };
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -354,8 +354,12 @@ async fn period_corrections(pool: &SqlitePool, from: &str, to: &str) -> Result<f
     .map_err(|error| AppError::internal(error.to_string()))
 }
 
-async fn current_balance(pool: &SqlitePool) -> Result<(f64, f64, i64, i64), AppError> {
+async fn current_balance_for_scope(
+    pool: &SqlitePool,
+    group_id: Option<i64>,
+) -> Result<(f64, f64, i64, i64), AppError> {
     let now = Utc::now().to_rfc3339();
+    // shortcut: balance adjustments are area-wide while this is the sole traffic group; add group_id before independent group balances are needed.
     let opening: Option<(f64, String)> = sqlx::query_as(
         "SELECT amount, effective_at
          FROM traffic_balance_adjustments
@@ -372,20 +376,39 @@ async fn current_balance(pool: &SqlitePool) -> Result<(f64, f64, i64, i64), AppE
         .as_ref()
         .map(|(_, effective_at)| effective_at.clone());
 
-    let (entries, exits): (i64, i64) = sqlx::query_as(
-        "SELECT
-            COALESCE(SUM(CASE WHEN direction = 'entry' THEN 1 ELSE 0 END), 0),
-            COALESCE(SUM(CASE WHEN direction = 'exit' THEN 1 ELSE 0 END), 0)
-         FROM traffic_crossings
-         WHERE occurred_at <= ?
-           AND (? IS NULL OR occurred_at > ?)",
-    )
-    .bind(&now)
-    .bind(&cutoff)
-    .bind(&cutoff)
-    .fetch_one(pool)
-    .await
-    .map_err(|error| AppError::internal(error.to_string()))?;
+    let (entries, exits): (i64, i64) = if let Some(group_id) = group_id {
+        sqlx::query_as(
+            "SELECT
+                COALESCE(SUM(CASE WHEN tc.direction = 'entry' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN tc.direction = 'exit' THEN 1 ELSE 0 END), 0)
+             FROM traffic_crossings tc
+             JOIN camera_group_members gm ON gm.camera_id = tc.camera_id
+             WHERE gm.group_id = ? AND tc.occurred_at <= ?
+               AND (? IS NULL OR tc.occurred_at > ?)",
+        )
+        .bind(group_id)
+        .bind(&now)
+        .bind(&cutoff)
+        .bind(&cutoff)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?
+    } else {
+        sqlx::query_as(
+            "SELECT
+                COALESCE(SUM(CASE WHEN direction = 'entry' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN direction = 'exit' THEN 1 ELSE 0 END), 0)
+             FROM traffic_crossings
+             WHERE occurred_at <= ?
+               AND (? IS NULL OR occurred_at > ?)",
+        )
+        .bind(&now)
+        .bind(&cutoff)
+        .bind(&cutoff)
+        .fetch_one(pool)
+        .await
+        .map_err(|error| AppError::internal(error.to_string()))?
+    };
 
     let corrections: f64 = sqlx::query_scalar(
         "SELECT COALESCE(SUM(amount), 0.0)
@@ -406,6 +429,126 @@ async fn current_balance(pool: &SqlitePool) -> Result<(f64, f64, i64, i64), AppE
         entries,
         exits,
     ))
+}
+
+async fn current_balance(pool: &SqlitePool) -> Result<(f64, f64, i64, i64), AppError> {
+    current_balance_for_scope(pool, None).await
+}
+
+pub(crate) async fn current_balance_for_group(
+    pool: &SqlitePool,
+    group_id: i64,
+) -> Result<(f64, f64, i64, i64), AppError> {
+    current_balance_for_scope(pool, Some(group_id)).await
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TrafficDisplaySummary {
+    pub group_name: String,
+    pub group_slug: String,
+    pub from: String,
+    pub to: String,
+    pub current_balance: f64,
+    pub entries: i64,
+    pub exits: i64,
+    pub total: i64,
+    pub cameras: Vec<TrafficCameraTotal>,
+    pub vehicle_classes: Vec<TrafficVehicleClassTotal>,
+}
+
+pub(crate) async fn traffic_display_summary(
+    pool: &SqlitePool,
+    group_id: i64,
+    group_name: String,
+    group_slug: String,
+) -> Result<TrafficDisplaySummary, AppError> {
+    let (from, to) = parse_query_range(None, None)?;
+    let from_text = from.to_rfc3339();
+    let to_text = to.to_rfc3339();
+    let (entries, exits): (i64, i64) = sqlx::query_as(
+        "SELECT
+            COALESCE(SUM(CASE WHEN tc.direction = 'entry' THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN tc.direction = 'exit' THEN 1 ELSE 0 END), 0)
+         FROM traffic_crossings tc
+         JOIN camera_group_members gm ON gm.camera_id = tc.camera_id
+         WHERE gm.group_id = ? AND tc.occurred_at >= ? AND tc.occurred_at <= ?",
+    )
+    .bind(group_id)
+    .bind(&from_text)
+    .bind(&to_text)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+
+    let camera_rows: Vec<(i64, Option<String>, i64, i64)> = sqlx::query_as(
+        "SELECT tc.camera_id, c.name,
+                COALESCE(SUM(CASE WHEN tc.direction = 'entry' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN tc.direction = 'exit' THEN 1 ELSE 0 END), 0)
+         FROM traffic_crossings tc
+         JOIN camera_group_members gm ON gm.camera_id = tc.camera_id
+         LEFT JOIN cameras c ON c.id = tc.camera_id
+         WHERE gm.group_id = ? AND tc.occurred_at >= ? AND tc.occurred_at <= ?
+         GROUP BY tc.camera_id, c.name
+         ORDER BY tc.camera_id",
+    )
+    .bind(group_id)
+    .bind(&from_text)
+    .bind(&to_text)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+    let cameras = camera_rows
+        .into_iter()
+        .map(
+            |(camera_id, camera_name, entries, exits)| TrafficCameraTotal {
+                camera_id: Some(camera_id),
+                camera_name,
+                entries,
+                exits,
+                total: entries + exits,
+            },
+        )
+        .collect();
+
+    let class_rows: Vec<(String, i64, i64)> = sqlx::query_as(
+        "SELECT COALESCE(tc.corrected_vehicle_class, tc.vehicle_class),
+                COALESCE(SUM(CASE WHEN tc.direction = 'entry' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN tc.direction = 'exit' THEN 1 ELSE 0 END), 0)
+         FROM traffic_crossings tc
+         JOIN camera_group_members gm ON gm.camera_id = tc.camera_id
+         WHERE gm.group_id = ? AND tc.occurred_at >= ? AND tc.occurred_at <= ?
+         GROUP BY COALESCE(tc.corrected_vehicle_class, tc.vehicle_class)
+         ORDER BY COALESCE(tc.corrected_vehicle_class, tc.vehicle_class)",
+    )
+    .bind(group_id)
+    .bind(&from_text)
+    .bind(&to_text)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+    let vehicle_classes = class_rows
+        .into_iter()
+        .map(|(vehicle_class, entries, exits)| TrafficVehicleClassTotal {
+            vehicle_class,
+            entries,
+            exits,
+            total: entries + exits,
+        })
+        .collect();
+
+    let (current_balance, _, _, _) = current_balance_for_group(pool, group_id).await?;
+    Ok(TrafficDisplaySummary {
+        group_name,
+        group_slug,
+        from: from_text,
+        to: to_text,
+        current_balance,
+        entries,
+        exits,
+        total: entries + exits,
+        cameras,
+        vehicle_classes,
+    })
 }
 
 #[utoipa::path(
@@ -827,12 +970,13 @@ pub async fn create_traffic_adjustment(
 #[cfg(test)]
 mod tests {
     use super::{
-        current_balance, effective_vehicle_class, parse_adjustment_kind, parse_query_range,
-        require_admin, review_update, validate_adjustment_reason, VerifyTrafficCrossingPayload,
+        VerifyTrafficCrossingPayload, current_balance, current_balance_for_group,
+        effective_vehicle_class, parse_adjustment_kind, parse_query_range, require_admin,
+        review_update, traffic_display_summary, validate_adjustment_reason,
     };
     use crate::models::{User, VerificationStatus};
     use chrono::{Duration, Utc};
-    use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+    use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 
     #[test]
     fn corrected_vehicle_class_is_used_for_reporting() {
@@ -945,12 +1089,14 @@ mod tests {
             session_version: 0,
         };
         assert!(require_admin(&user).is_err());
-        assert!(require_admin(&User {
-            role: "admin".into(),
-            is_admin: true,
-            ..user
-        })
-        .is_ok());
+        assert!(
+            require_admin(&User {
+                role: "admin".into(),
+                is_admin: true,
+                ..user
+            })
+            .is_ok()
+        );
     }
 
     async fn balance_db() -> SqlitePool {
@@ -1021,5 +1167,132 @@ mod tests {
         assert_eq!(corrections, 2.0);
         assert_eq!(entries, 1);
         assert_eq!(exits, 1);
+    }
+
+    #[tokio::test]
+    async fn group_balance_ignores_crossings_from_other_groups() {
+        let pool = balance_db().await;
+        sqlx::query(
+            "CREATE TABLE camera_group_members (
+                group_id INTEGER NOT NULL,
+                camera_id INTEGER NOT NULL
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let now = Utc::now();
+        let opening = (now - Duration::hours(1)).to_rfc3339();
+        let correction = (now - Duration::minutes(10)).to_rfc3339();
+        let entry = (now - Duration::minutes(30)).to_rfc3339();
+        let exit = (now - Duration::minutes(20)).to_rfc3339();
+        sqlx::query(
+            "INSERT INTO traffic_balance_adjustments (id, amount, kind, reason, effective_at)
+             VALUES (1, 2, 'opening_balance', 'start', ?),
+                    (2, 1, 'correction', 'reconcile', ?)",
+        )
+        .bind(&opening)
+        .bind(&correction)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO camera_group_members (group_id, camera_id) VALUES (7, 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO traffic_crossings (id, camera_id, occurred_at, direction)
+             VALUES (1, 1, ?, 'entry'), (2, 1, ?, 'exit'), (3, 2, ?, 'entry')",
+        )
+        .bind(&entry)
+        .bind(&exit)
+        .bind(&entry)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let (balance, corrections, entries, exits) =
+            current_balance_for_group(&pool, 7).await.unwrap();
+        assert_eq!(balance, 3.0);
+        assert_eq!(corrections, 1.0);
+        assert_eq!(entries, 1);
+        assert_eq!(exits, 1);
+    }
+
+    #[tokio::test]
+    async fn traffic_display_summary_excludes_crossings_outside_the_group() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE traffic_balance_adjustments (
+                id INTEGER PRIMARY KEY,
+                amount REAL NOT NULL,
+                kind TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                effective_at TEXT NOT NULL,
+                actor_user_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE traffic_crossings (
+                id INTEGER PRIMARY KEY,
+                camera_id INTEGER,
+                occurred_at TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                vehicle_class TEXT NOT NULL,
+                corrected_vehicle_class TEXT
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("CREATE TABLE camera_group_members (group_id INTEGER, camera_id INTEGER)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE cameras (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query("INSERT INTO cameras (id, name) VALUES (1, 'Pintu Masuk'), (2, 'Grup Lain')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO camera_group_members (group_id, camera_id) VALUES (7, 1)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO traffic_crossings
+             (id, camera_id, occurred_at, direction, vehicle_class, corrected_vehicle_class)
+             VALUES (1, 1, ?, 'entry', 'car', NULL),
+                    (2, 2, ?, 'exit', 'truck', NULL)",
+        )
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let summary = traffic_display_summary(
+            &pool,
+            7,
+            "Pintu Utama".to_string(),
+            "pintu-utama".to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.entries, 1);
+        assert_eq!(summary.exits, 0);
+        assert_eq!(summary.cameras.len(), 1);
+        assert_eq!(summary.vehicle_classes[0].vehicle_class, "car");
     }
 }

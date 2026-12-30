@@ -1,16 +1,16 @@
 use axum::extract::{
-    ws::{Message, WebSocket, WebSocketUpgrade},
     Query, State,
+    ws::{Message, WebSocket, WebSocketUpgrade},
 };
 use axum::response::IntoResponse;
-use jsonwebtoken::{decode, Algorithm, Validation};
+use jsonwebtoken::{Algorithm, Validation, decode};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use crate::{
     error::{AppError, AppErrorResponse},
-    models::{Claims, User},
+    models::{Claims, TrafficWsEvent, User},
     state::AppState,
 };
 
@@ -20,6 +20,8 @@ pub struct WsAuthQuery {
     key: Option<String>,
     group: Option<String>,
     group_token: Option<String>,
+    traffic_group: Option<String>,
+    traffic_group_token: Option<String>,
 }
 
 #[utoipa::path(
@@ -50,9 +52,31 @@ pub async fn websocket_handler(
         _ => {
             return Err(AppError::unauthorized(
                 "Parameter display grup tidak lengkap",
-            ))
+            ));
         }
     };
+    let traffic_group_id = match (
+        query.traffic_group.as_deref(),
+        query.traffic_group_token.as_deref(),
+    ) {
+        (Some(slug), Some(token)) => Some(
+            crate::display_groups::resolve_public_group(&state.db, slug, token)
+                .await?
+                .ok_or_else(|| AppError::unauthorized("URL display traffic tidak valid"))?
+                .id,
+        ),
+        (None, None) => None,
+        _ => {
+            return Err(AppError::unauthorized(
+                "Parameter display traffic tidak lengkap",
+            ));
+        }
+    };
+    if group_id.is_some() && traffic_group_id.is_some() {
+        return Err(AppError::unauthorized(
+            "Pilih display kamera atau display traffic",
+        ));
+    }
 
     let jwt_authenticated = if let Some(token) = query.token.as_deref() {
         let mut validation = Validation::default();
@@ -74,7 +98,7 @@ pub async fn websocket_handler(
             return Err(AppError::unauthorized("Invalid display key"));
         }
         false
-    } else if group_id.is_none() {
+    } else if group_id.is_none() && traffic_group_id.is_none() {
         return Err(AppError::unauthorized("Token atau display key diperlukan"));
     } else {
         false
@@ -86,28 +110,59 @@ pub async fn websocket_handler(
                 socket,
                 state,
                 group_id,
-                jwt_authenticated && group_id.is_none(),
+                traffic_group_id,
+                (jwt_authenticated && group_id.is_none()) || traffic_group_id.is_some(),
             )
         })
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::traffic_event_is_visible_to_group;
+    use crate::models::TrafficWsEvent;
+    use chrono::Utc;
+
+    #[test]
+    fn traffic_event_is_only_visible_when_camera_belongs_to_group() {
+        let event = TrafficWsEvent::Crossing {
+            id: 1,
+            camera_id: 4,
+            occurred_at: Utc::now(),
+        };
+        assert!(traffic_event_is_visible_to_group(&event, Some(4)));
+        assert!(!traffic_event_is_visible_to_group(&event, None));
+    }
+}
+
+fn traffic_event_is_visible_to_group(
+    event: &TrafficWsEvent,
+    member_camera_id: Option<i64>,
+) -> bool {
+    match event {
+        TrafficWsEvent::Crossing { camera_id, .. } => member_camera_id == Some(*camera_id),
+    }
 }
 
 async fn handle_websocket(
     mut socket: WebSocket,
     state: AppState,
     group_id: Option<i64>,
+    traffic_group_id: Option<i64>,
     traffic_allowed: bool,
 ) {
+    let traffic_only = traffic_group_id.is_some();
     let mut plate_rx = state.plate_tx.subscribe();
     let mut recent: HashMap<String, Instant> = HashMap::new();
     let mut detection_rx = state.detection_tx.subscribe();
-    let mut display_rx = group_id.map(|_| state.display_tx.subscribe());
-    let mut traffic_rx = traffic_allowed.then(|| state.traffic_tx.subscribe());
+    let mut display_rx = state.display_tx.subscribe();
+    let mut traffic_rx = state.traffic_tx.subscribe();
 
     loop {
         tokio::select! {
             result = plate_rx.recv() => match result {
                 Ok(read) => {
+                    if traffic_only { continue; }
                     if let Some(group_id) = group_id {
                         let member = sqlx::query_scalar::<_, i64>(
                             "SELECT 1 FROM camera_group_members WHERE group_id = ? AND camera_id = ?",
@@ -138,19 +193,14 @@ async fn handle_websocket(
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
-            result = async {
-                match display_rx.as_mut() {
-                    Some(receiver) => receiver.recv().await.ok(),
-                    None => std::future::pending::<Option<crate::models::GroupDisplayUpdate>>().await,
-                }
-            } => {
-                let Some(update) = result else { continue };
+            result = display_rx.recv() => match result {
+                Ok(update) => {
                 let camera_id = match &update {
                     crate::models::GroupDisplayUpdate::Preview { camera_id, .. } => Some(*camera_id),
                     crate::models::GroupDisplayUpdate::Result { camera_id, .. } => *camera_id,
                 };
-                let Some(group_id) = group_id else { continue };
-                let Some(camera_id) = camera_id else { continue };
+                let Some(group_id) = group_id else { continue; };
+                let Some(camera_id) = camera_id else { continue; };
                 let member = sqlx::query_scalar::<_, i64>(
                     "SELECT 1 FROM camera_group_members WHERE group_id = ? AND camera_id = ?",
                 )
@@ -164,9 +214,13 @@ async fn handle_websocket(
                 if !member { continue; }
                 let Ok(text) = serde_json::to_string(&update) else { continue };
                 if socket.send(Message::Text(text.into())).await.is_err() { break; }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
             result = detection_rx.recv() => match result {
                 Ok(update) => {
+                    if traffic_only { continue; }
                     let Ok(text) = serde_json::to_string(&serde_json::json!({
                         "type": "detection",
                         "data": update,
@@ -176,15 +230,31 @@ async fn handle_websocket(
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
-            result = async {
-                match traffic_rx.as_mut() {
-                    Some(receiver) => receiver.recv().await.ok(),
-                    None => std::future::pending::<Option<crate::models::TrafficWsEvent>>().await,
+            result = traffic_rx.recv() => match result {
+                Ok(event) => {
+                    if !traffic_allowed { continue; }
+                if let Some(group_id) = traffic_group_id {
+                    let camera_id = match &event {
+                        TrafficWsEvent::Crossing { camera_id, .. } => *camera_id,
+                    };
+                    let member_camera_id = sqlx::query_scalar::<_, i64>(
+                        "SELECT camera_id FROM camera_group_members WHERE group_id = ? AND camera_id = ?",
+                    )
+                    .bind(group_id)
+                    .bind(camera_id)
+                    .fetch_optional(&state.db)
+                    .await
+                    .ok()
+                    .flatten();
+                    if !traffic_event_is_visible_to_group(&event, member_camera_id) {
+                        continue;
+                    }
                 }
-            } => {
-                let Some(event) = result else { continue };
-                let Ok(text) = serde_json::to_string(&event) else { continue };
-                if socket.send(Message::Text(text.into())).await.is_err() { break; }
+                    let Ok(text) = serde_json::to_string(&event) else { continue };
+                    if socket.send(Message::Text(text.into())).await.is_err() { break; }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
         }
     }

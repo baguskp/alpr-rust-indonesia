@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useAuthStore } from '@/src/store/useAuthStore';
 
-type Group = { id: number; name: string; slug: string; enabled: boolean; display_url?: string | null };
+type Group = { id: number; name: string; slug: string; enabled: boolean; display_url?: string | null; traffic_display_url?: string | null };
 type Camera = { id: number; name: string };
 
 export default function CameraGroupsSettings() {
@@ -14,19 +14,21 @@ export default function CameraGroupsSettings() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [url, setUrl] = useState('');
+  const [trafficUrl, setTrafficUrl] = useState('');
   const [copied, setCopied] = useState<string | null>(null);
 
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const load = async () => {
+  const load = useCallback(async () => {
+    const loadHeaders = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const [groupsResponse, camerasResponse] = await Promise.all([
-      fetch('/api/camera-groups', { headers }),
-      fetch('/api/cameras', { headers }),
+      fetch('/api/camera-groups', { headers: loadHeaders }),
+      fetch('/api/cameras', { headers: loadHeaders }),
     ]);
     if (groupsResponse.ok) {
       const values: Group[] = await groupsResponse.json();
       setGroups(values);
       const entries = await Promise.all(values.map(async (group) => {
-        const response = await fetch(`/api/camera-groups/${group.id}/cameras`, { headers });
+        const response = await fetch(`/api/camera-groups/${group.id}/cameras`, { headers: loadHeaders });
         const assigned: Camera[] = response.ok ? await response.json() : [];
         return [group.id, assigned.map((camera) => camera.id)] as const;
       }));
@@ -36,8 +38,8 @@ export default function CameraGroupsSettings() {
       const values: Camera[] = await camerasResponse.json();
       setCameras(values);
     }
-  };
-  useEffect(() => { void load(); }, []);
+  }, [token]);
+  useEffect(() => { void load(); }, [load]);
 
   const create = async () => {
     const response = await fetch('/api/camera-groups', {
@@ -46,6 +48,7 @@ export default function CameraGroupsSettings() {
     if (!response.ok) return;
     const result = await response.json();
     setUrl(`${window.location.origin}${result.display_url}`);
+    setTrafficUrl(`${window.location.origin}${result.traffic_display_url}`);
     setName(''); setSlug(''); await load();
   };
 
@@ -62,6 +65,7 @@ export default function CameraGroupsSettings() {
     if (!response.ok) return;
     const result = await response.json();
     setUrl(`${window.location.origin}${result.display_url}`);
+    setTrafficUrl(`${window.location.origin}${result.traffic_display_url}`);
     setCopied(null);
     await load();
   };
@@ -91,11 +95,9 @@ export default function CameraGroupsSettings() {
         <Button onClick={() => void create()} disabled={!name.trim() || !slug.trim()}>Buat grup</Button>
       </div>
       {url && (
-        <div className="flex flex-wrap items-center gap-2 rounded bg-muted p-2 text-sm">
-          <span className="min-w-0 flex-1 break-all">URL display: {url}</span>
-          <Button size="sm" variant="outline" onClick={() => void copyUrl(url)}>
-            {copied === url ? 'Tersalin' : 'Salin URL'}
-          </Button>
+        <div className="space-y-2 rounded bg-muted p-2 text-sm">
+          <DisplayUrlRow label="URL display kamera" value={url} copied={copied === url} onCopy={() => void copyUrl(url)} />
+          {trafficUrl && <DisplayUrlRow label="URL display traffic" value={trafficUrl} copied={copied === trafficUrl} onCopy={() => void copyUrl(trafficUrl)} />}
         </div>
       )}
       <div className="space-y-3">
@@ -108,11 +110,21 @@ export default function CameraGroupsSettings() {
               </Button>
             </div>
             {group.display_url ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2 rounded bg-muted p-2 text-sm">
-                <span className="min-w-0 flex-1 break-all">URL display: {window.location.origin}{group.display_url}</span>
-                <Button size="sm" variant="outline" onClick={() => void copyUrl(`${window.location.origin}${group.display_url}`)}>
-                  {copied === `${window.location.origin}${group.display_url}` ? 'Tersalin' : 'Salin URL'}
-                </Button>
+              <div className="mt-2 space-y-2 rounded bg-muted p-2 text-sm">
+                <DisplayUrlRow
+                  label="URL display kamera"
+                  value={`${window.location.origin}${group.display_url}`}
+                  copied={copied === `${window.location.origin}${group.display_url}`}
+                  onCopy={() => void copyUrl(`${window.location.origin}${group.display_url}`)}
+                />
+                {group.traffic_display_url && (
+                  <DisplayUrlRow
+                    label="URL display traffic"
+                    value={`${window.location.origin}${group.traffic_display_url}`}
+                    copied={copied === `${window.location.origin}${group.traffic_display_url}`}
+                    onCopy={() => void copyUrl(`${window.location.origin}${group.traffic_display_url}`)}
+                  />
+                )}
               </div>
             ) : (
               <p className="mt-2 text-xs text-muted-foreground">URL lama tetap valid, tetapi token lama tidak dapat ditampilkan kembali. Buat ulang URL sekali untuk menyimpannya di UI.</p>
@@ -131,5 +143,14 @@ export default function CameraGroupsSettings() {
         ))}
       </div>
     </section>
+  );
+}
+
+function DisplayUrlRow({ label, value, copied, onCopy }: { label: string; value: string; copied: boolean; onCopy: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="min-w-0 flex-1 break-all">{label}: {value}</span>
+      <Button size="sm" variant="outline" onClick={onCopy}>{copied ? 'Tersalin' : 'Salin URL'}</Button>
+    </div>
   );
 }

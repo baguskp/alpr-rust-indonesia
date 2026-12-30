@@ -20,6 +20,10 @@ pub fn display_url(slug: &str, token: &str) -> String {
     format!("/display/group/{slug}?token={token}")
 }
 
+pub fn traffic_display_url(slug: &str, token: &str) -> String {
+    format!("/traffic-display/group/{slug}?token={token}")
+}
+
 pub fn verify_display_token(token: &str, expected_hash: &str) -> bool {
     let actual = hash_display_token(token);
     actual.as_bytes().len() == expected_hash.as_bytes().len()
@@ -163,6 +167,10 @@ mod tests {
         assert_eq!(
             display_url("timbangan-1", "token-abc"),
             "/display/group/timbangan-1?token=token-abc"
+        );
+        assert_eq!(
+            traffic_display_url("timbangan-1", "token-abc"),
+            "/traffic-display/group/timbangan-1?token=token-abc"
         );
     }
 }

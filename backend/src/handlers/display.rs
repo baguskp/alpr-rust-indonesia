@@ -1,14 +1,18 @@
 use axum::{
+    Json,
     extract::{Path, Query, State},
     http::header,
     response::{IntoResponse, Response},
-    Json,
 };
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
-use crate::{display_groups::resolve_public_group, error::AppError, state::AppState};
+use crate::{
+    display_groups::resolve_public_group,
+    error::{AppError, AppErrorResponse},
+    state::AppState,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct DisplayQuery {
@@ -55,6 +59,51 @@ mod tests {
         assert!(!display_event_is_visible(Some("corrected")));
         assert!(display_event_is_visible(None));
         assert!(display_event_is_visible(Some("VERIFIED")));
+    }
+
+    #[test]
+    fn traffic_display_payload_has_no_plate_or_evidence_fields() {
+        let summary = crate::handlers::traffic::TrafficDisplaySummary {
+            group_name: "Gate".to_string(),
+            group_slug: "gate".to_string(),
+            from: "2026-01-01T00:00:00Z".to_string(),
+            to: "2026-01-01T23:59:59Z".to_string(),
+            current_balance: 2.0,
+            entries: 3,
+            exits: 1,
+            total: 4,
+            cameras: vec![crate::handlers::traffic::TrafficCameraTotal {
+                camera_id: Some(1),
+                camera_name: Some("Camera 1".to_string()),
+                entries: 3,
+                exits: 1,
+                total: 4,
+            }],
+            vehicle_classes: vec![crate::handlers::traffic::TrafficVehicleClassTotal {
+                vehicle_class: "car".to_string(),
+                entries: 3,
+                exits: 1,
+                total: 4,
+            }],
+        };
+        let json = serde_json::to_value(summary).unwrap();
+        let encoded = json.to_string();
+        for field in ["plate", "crop", "snapshot", "evidence", "plate_read"] {
+            assert!(!encoded.contains(field), "payload leaked {field}");
+        }
+    }
+
+    #[test]
+    fn traffic_websocket_payload_has_no_plate_or_evidence_fields() {
+        let event = crate::models::TrafficWsEvent::Crossing {
+            id: 1,
+            camera_id: 2,
+            occurred_at: chrono::Utc::now(),
+        };
+        let encoded = serde_json::to_string(&event).unwrap();
+        for field in ["plate", "crop", "snapshot", "evidence", "plate_read"] {
+            assert!(!encoded.contains(field), "payload leaked {field}");
+        }
     }
 }
 
@@ -180,4 +229,30 @@ pub async fn get_display_events(
         }
     }
     Ok(Json(events))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/display/groups/{slug}/traffic",
+    params(
+        ("slug" = String, Path, description = "Slug grup kamera"),
+        ("token" = String, Query, description = "Token tampilan grup")
+    ),
+    responses(
+        (status = 200, description = "Ringkasan traffic grup", body = crate::handlers::traffic::TrafficDisplaySummary),
+        (status = 401, description = "Token tampilan tidak valid", body = AppErrorResponse)
+    ),
+    tag = "Display"
+)]
+pub async fn get_traffic_display(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    Query(query): Query<DisplayQuery>,
+) -> Result<Json<crate::handlers::traffic::TrafficDisplaySummary>, AppError> {
+    let group = authorize_group(&state, &slug, &query.token).await?;
+    let summary = crate::handlers::traffic::traffic_display_summary(
+        &state.db, group.id, group.name, group.slug,
+    )
+    .await?;
+    Ok(Json(summary))
 }

@@ -11,6 +11,7 @@ import './App.css'
 import App from './App.tsx'
 import Display from './components/Display.tsx'
 import CameraGroupDisplay from './components/CameraGroupDisplay.tsx'
+import TrafficDisplay from './components/TrafficDisplay.tsx'
 import { Toaster } from '@/components/ui/sonner.tsx'
 import { ThemeProvider } from 'next-themes'
 import { useAuthStore } from './store/useAuthStore.ts';
@@ -66,12 +67,13 @@ export const queryClient = new QueryClient({
 const normalizedPath = window.location.pathname.replace(/\/+$/, '')
 const isDisplay = normalizedPath === '/display'
 const isCameraGroupDisplay = normalizedPath.startsWith('/display/group/')
+const isTrafficDisplay = normalizedPath.startsWith('/traffic-display/group/')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
-        {isCameraGroupDisplay ? <CameraGroupDisplay /> : isDisplay ? <Display /> : <App />}
+        {isTrafficDisplay ? <TrafficDisplay /> : isCameraGroupDisplay ? <CameraGroupDisplay /> : isDisplay ? <Display /> : <App />}
         <Toaster />
       </ThemeProvider>
     </QueryClientProvider>
