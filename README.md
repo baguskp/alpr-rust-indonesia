@@ -65,6 +65,14 @@ Detail status dan batas acceptance: [`docs/SPRINT_STATUS.md`](docs/SPRINT_STATUS
   layar kios → Settings → Layar Kios → “Tampilkan kotak area di layar kios”
   (atau `?roi=0/1` di URL).
 
+### Penghitungan traffic per kamera
+- Setiap kamera dapat tetap **Plate**, atau diaktifkan sebagai **Count** (hitung kendaraan) maupun **Both** (hitung + baca plat). Kamera lama default ke Plate.
+- Mode Count/Both memakai detektor kendaraan NanoDet terpisah yang lazy-loaded, dibagi antar kamera, dan dibatasi satu inferensi per kamera per detik. Motor, mobil, truk, dan bus dihitung meskipun plat tidak terbaca.
+- Admin mengatur arah tetap (`entry`/`exit`) dan satu garis crossing dengan dua titik yang digeser di frame kamera. Garis disimpan dalam koordinat persen dan tidak mengubah ROI/History ALPR.
+- Tab **Traffic** tersedia untuk Admin, Operator, dan Viewer: saldo area, ringkasan periode, total per kamera/jenis kendaraan, dan riwayat crossing (`Tanpa plat` bila kosong). Admin dapat mencatat saldo awal atau koreksi bertanda alasan.
+- Endpoint terautentikasi: `GET /api/traffic/summary`, `GET /api/traffic/crossings`, dan `POST /api/traffic/adjustments` (Admin-only). Display Key tidak diberi akses traffic.
+- Model NanoDet masih melewati benchmark CPU/CCTV dan review crossing manual sebelum diaktifkan pada kamera produksi.
+
 ### Layar kios `/display`
 - Halaman layar penuh: stream semua kamera + 3 plat terakhir per kamera
   (ALLOWED/DENIED), jam berjalan, refresh 3 detik.
@@ -304,8 +312,11 @@ RTSP per kamera → GStreamer (videorate = fps kamera)
 | `POST` | `/api/auth/login` | Login (rate limited) |
 | `GET` | `/api/cameras` | Daftar kamera + status + umur frame |
 | `POST/PUT/DELETE` | `/api/cameras[/{id}]` | CRUD kamera (admin), uji koneksi RTSP |
-| `GET` | `/api/cameras/{id}/frame` | Satu frame untuk pemilih ROI |
+| `GET` | `/api/cameras/{id}/frame` | Satu frame untuk pemilih ROI/garis traffic |
 | `GET` | `/api/stream?camera_id=N` | Stream MJPEG |
+| `GET` | `/api/traffic/summary` | Ringkasan traffic dan saldo area (JWT) |
+| `GET` | `/api/traffic/crossings` | Riwayat crossing traffic (JWT) |
+| `POST` | `/api/traffic/adjustments` | Saldo awal/koreksi traffic (Admin JWT) |
 | `GET` | `/api/history` | Riwayat (filter: `camera_id`, `from`, `to`, `plate`) |
 | `PATCH` | `/api/history/{id}/verify` | Verifikasi benar/koreksi |
 | `GET` | `/api/history/dataset` | Export CSV dataset terverifikasi |

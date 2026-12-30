@@ -8,6 +8,23 @@
 | Sprint 2 | **Sebagian selesai; full spec masih berjalan** | Quality selection, tracking consistency, dan replay harness selesai; adaptive rectification, weighted consensus, dan load acceptance belum tuntas. |
 | Sprint 3 | **Belum dimulai** | Menunggu review Sprint 2 dan spesifikasi konkret. |
 
+## Traffic counting slice — implemented, rollout-gated
+
+Backend schema, NanoDet decoding/tracking, optional frame-worker integration, persistence,
+traffic summary/crossing APIs, Admin-only balance adjustments, camera line configuration, and
+the polling Traffic dashboard are implemented in commits `6cbe811` through `9bbf13e`.
+Existing cameras remain `plate` by default; the vehicle model is not selected automatically.
+
+Verification evidence:
+
+- Rust Docker suite: **211 passed**, serial (`SQLX_OFFLINE=true cargo test --locked -- --test-threads=1`).
+- Frontend Node tests: **55 passed**; production build and lint exit 0 (lint retains existing warnings).
+- NanoDet Docker benchmark: **200 frames**, median **65.99 ms**, p95 **84.76 ms** at one thread.
+- Local services were rebuilt/recreated and `http://localhost:8888/api/health` returned **200**.
+
+Remaining rollout gates are a CCTV benchmark/manual crossing review and API acceptance with an
+explicit Admin bearer token. No production traffic camera has been enabled by this feature.
+
 ## Stage B — offline YOLO character OCR (arsip)
 
 Stage B tooling and the admin annotation workspace were completed as an offline experiment,
