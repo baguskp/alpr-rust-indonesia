@@ -62,7 +62,7 @@ export default function App() {
   const [minConfidence, setMinConfidence] = useState('');
   const [maxConfidence, setMaxConfidence] = useState('');
   const [historySort, setHistorySort] = useState('time_desc');
-  const perPage = 10;
+  const [perPage, setPerPage] = useState(10);
 
   const handleSearchChange = useCallback((newSearch: string) => {
     setSearch(newSearch);
@@ -407,6 +407,7 @@ export default function App() {
             search={search}
             onSearchChange={handleSearchChange}
             onPageChange={setPage}
+            onPerPageChange={(value) => { setPerPage(value); setPage(1); }}
             isLoading={isLoading}
             isFetching={isFetching}
             isError={isError}

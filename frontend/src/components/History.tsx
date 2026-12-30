@@ -16,10 +16,6 @@ import {
   Archive,
   Search,
   Loader2,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
   RotateCw,
   AlertCircle,
 } from 'lucide-react';
@@ -37,6 +33,7 @@ import { resolveBulkVerification } from '@/lib/plate-review-utils';
 import { visibleSimilarGroups, type SimilarGroupEntry } from '@/lib/similar-groups-utils';
 import HistoryAnomalyTags, { type AnomalyCategory, type HistoryAnomalyCategory } from './HistoryAnomalyTags';
 import AnomalyReportDialog from './AnomalyReportDialog';
+import PaginationControls from './PaginationControls';
 import { Download, CheckCircle2, XCircle } from 'lucide-react';
 
 type PlateReadWithCamera = PlateRead & {
@@ -286,81 +283,6 @@ function FleetCandidatesGrid({
   );
 }
 
-function HistoryPagination({
-  page,
-  totalPages,
-  total,
-  perPage,
-  isBusy,
-  isError,
-  onPageChange,
-}: {
-  page: number;
-  totalPages: number;
-  total: number;
-  perPage: number;
-  isBusy: boolean;
-  isError: boolean;
-  onPageChange: (page: number) => void;
-}) {
-  const showingStart = total === 0 ? 0 : (page - 1) * perPage + 1;
-  const showingEnd = Math.min(page * perPage, total);
-  const lastPage = Math.max(totalPages, 1);
-
-  return (
-    <div className="flex flex-col items-center justify-between gap-3 sm:flex-row">
-      <div className="text-center text-xs text-muted-foreground sm:text-left">
-        Showing {showingStart} to {showingEnd} of {total} entries
-      </div>
-      <div className="flex items-center space-x-1 sm:space-x-2">
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-          onClick={() => onPageChange(1)}
-          disabled={page <= 1 || isBusy || isError}
-          title="First Page"
-        >
-          <ChevronsLeft className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-          onClick={() => onPageChange(page - 1)}
-          disabled={page <= 1 || isBusy || isError}
-          title="Previous Page"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
-        <span className="whitespace-nowrap px-1 text-xs font-medium sm:px-2 sm:text-sm">
-          Page {page} of {lastPage}
-        </span>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-          onClick={() => onPageChange(page + 1)}
-          disabled={page >= lastPage || isBusy || isError}
-          title="Next Page"
-        >
-          <ChevronRight className="h-4 w-4" />
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 w-8 p-0 sm:h-9 sm:w-auto sm:px-3"
-          onClick={() => onPageChange(lastPage)}
-          disabled={page >= lastPage || isBusy || isError}
-          title="Last Page"
-        >
-          <ChevronsRight className="h-4 w-4" />
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 interface HistoryProps {
   cameraFilter?: string;
   onCameraFilterChange?: (value: string) => void;
@@ -386,6 +308,7 @@ interface HistoryProps {
   search: string;
   onSearchChange: (newSearch: string) => void;
   onPageChange: (newPage: number) => void;
+  onPerPageChange: (newPerPage: number) => void;
   isLoading?: boolean;
   isFetching?: boolean;
   isError?: boolean;
@@ -418,6 +341,7 @@ export default function History({
   search,
   onSearchChange,
   onPageChange,
+  onPerPageChange,
   isLoading = false,
   isFetching = false,
   isError = false,
@@ -571,6 +495,10 @@ export default function History({
       return next;
     });
   };
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [page, perPage]);
 
   useEffect(() => {
     if (!bulkOpen || selectedIds.size === 0) return;
@@ -1162,7 +1090,7 @@ export default function History({
             <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>Batal pilih</Button>
           </div>
         )}
-        <HistoryPagination
+        <PaginationControls
           page={page}
           totalPages={totalPages}
           total={total}
@@ -1170,6 +1098,7 @@ export default function History({
           isBusy={isLoading || isFetching}
           isError={isError}
           onPageChange={onPageChange}
+          onPerPageChange={onPerPageChange}
         />
         {/* Mobile View: Stacked List */}
         <div className="space-y-3 md:hidden">
@@ -1685,7 +1614,7 @@ export default function History({
           plate={search}
         />
 
-        <HistoryPagination
+        <PaginationControls
           page={page}
           totalPages={totalPages}
           total={total}
@@ -1693,6 +1622,7 @@ export default function History({
           isBusy={isLoading || isFetching}
           isError={isError}
           onPageChange={onPageChange}
+          onPerPageChange={onPerPageChange}
         />
       </CardContent>
     </Card>

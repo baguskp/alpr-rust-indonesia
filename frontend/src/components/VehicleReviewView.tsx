@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import SnapshotImage from './SnapshotImage';
 import VehicleReviewDialog from './VehicleReviewDialog';
+import PaginationControls from './PaginationControls';
 import { getErrorMessage } from '@/src/main';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useCameras } from '@/lib/cameras';
@@ -51,6 +52,8 @@ export default function VehicleReviewView() {
   const [cameraId, setCameraId] = useState('');
   const [vehicleClass, setVehicleClass] = useState('');
   const [status, setStatus] = useState<ReviewStatus>('unverified');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(25);
   const [selected, setSelected] = useState<TrafficCrossing | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [batchTarget, setBatchTarget] = useState<BatchTarget | null>(null);
@@ -63,10 +66,13 @@ export default function VehicleReviewView() {
     camera_id: cameraId ? Number(cameraId) : undefined,
     vehicle_class: vehicleClass || undefined,
     status: status || undefined,
-    limit: 100,
-  }), [from, to, cameraId, vehicleClass, status]);
+    limit: perPage,
+    offset: (page - 1) * perPage,
+  }), [from, to, cameraId, vehicleClass, status, page, perPage]);
   const crossings = useTrafficCrossings(params);
   const items = crossings.data?.items ?? EMPTY_CROSSINGS;
+  const total = crossings.data?.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
   const visibleIds = useMemo(() => new Set(items.map((crossing) => crossing.id)), [items]);
   const selectedCrossings = useMemo(
     () => items.filter((crossing) => selectedIds.has(crossing.id)),
@@ -81,6 +87,25 @@ export default function VehicleReviewView() {
     });
   }, [visibleIds]);
 
+  useEffect(() => {
+    setPage(1);
+    setSelectedIds(new Set());
+    setBatchTarget(null);
+  }, [from, to, cameraId, vehicleClass, status, perPage]);
+
+  const clearBatchSelection = () => {
+    setSelectedIds(new Set());
+    setBatchTarget(null);
+  };
+  const changePage = (nextPage: number) => {
+    clearBatchSelection();
+    setPage(nextPage);
+  };
+  const changePerPage = (nextPerPage: number) => {
+    clearBatchSelection();
+    setPerPage(nextPerPage);
+    setPage(1);
+  };
   const refresh = () => void crossings.refetch();
   const onDone = () => {
     void queryClient.invalidateQueries({ queryKey: ['traffic'] });
@@ -183,7 +208,7 @@ export default function VehicleReviewView() {
                 <p className="font-semibold">Batch review · {selectedCrossings.length} dipilih</p>
                 <p className="text-xs text-muted-foreground">Pilih satu kelas untuk diterapkan ke semua crossing terpilih.</p>
               </div>
-              <Button type="button" variant="ghost" size="sm" onClick={() => { setSelectedIds(new Set()); setBatchTarget(null); }} disabled={batchBusy}>
+              <Button type="button" variant="ghost" size="sm" onClick={clearBatchSelection} disabled={batchBusy}>
                 Batalkan pilihan
               </Button>
             </div>
@@ -267,6 +292,16 @@ export default function VehicleReviewView() {
               </TableBody>
             </Table>
           )}
+          <PaginationControls
+            page={page}
+            total={total}
+            totalPages={totalPages}
+            perPage={perPage}
+            isBusy={crossings.isLoading || crossings.isFetching}
+            isError={crossings.isError}
+            onPageChange={changePage}
+            onPerPageChange={changePerPage}
+          />
         </CardContent>
       </Card>
 
