@@ -318,75 +318,78 @@ export default function App() {
         onValueChange={(value) => { setActiveTab(value); setAdminOpen(false); }}
         className="space-y-4 sm:space-y-6"
       >
-        <div className="w-full overflow-x-auto py-1 scrollbar-none">
-          <div className="flex min-w-max items-center gap-1 rounded-xl bg-muted p-1">
-            <TabsList className="flex min-w-max items-center gap-1 bg-transparent p-0 h-auto!">
-              <TabsTrigger value="live" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
-                <Activity className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span>{navigationLabels.live}</span>
-              </TabsTrigger>
-              <TabsTrigger value="history" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
-                <HistoryIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span>{navigationLabels.history}</span>
-              </TabsTrigger>
-              <TabsTrigger value="traffic" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
-                <BarChart3 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span>{navigationLabels.traffic}</span>
-              </TabsTrigger>
-              <span className="mx-1 h-6 w-px shrink-0 bg-border/70" aria-hidden="true" />
-              <TabsTrigger value="vehicle-review" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
-                <ClipboardCheck className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span>{navigationLabels.vehicleReview}</span>
-              </TabsTrigger>
-              <TabsTrigger value="allowlist" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
-                <Car className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                <span>{navigationLabels.allowlist}</span>
-              </TabsTrigger>
-              {isOperator && (
-                <TabsTrigger value="character" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
-                  <ScanLine className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                  <span>{navigationLabels.character}</span>
+        <div ref={adminMenuRef} className="relative w-full py-1">
+          <div className="w-full overflow-x-auto scrollbar-none">
+            <div className="flex min-w-max items-center gap-1 rounded-xl bg-muted p-1">
+              <TabsList className="flex min-w-max items-center gap-1 bg-transparent p-0 h-auto!">
+                <TabsTrigger value="live" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                  <Activity className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span>{navigationLabels.live}</span>
                 </TabsTrigger>
-              )}
-            </TabsList>
-
-            {isAdmin && (
-              <div ref={adminMenuRef} className="relative shrink-0 border-l border-border/70 pl-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-haspopup="menu"
-                  aria-expanded={adminOpen}
-                  onClick={() => setAdminOpen((open) => !open)}
-                  className={`gap-1.5 px-3 py-2 text-xs sm:text-sm ${activeAdminItem ? 'bg-background text-foreground shadow-sm' : 'text-foreground/60'}`}
-                >
-                  <SettingsIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
-                  <span>{activeAdminItem ? `Admin · ${activeAdminItem.label}` : 'Admin'}</span>
-                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${adminOpen ? 'rotate-180' : ''}`} />
-                </Button>
-                {adminOpen && (
-                  <div role="menu" className="absolute right-0 top-full z-30 mt-2 min-w-48 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg">
-                    {adminNavigationItems.map((item) => {
-                      const Icon = item.value === 'actions' ? Zap : item.value === 'diagnostics' ? Gauge : SettingsIcon;
-                      return (
-                        <button
-                          key={item.value}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => { setActiveTab(item.value); setAdminOpen(false); }}
-                          className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-muted ${activeTab === item.value ? 'bg-muted font-medium' : ''}`}
-                        >
-                          <Icon className="h-4 w-4" />
-                          {item.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                <TabsTrigger value="history" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                  <HistoryIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span>{navigationLabels.history}</span>
+                </TabsTrigger>
+                <TabsTrigger value="traffic" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                  <BarChart3 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span>{navigationLabels.traffic}</span>
+                </TabsTrigger>
+                <span className="mx-1 h-6 w-px shrink-0 bg-border/70" aria-hidden="true" />
+                <TabsTrigger value="vehicle-review" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                  <ClipboardCheck className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span>{navigationLabels.vehicleReview}</span>
+                </TabsTrigger>
+                <TabsTrigger value="allowlist" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                  <Car className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span>{navigationLabels.allowlist}</span>
+                </TabsTrigger>
+                {isOperator && (
+                  <TabsTrigger value="character" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                    <ScanLine className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                    <span>{navigationLabels.character}</span>
+                  </TabsTrigger>
                 )}
-              </div>
-            )}
+              </TabsList>
+
+              {isAdmin && (
+                <div className="relative shrink-0 border-l border-border/70 pl-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    aria-haspopup="menu"
+                    aria-expanded={adminOpen}
+                    onClick={() => setAdminOpen((open) => !open)}
+                    className={`gap-1.5 px-3 py-2 text-xs sm:text-sm ${activeAdminItem ? 'bg-background text-foreground shadow-sm' : 'text-foreground/60'}`}
+                  >
+                    <SettingsIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                    <span>{activeAdminItem ? `Admin · ${activeAdminItem.label}` : 'Admin'}</span>
+                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${adminOpen ? 'rotate-180' : ''}`} />
+                  </Button>
+                </div>
+              )}
+            </div>
           </div>
+
+          {isAdmin && adminOpen && (
+            <div role="menu" className="absolute right-1 top-full z-50 mt-1 min-w-48 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg">
+              {adminNavigationItems.map((item) => {
+                const Icon = item.value === 'actions' ? Zap : item.value === 'diagnostics' ? Gauge : SettingsIcon;
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setActiveTab(item.value); setAdminOpen(false); }}
+                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-muted ${activeTab === item.value ? 'bg-muted font-medium' : ''}`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <TabsContent value="live">
