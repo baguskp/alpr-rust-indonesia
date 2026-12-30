@@ -253,7 +253,7 @@ export default function VehicleReviewView() {
                   return (
                     <TableRow key={crossing.id} className={isSelected ? 'bg-primary/5' : undefined}>
                       {canReview && <TableCell><input type="checkbox" checked={isSelected} onChange={(event) => toggleSelected(crossing.id, event.target.checked)} aria-label={`Pilih crossing ${crossing.id}`} className="h-4 w-4 rounded border-input accent-primary" /></TableCell>}
-                      <TableCell><SnapshotImage snapshotImage={crossing.evidence_path} contain plate={crossing.plate} sizeClass="h-14 w-20" /></TableCell>
+                      <TableCell><SnapshotImage snapshotImage={crossing.evidence_path} contain plate={crossing.plate} sizeClass="h-24 w-40" /></TableCell>
                       <TableCell className="whitespace-nowrap text-xs">{new Date(crossing.occurred_at).toLocaleString('id-ID')}</TableCell>
                       <TableCell>{crossing.camera_name ?? 'Kamera dihapus'}</TableCell>
                       <TableCell className="font-mono text-xs">{crossing.plate || '—'}</TableCell>
