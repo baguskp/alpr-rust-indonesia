@@ -19,6 +19,7 @@ mod router;
 mod rtsp;
 mod shutdown;
 mod state;
+mod traffic;
 mod validation;
 
 use std::sync::Arc;
