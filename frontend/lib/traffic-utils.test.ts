@@ -4,6 +4,7 @@ import {
   canAdjustTraffic,
   effectiveVehicleClass,
   formatCountLine,
+  vehicleReviewPayload,
   parseCountLine,
   trafficModeNeedsLine,
 } from './traffic-utils.ts';
@@ -39,4 +40,12 @@ test('corrected vehicle class is preferred over the detector class', () => {
   assert.equal(effectiveVehicleClass('car', 'truck'), 'truck');
   assert.equal(effectiveVehicleClass('car', null), 'car');
   assert.equal(effectiveVehicleClass('car', '  '), 'car');
+});
+
+test('vehicle review treats the detector class as correct and another class as a correction', () => {
+  assert.deepEqual(vehicleReviewPayload('truck', 'truck'), { correct: true });
+  assert.deepEqual(vehicleReviewPayload('truck', 'car'), {
+    correct: false,
+    corrected_vehicle_class: 'car',
+  });
 });

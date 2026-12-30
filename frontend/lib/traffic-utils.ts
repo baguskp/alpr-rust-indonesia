@@ -37,3 +37,11 @@ export function trafficDirectionLabel(direction: TrafficDirection): string {
 export function effectiveVehicleClass(raw: string, corrected?: string | null): string {
   return corrected?.trim() || raw;
 }
+
+export function vehicleReviewPayload(raw: string, selected: string):
+  | { correct: true }
+  | { correct: false; corrected_vehicle_class: string } {
+  return raw === selected
+    ? { correct: true }
+    : { correct: false, corrected_vehicle_class: selected };
+}
