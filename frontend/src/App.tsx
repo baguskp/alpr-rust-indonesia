@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine, BarChart3, ClipboardCheck } from 'lucide-react';
+import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine, BarChart3, ClipboardCheck, ChevronDown } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -39,6 +39,7 @@ import Diagnostics from './components/Diagnostics';
 import CharacterAnnotationWorkspace from './components/CharacterAnnotationWorkspace';
 import TrafficView from './components/TrafficView';
 import VehicleReviewView from './components/VehicleReviewView';
+import { adminNavigationItems, navigationLabels } from '@/lib/navigation-utils';
 
 export default function App() {
   const { isAdmin, isOperator, logout, token, mustChangePassword } = useAuthStore();
@@ -47,9 +48,13 @@ export default function App() {
   useEffect(() => {
     document.title = branding.title;
   }, [branding.title]);
+
   const queryClient = useQueryClient();
   const { resolvedTheme, setTheme } = useTheme();
   const isDark = resolvedTheme === 'dark';
+  const [activeTab, setActiveTab] = useState('live');
+  const [adminOpen, setAdminOpen] = useState(false);
+  const adminMenuRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<'Connected' | 'Disconnected' | 'Error' | 'Reconnecting'>('Disconnected');
 
   const [page, setPage] = useState(1);
@@ -63,6 +68,15 @@ export default function App() {
   const [maxConfidence, setMaxConfidence] = useState('');
   const [historySort, setHistorySort] = useState('time_desc');
   const [perPage, setPerPage] = useState(10);
+
+  useEffect(() => {
+    if (!adminOpen) return;
+    const closeMenu = (event: MouseEvent) => {
+      if (!adminMenuRef.current?.contains(event.target as Node)) setAdminOpen(false);
+    };
+    document.addEventListener('mousedown', closeMenu);
+    return () => document.removeEventListener('mousedown', closeMenu);
+  }, [adminOpen]);
 
   const handleSearchChange = useCallback((newSearch: string) => {
     setSearch(newSearch);
@@ -123,6 +137,7 @@ export default function App() {
   const plates = historyResponse?.items ?? [];
   const totalPages = historyResponse?.total_pages ?? 1;
   const total = historyResponse?.total ?? 0;
+  const activeAdminItem = adminNavigationItems.find((item) => item.value === activeTab);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -298,58 +313,80 @@ export default function App() {
         </div>
       )}
 
-      {/* Responsive Scrollable / Adaptive Tabs */}
-      <Tabs defaultValue="live" className="space-y-4 sm:space-y-6">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => { setActiveTab(value); setAdminOpen(false); }}
+        className="space-y-4 sm:space-y-6"
+      >
         <div className="w-full overflow-x-auto py-1 scrollbar-none">
-          {/* h-auto! wajib: varian group-data-horizontal/tabs:h-8 di tabs.tsx lebih
-              spesifik dari h-auto, sehingga tanpa ! tinggi list terkunci 32px dan
-              trigger (39px) terpotong oleh overflow-x-auto di wrapper ini. */}
-          <TabsList className={`w-full grid ${isAdmin ? 'grid-cols-4 sm:grid-cols-9' : isOperator ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-3 sm:grid-cols-5'} h-auto! p-1 gap-0.5 sm:gap-1`}>
-            <TabsTrigger value="live" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-              <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">Live View</span>
-            </TabsTrigger>
-            <TabsTrigger value="history" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-              <HistoryIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">History</span>
-            </TabsTrigger>
-            <TabsTrigger value="traffic" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-              <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">Traffic</span>
-            </TabsTrigger>
-            <TabsTrigger value="vehicle-review" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-              <ClipboardCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">Verifikasi Kendaraan</span>
-            </TabsTrigger>
-            <TabsTrigger value="allowlist" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-              <Car className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">Allowlist</span>
-            </TabsTrigger>
-            {isOperator && (
-              <TabsTrigger value="character" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-                <ScanLine className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">Character Review</span>
+          <div className="flex min-w-max items-center gap-1 rounded-xl bg-muted p-1">
+            <TabsList className="flex min-w-max items-center gap-1 bg-transparent p-0 h-auto!">
+              <TabsTrigger value="live" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                <Activity className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span>{navigationLabels.live}</span>
               </TabsTrigger>
-            )}
+              <TabsTrigger value="history" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                <HistoryIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span>{navigationLabels.history}</span>
+              </TabsTrigger>
+              <TabsTrigger value="traffic" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                <BarChart3 className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span>{navigationLabels.traffic}</span>
+              </TabsTrigger>
+              <span className="mx-1 h-6 w-px shrink-0 bg-border/70" aria-hidden="true" />
+              <TabsTrigger value="vehicle-review" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                <ClipboardCheck className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span>{navigationLabels.vehicleReview}</span>
+              </TabsTrigger>
+              <TabsTrigger value="allowlist" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                <Car className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                <span>{navigationLabels.allowlist}</span>
+              </TabsTrigger>
+              {isOperator && (
+                <TabsTrigger value="character" className="flex-none gap-1.5 px-3 py-2 text-xs sm:gap-2 sm:text-sm">
+                  <ScanLine className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span>{navigationLabels.character}</span>
+                </TabsTrigger>
+              )}
+            </TabsList>
+
             {isAdmin && (
-              <TabsTrigger value="actions" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-                <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">Actions</span>
-              </TabsTrigger>
+              <div ref={adminMenuRef} className="relative shrink-0 border-l border-border/70 pl-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-haspopup="menu"
+                  aria-expanded={adminOpen}
+                  onClick={() => setAdminOpen((open) => !open)}
+                  className={`gap-1.5 px-3 py-2 text-xs sm:text-sm ${activeAdminItem ? 'bg-background text-foreground shadow-sm' : 'text-foreground/60'}`}
+                >
+                  <SettingsIcon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                  <span>{activeAdminItem ? `Admin · ${activeAdminItem.label}` : 'Admin'}</span>
+                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${adminOpen ? 'rotate-180' : ''}`} />
+                </Button>
+                {adminOpen && (
+                  <div role="menu" className="absolute right-0 top-full z-30 mt-2 min-w-48 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg">
+                    {adminNavigationItems.map((item) => {
+                      const Icon = item.value === 'actions' ? Zap : item.value === 'diagnostics' ? Gauge : SettingsIcon;
+                      return (
+                        <button
+                          key={item.value}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => { setActiveTab(item.value); setAdminOpen(false); }}
+                          className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-muted ${activeTab === item.value ? 'bg-muted font-medium' : ''}`}
+                        >
+                          <Icon className="h-4 w-4" />
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
-            {isAdmin && (
-              <TabsTrigger value="diagnostics" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-                <Gauge className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">Diagnostics</span>
-              </TabsTrigger>
-            )}
-            {isAdmin && (
-              <TabsTrigger value="settings" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
-                <SettingsIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-                <span className="truncate">Settings</span>
-              </TabsTrigger>
-            )}
-          </TabsList>
+          </div>
         </div>
 
         <TabsContent value="live">
