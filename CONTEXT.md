@@ -15,3 +15,12 @@
 - A newly created User may be required to change a temporary password before normal write access.
 - An inactive User cannot authenticate or use an existing token.
 - Disabling an account is preferred over deleting it so the account can remain identifiable in audit records.
+
+## Traffic counting
+
+- **Camera function** determines whether a camera records plate reads, counts vehicle crossings, or does both: `plate`, `count`, or `both`.
+- **Traffic direction** is the fixed meaning of a counting camera: `entry` adds to vehicles entering the area and `exit` adds to vehicles leaving it.
+- **Count line** is one configured line in a camera view. A **vehicle crossing** occurs when a tracked vehicle moves across that line; it is counted even when no plate is readable.
+- **Traffic crossing** is the operational event created by one vehicle crossing. It is separate from a `PlateRead`; a crossing may optionally reference a plate read.
+- **Traffic balance** is the estimated number of vehicles in the area: opening balance plus entries minus exits plus explicit corrections.
+- **Opening balance** is the known vehicle count at the moment counting begins. A **balance correction** is an auditable manual adjustment made when the observed balance needs reconciliation.
