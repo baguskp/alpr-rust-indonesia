@@ -11,6 +11,7 @@ pub fn enqueue_crossing(
     tx: &mpsc::Sender<TrafficCrossingDraft>,
     draft: TrafficCrossingDraft,
 ) -> bool {
+    // shortcut: queue saturation drops a draft; use durable backpressure if exact counts under overload are required.
     tx.try_send(draft).is_ok()
 }
 
