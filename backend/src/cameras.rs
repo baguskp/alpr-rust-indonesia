@@ -366,6 +366,9 @@ mod tests {
             display_zoom: false,
             batch_enabled: false,
             batch_idle_secs: 20,
+            traffic_mode: "plate".to_string(),
+            traffic_direction: None,
+            count_line: None,
         }
     }
 

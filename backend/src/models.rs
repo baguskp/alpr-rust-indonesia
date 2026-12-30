@@ -162,6 +162,127 @@ fn default_enabled() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TrafficMode {
+    Plate,
+    Count,
+    Both,
+}
+
+impl TrafficMode {
+    pub fn parse(value: Option<&str>) -> Self {
+        match value.map(str::trim).map(|v| v.to_ascii_lowercase()).as_deref() {
+            Some("count") => Self::Count,
+            Some("both") => Self::Both,
+            _ => Self::Plate,
+        }
+    }
+
+    pub const fn as_db_value(self) -> &'static str {
+        match self {
+            Self::Plate => "plate",
+            Self::Count => "count",
+            Self::Both => "both",
+        }
+    }
+
+    pub const fn counts_vehicles(self) -> bool {
+        !matches!(self, Self::Plate)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TrafficDirection {
+    Entry,
+    Exit,
+}
+
+impl TrafficDirection {
+    pub fn parse(value: Option<&str>) -> Option<Self> {
+        match value.map(str::trim).map(|v| v.to_ascii_lowercase()).as_deref() {
+            Some("entry") => Some(Self::Entry),
+            Some("exit") => Some(Self::Exit),
+            _ => None,
+        }
+    }
+
+    pub const fn as_db_value(self) -> &'static str {
+        match self {
+            Self::Entry => "entry",
+            Self::Exit => "exit",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CountLine {
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
+}
+
+impl CountLine {
+    /// Parse two percent-coordinate points: "x1,y1,x2,y2".
+    pub fn parse(spec: &str) -> Option<Self> {
+        let values: Vec<f32> = spec
+            .split(',')
+            .map(|part| part.trim().parse::<f32>())
+            .collect::<Result<_, _>>()
+            .ok()?;
+        if values.len() != 4 || values.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        if values.iter().any(|value| !(0.0..=100.0).contains(value)) {
+            return None;
+        }
+        let line = Self {
+            x1: values[0],
+            y1: values[1],
+            x2: values[2],
+            y2: values[3],
+        };
+        let distance_squared = (line.x2 - line.x1).powi(2) + (line.y2 - line.y1).powi(2);
+        (distance_squared > f32::EPSILON).then_some(line)
+    }
+
+    pub fn as_db_value(self) -> String {
+        format!("{},{},{},{}", self.x1, self.y1, self.x2, self.y2)
+    }
+}
+
+pub fn validate_traffic_config(
+    mode: &str,
+    direction: Option<&str>,
+    line: Option<&str>,
+) -> Result<(), String> {
+    let mode = mode.trim().to_ascii_lowercase();
+    if !matches!(mode.as_str(), "plate" | "count" | "both") {
+        return Err("Mode traffic harus plate, count, atau both".into());
+    }
+
+    let direction = direction.map(str::trim).filter(|value| !value.is_empty());
+    if direction.is_some() && TrafficDirection::parse(direction).is_none() {
+        return Err("Arah traffic harus entry atau exit".into());
+    }
+
+    let line = line.map(str::trim).filter(|value| !value.is_empty());
+    if line.is_some() && CountLine::parse(line.unwrap_or_default()).is_none() {
+        return Err("Garis hitung harus dua titik persen yang berbeda di dalam frame".into());
+    }
+
+    if matches!(mode.as_str(), "count" | "both") && (direction.is_none() || line.is_none()) {
+        return Err("Mode count/both wajib memiliki arah dan garis hitung".into());
+    }
+    Ok(())
+}
+
+fn default_traffic_mode() -> String {
+    TrafficMode::Plate.as_db_value().to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, utoipa::ToSchema)]
 pub struct Camera {
     pub id: i64,
@@ -186,6 +307,13 @@ pub struct Camera {
     pub batch_enabled: bool,
     /// Jeda tanpa kandidat sebelum batch ditutup (detik).
     pub batch_idle_secs: i64,
+    /// Fungsi kamera: plate, count, atau both.
+    #[serde(default = "default_traffic_mode")]
+    pub traffic_mode: String,
+    /// Arah tetap kamera penghitung: entry atau exit.
+    pub traffic_direction: Option<String>,
+    /// Garis hitung "x1,y1,x2,y2" dalam persen.
+    pub count_line: Option<String>,
 }
 
 /// Area analisis dalam fraksi 0..1 dari ukuran frame.
@@ -419,6 +547,15 @@ pub struct CameraPayload {
     /// Jeda tanpa kandidat sebelum batch ditutup (5-120 detik).
     #[serde(default = "default_batch_idle_secs")]
     pub batch_idle_secs: u32,
+    /// Fungsi kamera: plate, count, atau both.
+    #[serde(default = "default_traffic_mode")]
+    pub traffic_mode: String,
+    /// Arah tetap kamera penghitung: entry atau exit.
+    #[serde(default)]
+    pub traffic_direction: Option<String>,
+    /// Garis hitung "x1,y1,x2,y2" dalam persen.
+    #[serde(default)]
+    pub count_line: Option<String>,
 }
 
 fn default_fps() -> u32 {
@@ -691,6 +828,39 @@ pub struct TestActionHistoryItem {
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct TestActionHistoryResponse {
     pub results: Vec<TestActionHistoryItem>,
+}
+
+#[cfg(test)]
+mod traffic_tests {
+    use super::{validate_traffic_config, CountLine, TrafficDirection, TrafficMode};
+
+    #[test]
+    fn missing_traffic_mode_defaults_to_plate() {
+        assert_eq!(TrafficMode::parse(None), TrafficMode::Plate);
+        assert_eq!(TrafficMode::parse(Some("future")), TrafficMode::Plate);
+    }
+
+    #[test]
+    fn count_line_requires_two_distinct_points_inside_frame() {
+        assert!(CountLine::parse("10,20,90,80").is_some());
+        assert!(CountLine::parse("10,20,10,20").is_none());
+        assert!(CountLine::parse("-1,20,90,80").is_none());
+        assert!(CountLine::parse("10,20,101,80").is_none());
+    }
+
+    #[test]
+    fn traffic_direction_accepts_only_entry_or_exit() {
+        assert_eq!(TrafficDirection::parse(Some("entry")), Some(TrafficDirection::Entry));
+        assert_eq!(TrafficDirection::parse(Some("exit")), Some(TrafficDirection::Exit));
+        assert_eq!(TrafficDirection::parse(Some("sideways")), None);
+    }
+
+    #[test]
+    fn count_and_both_require_direction_and_line() {
+        assert!(validate_traffic_config("count", None, None).is_err());
+        assert!(validate_traffic_config("both", Some("entry"), Some("10,20,90,80")).is_ok());
+        assert!(validate_traffic_config("plate", None, None).is_ok());
+    }
 }
 
 #[cfg(test)]

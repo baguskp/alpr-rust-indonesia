@@ -26,6 +26,18 @@ fn is_supported_engine(engine: &str) -> bool {
     matches!(engine, "rust" | "fastalpr" | "fastalpr-ocr")
 }
 
+fn clean_traffic_mode(payload: &CameraPayload) -> String {
+    payload.traffic_mode.trim().to_ascii_lowercase()
+}
+
+fn clean_optional(value: Option<&String>) -> Option<String> {
+    value
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -34,6 +46,29 @@ mod tests {
         assert!(super::is_supported_engine("fastalpr"));
         assert!(super::is_supported_engine("fastalpr-ocr"));
         assert!(!super::is_supported_engine("dual"));
+    }
+
+    #[test]
+    fn rejects_count_camera_without_direction_and_line() {
+        let payload = crate::models::CameraPayload {
+            name: "Gate".into(),
+            rtsp_url: "rtsp://camera".into(),
+            fps: 1,
+            enabled: true,
+            roi: None,
+            exclude_zones: None,
+            exclude_polygons: None,
+            lpr_engine: None,
+            username: None,
+            password: None,
+            display_zoom: false,
+            batch_enabled: false,
+            batch_idle_secs: 20,
+            traffic_mode: "count".into(),
+            traffic_direction: None,
+            count_line: None,
+        };
+        assert!(super::validate_payload(&payload).is_err());
     }
 }
 
@@ -91,6 +126,12 @@ fn validate_payload(payload: &CameraPayload) -> Result<(), AppError> {
             ));
         }
     }
+    crate::models::validate_traffic_config(
+        &clean_traffic_mode(payload),
+        payload.traffic_direction.as_deref(),
+        payload.count_line.as_deref(),
+    )
+    .map_err(AppError::bad_request)?;
     Ok(())
 }
 
@@ -156,7 +197,7 @@ pub async fn list_cameras(
     Extension(user): Extension<User>,
 ) -> Result<Json<Vec<CameraResponse>>, AppError> {
     let cameras = sqlx::query_as::<_, Camera>(
-        "SELECT id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs FROM cameras ORDER BY id",
+        "SELECT id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line FROM cameras ORDER BY id",
     )
     .fetch_all(&state.db)
     .await
@@ -200,6 +241,9 @@ pub async fn create_camera(
     validate_payload(&payload)?;
 
     let (clean_url, auth_enc) = prepare_payload(&payload, &state.encryption_key)?;
+    let traffic_mode = clean_traffic_mode(&payload);
+    let traffic_direction = clean_optional(payload.traffic_direction.as_ref());
+    let count_line = clean_optional(payload.count_line.as_ref());
 
     // Uji koneksi HARUS memakai URL lengkap dengan kredensial; tanpa itu kamera
     // membalas 401 dan simpan ikut gagal walau konfigurasi benar.
@@ -231,9 +275,9 @@ pub async fn create_camera(
 
     let camera = sqlx::query_as::<_, Camera>(
         r#"
-        INSERT INTO cameras (name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        RETURNING id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs
+        INSERT INTO cameras (name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line
         "#,
     )
     .bind(payload.name.trim())
@@ -248,6 +292,9 @@ pub async fn create_camera(
     .bind(payload.display_zoom)
     .bind(payload.batch_enabled)
     .bind(payload.batch_idle_secs as i64)
+    .bind(traffic_mode)
+    .bind(traffic_direction)
+    .bind(count_line)
     .fetch_one(&state.db)
     .await
     .map_err(|e| AppError::internal(e.to_string()))?;
@@ -285,7 +332,7 @@ pub async fn update_camera(
 
     // Kredensial lama dipakai bila form tidak mengirim ulang (mis. hanya ubah ROI).
     let existing: Option<Camera> = sqlx::query_as::<_, Camera>(
-        "SELECT id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs FROM cameras WHERE id = ?",
+        "SELECT id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line FROM cameras WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&state.db)
@@ -296,6 +343,10 @@ pub async fn update_camera(
         existing.ok_or_else(|| AppError::not_found(format!("Kamera {} tidak ditemukan", id)))?;
 
     let (clean_url, auth_enc) = prepare_payload(&payload, &state.encryption_key)?;
+
+    let traffic_mode = clean_traffic_mode(&payload);
+    let traffic_direction = clean_optional(payload.traffic_direction.as_ref());
+    let count_line = clean_optional(payload.count_line.as_ref());
 
     // Uji koneksi memakai kredensial dari payload, atau dari yang tersimpan.
     let creds_from_payload = payload
@@ -336,9 +387,9 @@ pub async fn update_camera(
     let camera = sqlx::query_as::<_, Camera>(
         r#"
         UPDATE cameras
-        SET name = ?, rtsp_url = ?, fps = ?, enabled = ?, roi = ?, exclude_zones = ?, exclude_polygons = ?, lpr_engine = ?, rtsp_auth_enc = ?, display_zoom = ?, batch_enabled = ?, batch_idle_secs = ?
+        SET name = ?, rtsp_url = ?, fps = ?, enabled = ?, roi = ?, exclude_zones = ?, exclude_polygons = ?, lpr_engine = ?, rtsp_auth_enc = ?, display_zoom = ?, batch_enabled = ?, batch_idle_secs = ?, traffic_mode = ?, traffic_direction = ?, count_line = ?
         WHERE id = ?
-        RETURNING id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs
+        RETURNING id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line
         "#,
     )
     .bind(payload.name.trim())
@@ -353,6 +404,9 @@ pub async fn update_camera(
     .bind(payload.display_zoom)
     .bind(payload.batch_enabled)
     .bind(payload.batch_idle_secs as i64)
+    .bind(traffic_mode)
+    .bind(traffic_direction)
+    .bind(count_line)
     .bind(id)
     .fetch_optional(&state.db)
     .await
@@ -392,6 +446,11 @@ pub async fn delete_camera(
         .await
         .map_err(|e| AppError::internal(e.to_string()))?;
     sqlx::query("UPDATE plate_reads SET camera_id = NULL WHERE camera_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
+    sqlx::query("UPDATE traffic_crossings SET camera_id = NULL WHERE camera_id = ?")
         .bind(id)
         .execute(&mut *tx)
         .await

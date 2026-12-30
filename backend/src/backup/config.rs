@@ -8,6 +8,10 @@ fn default_active() -> bool {
     true
 }
 
+fn default_traffic_mode() -> String {
+    "plate".into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
 pub struct ConfigUser {
     pub id: i64,
@@ -61,6 +65,23 @@ pub struct ConfigCamera {
     pub display_zoom: bool,
     pub batch_enabled: bool,
     pub batch_idle_secs: i64,
+    #[serde(default = "default_traffic_mode")]
+    pub traffic_mode: String,
+    #[serde(default)]
+    pub traffic_direction: Option<String>,
+    #[serde(default)]
+    pub count_line: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
+pub struct ConfigTrafficAdjustment {
+    pub id: i64,
+    pub amount: f64,
+    pub kind: String,
+    pub reason: String,
+    pub effective_at: String,
+    pub actor_user_id: Option<i64>,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow, PartialEq)]
@@ -143,6 +164,8 @@ pub struct ConfigurationSnapshot {
     pub history_anomaly_categories: Vec<ConfigAnomalyCategory>,
     pub camera_groups: Vec<ConfigCameraGroup>,
     pub camera_group_members: Vec<ConfigGroupMember>,
+    #[serde(default)]
+    pub traffic_adjustments: Vec<ConfigTrafficAdjustment>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -153,7 +176,7 @@ pub struct RestoreMapping {
 
 pub async fn export_configuration(pool: &SqlitePool) -> Result<ConfigurationSnapshot, BackupError> {
     Ok(ConfigurationSnapshot {
-        format_version: 2,
+        format_version: 3,
         schema_version: current_schema_version(pool).await?,
         users: sqlx::query_as("SELECT id, username, password_hash, is_admin, must_change_password, role, active, session_version FROM users ORDER BY id")
             .fetch_all(pool)
@@ -161,7 +184,7 @@ pub async fn export_configuration(pool: &SqlitePool) -> Result<ConfigurationSnap
         settings: sqlx::query_as("SELECT key, value FROM settings ORDER BY key")
             .fetch_all(pool)
             .await?,
-        cameras: sqlx::query_as("SELECT id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs FROM cameras ORDER BY id")
+        cameras: sqlx::query_as("SELECT id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line FROM cameras ORDER BY id")
             .fetch_all(pool)
             .await?,
         allow_list: sqlx::query_as("SELECT plate, expiry_date, name, metadata, enabled FROM allow_list ORDER BY plate")
@@ -182,6 +205,9 @@ pub async fn export_configuration(pool: &SqlitePool) -> Result<ConfigurationSnap
         camera_group_members: sqlx::query_as("SELECT group_id, camera_id FROM camera_group_members ORDER BY group_id, camera_id")
             .fetch_all(pool)
             .await?,
+        traffic_adjustments: sqlx::query_as("SELECT id, amount, kind, reason, effective_at, actor_user_id, created_at FROM traffic_balance_adjustments ORDER BY effective_at, id")
+            .fetch_all(pool)
+            .await?,
     })
 }
 
@@ -199,7 +225,10 @@ pub async fn assert_clean_target(pool: &SqlitePool) -> Result<(), BackupError> {
     let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM group_display_events")
         .fetch_one(pool)
         .await?;
-    if reads > 0 || events > 0 {
+    let crossings: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM traffic_crossings")
+        .fetch_one(pool)
+        .await?;
+    if reads > 0 || events > 0 || crossings > 0 {
         return Err(BackupError::Invalid(
             "configuration restore requires a target with no history or display events".into(),
         ));
@@ -211,13 +240,16 @@ pub async fn restore_configuration(
     tx: &mut Transaction<'_, Sqlite>,
     snapshot: &ConfigurationSnapshot,
 ) -> Result<RestoreMapping, BackupError> {
-    if !matches!(snapshot.format_version, 1 | 2) {
+    if !matches!(snapshot.format_version, 1 | 2 | 3) {
         return Err(BackupError::Invalid(
             "unsupported configuration format".into(),
         ));
     }
 
     sqlx::query("DELETE FROM camera_group_members")
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query("DELETE FROM traffic_balance_adjustments")
         .execute(&mut **tx)
         .await?;
     sqlx::query("DELETE FROM custom_actions")
@@ -245,7 +277,7 @@ pub async fn restore_configuration(
 
     let mut mapping = RestoreMapping::default();
     for camera in &snapshot.cameras {
-        sqlx::query("INSERT INTO cameras (id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO cameras (id, name, rtsp_url, fps, enabled, roi, exclude_zones, exclude_polygons, lpr_engine, rtsp_auth_enc, display_zoom, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(camera.id)
             .bind(&camera.name)
             .bind(&camera.rtsp_url)
@@ -259,6 +291,9 @@ pub async fn restore_configuration(
             .bind(camera.display_zoom)
             .bind(camera.batch_enabled)
             .bind(camera.batch_idle_secs)
+            .bind(&camera.traffic_mode)
+            .bind(&camera.traffic_direction)
+            .bind(&camera.count_line)
             .execute(&mut **tx)
             .await?;
         mapping.camera_ids.insert(camera.id, camera.id);
@@ -296,6 +331,18 @@ pub async fn restore_configuration(
             .bind(user.canonical_role())
             .bind(user.active)
             .bind(user.session_version)
+            .execute(&mut **tx)
+            .await?;
+    }
+    for adjustment in &snapshot.traffic_adjustments {
+        sqlx::query("INSERT INTO traffic_balance_adjustments (id, amount, kind, reason, effective_at, actor_user_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+            .bind(adjustment.id)
+            .bind(adjustment.amount)
+            .bind(&adjustment.kind)
+            .bind(&adjustment.reason)
+            .bind(&adjustment.effective_at)
+            .bind(adjustment.actor_user_id)
+            .bind(&adjustment.created_at)
             .execute(&mut **tx)
             .await?;
     }
@@ -404,6 +451,7 @@ mod tests {
             history_anomaly_categories: Vec::new(),
             camera_groups: Vec::new(),
             camera_group_members: Vec::new(),
+            traffic_adjustments: Vec::new(),
         };
         let json = serde_json::to_value(snapshot).unwrap();
         assert!(json.get("settings").is_some());
@@ -461,5 +509,56 @@ mod tests {
         assert!(!decoded.active);
         assert!(decoded.must_change_password);
         assert_eq!(decoded.session_version, 4);
+    }
+
+    #[test]
+    fn version_three_snapshot_round_trips_traffic_configuration() {
+        let snapshot = ConfigurationSnapshot {
+            format_version: 3,
+            schema_version: "test".into(),
+            users: Vec::new(),
+            settings: Vec::new(),
+            cameras: vec![ConfigCamera {
+                id: 4,
+                name: "Gate".into(),
+                rtsp_url: "rtsp://camera".into(),
+                fps: 1,
+                enabled: true,
+                roi: None,
+                exclude_zones: None,
+                exclude_polygons: None,
+                lpr_engine: None,
+                rtsp_auth_enc: None,
+                display_zoom: false,
+                batch_enabled: false,
+                batch_idle_secs: 20,
+                traffic_mode: "both".into(),
+                traffic_direction: Some("entry".into()),
+                count_line: Some("10,20,90,80".into()),
+            }],
+            allow_list: Vec::new(),
+            custom_actions: Vec::new(),
+            plate_corrections: Vec::new(),
+            history_anomaly_categories: Vec::new(),
+            camera_groups: Vec::new(),
+            camera_group_members: Vec::new(),
+            traffic_adjustments: vec![ConfigTrafficAdjustment {
+                id: 8,
+                amount: 12.0,
+                kind: "opening_balance".into(),
+                reason: "Morning opening".into(),
+                effective_at: "2026-12-30T00:00:00Z".into(),
+                actor_user_id: Some(1),
+                created_at: "2026-12-30T00:00:00Z".into(),
+            }],
+        };
+        let decoded: ConfigurationSnapshot =
+            serde_json::from_value(serde_json::to_value(snapshot).unwrap()).unwrap();
+
+        assert_eq!(decoded.format_version, 3);
+        assert_eq!(decoded.cameras[0].traffic_mode, "both");
+        assert_eq!(decoded.cameras[0].traffic_direction.as_deref(), Some("entry"));
+        assert_eq!(decoded.cameras[0].count_line.as_deref(), Some("10,20,90,80"));
+        assert_eq!(decoded.traffic_adjustments[0].amount, 12.0);
     }
 }
