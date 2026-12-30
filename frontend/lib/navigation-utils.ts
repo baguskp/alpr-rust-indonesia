@@ -15,3 +15,8 @@ export const adminNavigationItems = [
   { value: 'diagnostics', label: navigationLabels.diagnostics },
   { value: 'settings', label: navigationLabels.settings },
 ] as const;
+
+export const accountMenuLabels = {
+  password: 'Ganti password',
+  logout: 'Logout',
+} as const;

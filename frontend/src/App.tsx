@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine, BarChart3, ClipboardCheck, ChevronDown } from 'lucide-react';
+import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine, BarChart3, ClipboardCheck, ChevronDown, UserRound, KeyRound } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -29,7 +29,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
 import { RtspSetupModal } from './components/RtspSetupModal';
 import { ChangePasswordDialog } from './components/ChangePasswordDialog';
@@ -39,10 +38,10 @@ import Diagnostics from './components/Diagnostics';
 import CharacterAnnotationWorkspace from './components/CharacterAnnotationWorkspace';
 import TrafficView from './components/TrafficView';
 import VehicleReviewView from './components/VehicleReviewView';
-import { adminNavigationItems, navigationLabels } from '@/lib/navigation-utils';
+import { accountMenuLabels, adminNavigationItems, navigationLabels } from '@/lib/navigation-utils';
 
 export default function App() {
-  const { isAdmin, isOperator, logout, token, mustChangePassword } = useAuthStore();
+  const { isAdmin, isOperator, logout, token, username, mustChangePassword } = useAuthStore();
   const { branding } = useBranding();
 
   useEffect(() => {
@@ -55,6 +54,10 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('live');
   const [adminOpen, setAdminOpen] = useState(false);
   const adminMenuRef = useRef<HTMLDivElement>(null);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<'Connected' | 'Disconnected' | 'Error' | 'Reconnecting'>('Disconnected');
 
   const [page, setPage] = useState(1);
@@ -77,6 +80,15 @@ export default function App() {
     document.addEventListener('mousedown', closeMenu);
     return () => document.removeEventListener('mousedown', closeMenu);
   }, [adminOpen]);
+
+  useEffect(() => {
+    if (!accountOpen) return;
+    const closeMenu = (event: MouseEvent) => {
+      if (!accountMenuRef.current?.contains(event.target as Node)) setAccountOpen(false);
+    };
+    document.addEventListener('mousedown', closeMenu);
+    return () => document.removeEventListener('mousedown', closeMenu);
+  }, [accountOpen]);
 
   const handleSearchChange = useCallback((newSearch: string) => {
     setSearch(newSearch);
@@ -272,34 +284,71 @@ export default function App() {
             <span className="hidden sm:inline">{isDark ? 'Terang' : 'Gelap'}</span>
           </Button>
 
-          <ChangePasswordDialog required={mustChangePassword} />
+          <div ref={accountMenuRef} className="relative">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-haspopup="menu"
+              aria-expanded={accountOpen}
+              onClick={() => setAccountOpen((open) => !open)}
+              className="gap-1.5 text-xs sm:text-sm"
+            >
+              <UserRound className="h-4 w-4" />
+              <span className="hidden max-w-28 truncate sm:inline">{username ?? 'Akun'}</span>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${accountOpen ? 'rotate-180' : ''}`} />
+            </Button>
+            {accountOpen && (
+              <div role="menu" className="absolute right-0 top-full z-40 mt-2 min-w-52 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg">
+                <div className="border-b px-3 py-2 text-xs text-muted-foreground">
+                  Masuk sebagai <span className="font-medium text-foreground">{username ?? 'Akun'}</span>
+                </div>
+                {!mustChangePassword && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => { setAccountOpen(false); setPasswordOpen(true); }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-muted"
+                  >
+                    <KeyRound className="h-4 w-4" />
+                    {accountMenuLabels.password}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setAccountOpen(false); setLogoutOpen(true); }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-destructive hover:bg-destructive/10"
+                >
+                  <LogOut className="h-4 w-4" />
+                  {accountMenuLabels.logout}
+                </button>
+              </div>
+            )}
+          </div>
 
-          {/* Logout Confirmation Dialog */}
-          <AlertDialog>
-            <AlertDialogTrigger>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="text-muted-foreground hover:text-foreground gap-1.5 text-xs sm:text-sm shrink-0"
-              >
-                <LogOut className="w-4 h-4" />
-                <span className="hidden sm:inline">Logout</span>
-              </Button>
-            </AlertDialogTrigger>
+          <ChangePasswordDialog
+            required={mustChangePassword}
+            open={mustChangePassword || passwordOpen}
+            onOpenChange={(open) => { if (!mustChangePassword) setPasswordOpen(open); }}
+            showTrigger={false}
+          />
+
+          <AlertDialog open={logoutOpen} onOpenChange={setLogoutOpen}>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>Are you sure you want to log out?</AlertDialogTitle>
+                <AlertDialogTitle>Keluar dari dashboard?</AlertDialogTitle>
                 <AlertDialogDescription>
-                  You will need to sign in again to access the dashboard and live monitoring.
+                  Anda perlu masuk kembali untuk mengakses dashboard dan monitoring live.
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction 
+                <AlertDialogCancel>Batal</AlertDialogCancel>
+                <AlertDialogAction
                   onClick={logout}
                   className="bg-destructive text-white hover:bg-destructive/90"
                 >
-                  Log out
+                  Logout
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>

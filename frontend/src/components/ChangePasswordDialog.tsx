@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { AlertCircle, KeyRound, Loader2 } from 'lucide-react'
 import { AxiosError } from 'axios'
 
@@ -19,17 +19,36 @@ type LoginResponse = {
   must_change_password: boolean
 }
 
-export function ChangePasswordDialog({ required = false }: { required?: boolean }) {
+export function ChangePasswordDialog({
+  required = false,
+  trigger,
+  open: controlledOpen,
+  onOpenChange,
+  showTrigger = true,
+}: {
+  required?: boolean
+  trigger?: ReactNode
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  showTrigger?: boolean
+}) {
   const { logout, setCredentials } = useAuthStore()
-  const [open, setOpen] = useState(required)
+  const [internalOpen, setInternalOpen] = useState(required)
+  const isControlled = controlledOpen !== undefined
+  const open = isControlled ? controlledOpen : internalOpen
+  const updateOpen = (nextOpen: boolean) => {
+    if (required && !nextOpen) return
+    if (!isControlled) setInternalOpen(nextOpen)
+    onOpenChange?.(nextOpen)
+  }
   const [newPassword, setNewPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isPending, setIsPending] = useState(false)
 
   useEffect(() => {
-    if (required) setOpen(true)
-  }, [required])
+    if (required && !isControlled) setInternalOpen(true)
+  }, [isControlled, required])
 
   const submit = async () => {
     setError(null)
@@ -57,7 +76,7 @@ export function ChangePasswordDialog({ required = false }: { required?: boolean 
       setCredentials(login.token, currentUser.username, login.must_change_password)
       setNewPassword('')
       setConfirmation('')
-      setOpen(false)
+      updateOpen(false)
     } catch (caught) {
       const errorResponse = caught instanceof AxiosError ? caught.response?.data?.error : null
       setError(typeof errorResponse === 'string' ? errorResponse : 'Password gagal diubah.')
@@ -73,16 +92,16 @@ export function ChangePasswordDialog({ required = false }: { required?: boolean 
   return (
     <Dialog
       open={open}
-      onOpenChange={(nextOpen) => {
-        if (!required || nextOpen) setOpen(nextOpen)
-      }}
+      onOpenChange={updateOpen}
     >
-      {!required && (
+      {!required && showTrigger && (
         <DialogTrigger>
-          <Button variant="ghost" size="sm" className="gap-1.5 text-xs sm:text-sm shrink-0">
-            <KeyRound className="h-4 w-4" />
-            <span className="hidden sm:inline">Password</span>
-          </Button>
+          {trigger ?? (
+            <Button variant="ghost" size="sm" className="gap-1.5 text-xs sm:text-sm shrink-0">
+              <KeyRound className="h-4 w-4" />
+              <span className="hidden sm:inline">Password</span>
+            </Button>
+          )}
         </DialogTrigger>
       )}
       <DialogContent>
@@ -121,7 +140,7 @@ export function ChangePasswordDialog({ required = false }: { required?: boolean 
           </div>
         </div>
         <DialogFooter>
-          {!required && <Button variant="outline" onClick={() => setOpen(false)}>Batal</Button>}
+          {!required && <Button variant="outline" onClick={() => updateOpen(false)}>Batal</Button>}
           <Button onClick={submit} disabled={isPending}>
             {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             Simpan password
