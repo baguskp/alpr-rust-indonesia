@@ -22,7 +22,7 @@ import onnxruntime as ort
 from PIL import Image
 
 IMAGE_SIZE = 416
-STRIDES = (8, 16, 32, 64)
+STRIDES = (8, 16, 32)
 REG_MAX = 7
 SUPPORTED_CLASSES = {
     2: "car",

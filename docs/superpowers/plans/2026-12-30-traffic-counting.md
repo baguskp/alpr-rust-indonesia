@@ -258,7 +258,7 @@ SQLX_OFFLINE=true cargo test traffic::geometry traffic::tracker -- --test-thread
 
 - [ ] **Step 3: Implement NanoDet preprocessing/decoding.**
 
-Match the official model contract: 416x416 letterbox, RGB normalization with the NanoDet mean/std, four strides `(8,16,32,64)`, `reg_max = 7`, six output heads, supported COCO class filtering, per-class NMS, and mapping boxes back to the original frame. Validate the model contract at load time and return a clear error for the wrong model.
+Match the official model contract: 416x416 letterbox, RGB normalization with the NanoDet mean/std, three output strides `(8,16,32)`, `reg_max = 7`, six output heads, supported COCO class filtering, per-class NMS, and mapping boxes back to the original frame. Validate the model contract at load time and return a clear error for the wrong model.
 
 - [ ] **Step 4: Implement line geometry and tracking.**
 
