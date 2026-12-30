@@ -69,7 +69,7 @@ Add an optional lightweight `vehicle_detector.onnx` rather than changing the exi
 | `count` | yes | no | no |
 | `both` | yes | yes | yes |
 
-The vehicle model must cover the four supported classes: motorcycle, car, truck, and bus. The exact artifact is selected by a separate benchmark; no unbenchmarked model is deployed.
+The vehicle model must cover the four supported classes: motorcycle, car, truck, and bus. The initial benchmark candidate is OpenCV Zoo NanoDet Plus 1.5x 416 (`object_detection_nanodet_2022nov.onnx`, Apache 2.0), but it is not a production model until the local CCTV benchmark passes. No unbenchmarked model is deployed.
 
 The vehicle detector is loaded only when at least one enabled camera uses `count` or `both`. One shared model session is used across counting cameras. Count inference runs at a low fixed cadence, initially targeting 1 FPS, on a downscaled camera frame. It does not reuse or alter the ALPR plate ROI. Plate-only cameras retain their current behavior and do not pay the vehicle-detector cost.
 
