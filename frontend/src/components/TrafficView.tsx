@@ -136,7 +136,7 @@ export default function TrafficView() {
       )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <MetricCard title="Saldo saat ini" value={summary.data ? formatBalance(summary.data.current_balance) : '—'} />
+        <MetricCard title="Saldo area saat ini" value={summary.data ? formatBalance(summary.data.current_balance) : '—'} />
         <MetricCard title="Masuk periode" value={summary.data ? formatNumber(summary.data.entries) : '—'} icon={<ArrowDownToLine className="h-4 w-4 text-emerald-600" />} />
         <MetricCard title="Keluar periode" value={summary.data ? formatNumber(summary.data.exits) : '—'} icon={<ArrowUpFromLine className="h-4 w-4 text-amber-600" />} />
         <MetricCard title="Saldo awal" value={summary.data ? formatBalance(summary.data.opening_balance) : '—'} />

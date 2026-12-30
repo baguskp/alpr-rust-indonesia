@@ -259,10 +259,7 @@ async fn period_corrections(pool: &SqlitePool, from: &str, to: &str) -> Result<f
     .map_err(|error| AppError::internal(error.to_string()))
 }
 
-async fn current_balance(
-    pool: &SqlitePool,
-    camera_id: Option<i64>,
-) -> Result<(f64, f64, i64, i64), AppError> {
+async fn current_balance(pool: &SqlitePool) -> Result<(f64, f64, i64, i64), AppError> {
     let now = Utc::now().to_rfc3339();
     let opening: Option<(f64, String)> = sqlx::query_as(
         "SELECT amount, effective_at
@@ -286,14 +283,11 @@ async fn current_balance(
             COALESCE(SUM(CASE WHEN direction = 'exit' THEN 1 ELSE 0 END), 0)
          FROM traffic_crossings
          WHERE occurred_at <= ?
-           AND (? IS NULL OR occurred_at > ?)
-           AND (? IS NULL OR camera_id = ?)",
+           AND (? IS NULL OR occurred_at > ?)",
     )
     .bind(&now)
     .bind(&cutoff)
     .bind(&cutoff)
-    .bind(camera_id)
-    .bind(camera_id)
     .fetch_one(pool)
     .await
     .map_err(|error| AppError::internal(error.to_string()))?;
@@ -344,8 +338,10 @@ pub async fn get_traffic_summary(
 
     let (entries, exits) = period_totals(&state.db, &from_text, &to_text, camera_id).await?;
     let corrections_for_period = period_corrections(&state.db, &from_text, &to_text).await?;
+    // Opening balances and corrections are area-wide; a camera filter only affects
+    // the selected-period totals and must not change the displayed area balance.
     let (current_balance, corrections, current_entries, current_exits) =
-        current_balance(&state.db, camera_id).await?;
+        current_balance(&state.db).await?;
 
     let camera_rows: Vec<(Option<i64>, Option<String>, i64, i64)> = sqlx::query_as(
         "SELECT tc.camera_id, c.name,
@@ -731,7 +727,7 @@ mod tests {
         .await
         .unwrap();
 
-        let (balance, corrections, entries, exits) = current_balance(&pool, None).await.unwrap();
+        let (balance, corrections, entries, exits) = current_balance(&pool).await.unwrap();
         assert_eq!(balance, 7.0);
         assert_eq!(corrections, 2.0);
         assert_eq!(entries, 1);
