@@ -68,6 +68,8 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::mjpeg_stream_handler))
         .routes(routes!(handlers::list_cameras))
         .routes(routes!(handlers::get_camera_frame))
+        .routes(routes!(handlers::get_traffic_summary))
+        .routes(routes!(handlers::get_traffic_crossings))
         .routes(routes!(handlers::get_display_config))
         .routes(routes!(handlers::current_user, handlers::change_password))
         .route_layer(middleware::from_fn_with_state(
@@ -161,6 +163,7 @@ pub fn build_router(state: AppState) -> Router {
             handlers::update_camera,
             handlers::delete_camera
         ))
+        .routes(routes!(handlers::create_traffic_adjustment))
         .routes(routes!(
             handlers::get_trim_snapshots,
             handlers::update_trim_snapshots

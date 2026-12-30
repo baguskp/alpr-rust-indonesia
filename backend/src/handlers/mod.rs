@@ -17,6 +17,7 @@ pub mod settings;
 pub mod snapshots;
 pub mod stream;
 pub mod tuning;
+pub mod traffic;
 pub mod users;
 pub mod ws;
 
@@ -38,5 +39,6 @@ pub use settings::*;
 pub use snapshots::*;
 pub use stream::*;
 pub use tuning::*;
+pub use traffic::*;
 pub use users::*;
 pub use ws::*;
