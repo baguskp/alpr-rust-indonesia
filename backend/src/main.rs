@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod actions;
 mod auth;
 mod backup;
@@ -110,6 +112,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|metadata| metadata.len() / 1024)
         .unwrap_or(0);
     let local_model_id = format!("rust:{model_name} ({model_kb}KB)");
+    let traffic_model_path = std::env::var("TRAFFIC_VEHICLE_MODEL")
+        .unwrap_or_else(|_| "models/object_detection_nanodet_2022nov.onnx".to_string());
     let snapshot_dir = std::env::var("SNAPSHOT_DIR").unwrap_or_else(|_| "snapshots".to_string());
     std::fs::create_dir_all(&snapshot_dir).unwrap();
 
@@ -207,6 +211,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         shutdown_tx.subscribe(),
         loaded_pipeline.pipeline,
         local_model_id,
+        traffic_model_path,
     );
 
     // Housekeeping periodik: retensi history + batas ukuran snapshot, keluar dari

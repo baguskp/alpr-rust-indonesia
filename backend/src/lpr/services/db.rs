@@ -1,4 +1,5 @@
 use crate::models::{PlateEvent, PlateRead};
+use crate::traffic::persistence::{association_bounds, boxes_match};
 use sqlx::{Pool, Sqlite};
 
 pub async fn log_read(
@@ -86,6 +87,7 @@ pub async fn log_read(
                 read.plate,
                 read.id
             );
+            associate_plate_read(&read, db).await;
             Some(read)
         }
         Err(e) => {
@@ -93,6 +95,112 @@ pub async fn log_read(
             None
         }
     }
+}
+
+fn parse_bbox(value: Option<&str>) -> Option<[f32; 4]> {
+    let values = value?
+        .split(',')
+        .map(|part| part.trim().parse::<f32>())
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    if values.len() != 4 || values.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    (values[2] > values[0] && values[3] > values[1]).then_some([
+        values[0], values[1], values[2], values[3],
+    ])
+}
+
+/// Link a newly inserted plate read to exactly one compatible crossing.
+pub async fn associate_plate_read(read: &PlateRead, db: &Pool<Sqlite>) {
+    let (Some(read_id), Some(camera_id)) = (read.id, read.camera_id) else {
+        return;
+    };
+    let Some(read_bbox) = parse_bbox(read.bbox.as_deref()) else {
+        return;
+    };
+    let at = read
+        .captured_at
+        .as_ref()
+        .unwrap_or(&read.timestamp)
+        .to_rfc3339();
+    let Some((from, to)) = association_bounds(&at) else {
+        return;
+    };
+    let rows: Vec<(i64, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, plate, bbox FROM traffic_crossings WHERE camera_id = ? AND plate_read_id IS NULL AND occurred_at >= ? AND occurred_at <= ? AND (plate IS NULL OR plate = ?) LIMIT 16",
+    )
+    .bind(camera_id)
+    .bind(from.to_rfc3339())
+    .bind(to.to_rfc3339())
+    .bind(&read.plate)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let matches: Vec<(i64, Option<String>)> = rows
+        .into_iter()
+        .filter_map(|(id, plate, bbox)| {
+            boxes_match(parse_bbox(Some(&bbox))?, read_bbox).then_some((id, plate))
+        })
+        .collect();
+    if matches.len() != 1 {
+        return;
+    }
+    let (crossing_id, existing_plate) = &matches[0];
+    let _ = sqlx::query(
+        "UPDATE traffic_crossings SET plate_read_id = ?, plate = COALESCE(plate, ?) WHERE id = ? AND plate_read_id IS NULL",
+    )
+    .bind(read_id)
+    .bind(existing_plate.as_deref().unwrap_or(&read.plate))
+    .bind(crossing_id)
+    .execute(db)
+    .await;
+}
+
+/// Link a newly inserted crossing to exactly one compatible plate read.
+pub async fn associate_crossing_plate(
+    crossing_id: i64,
+    camera_id: i64,
+    occurred_at: &str,
+    crossing_plate: Option<&str>,
+    crossing_bbox: &str,
+    db: &Pool<Sqlite>,
+) {
+    let Some(crossing_bbox) = parse_bbox(Some(crossing_bbox)) else {
+        return;
+    };
+    let Some((from, to)) = association_bounds(occurred_at) else {
+        return;
+    };
+    let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, plate, bbox FROM plate_reads WHERE camera_id = ? AND captured_at IS NOT NULL AND captured_at >= ? AND captured_at <= ? AND (? IS NULL OR plate = ?) LIMIT 16",
+    )
+    .bind(camera_id)
+    .bind(from.to_rfc3339())
+    .bind(to.to_rfc3339())
+    .bind(crossing_plate)
+    .bind(crossing_plate)
+    .fetch_all(db)
+    .await
+    .unwrap_or_default();
+    let matches: Vec<(i64, String)> = rows
+        .into_iter()
+        .filter_map(|(id, plate, bbox)| {
+            boxes_match(crossing_bbox, parse_bbox(bbox.as_deref())?).then_some((id, plate))
+        })
+        .collect();
+    if matches.len() != 1 {
+        return;
+    }
+    let (read_id, plate) = &matches[0];
+    let _ = sqlx::query(
+        "UPDATE traffic_crossings SET plate_read_id = ?, plate = COALESCE(plate, ?) WHERE id = ? AND plate_read_id IS NULL",
+    )
+    .bind(read_id)
+    .bind(plate)
+    .bind(crossing_id)
+    .execute(db)
+    .await;
 }
 
 pub async fn check_whitelist(plate: &str, db: &Pool<Sqlite>) -> bool {
@@ -122,10 +230,18 @@ pub async fn protected_files(db: &Pool<Sqlite>) -> Vec<String> {
     .await
     .unwrap_or_default();
 
-    rows.into_iter()
+    let mut protected: Vec<String> = rows
+        .into_iter()
         .flat_map(|(crop, original, enhanced, snapshot)| [crop, original, enhanced, snapshot])
         .flatten()
-        .collect()
+        .collect();
+    let traffic_evidence: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT evidence_path FROM traffic_crossings")
+            .fetch_all(db)
+            .await
+            .unwrap_or_default();
+    protected.extend(traffic_evidence.into_iter().flatten());
+    protected
 }
 
 pub async fn trim_history(days: u64, db: &Pool<Sqlite>, snapshot_dir: &str) {

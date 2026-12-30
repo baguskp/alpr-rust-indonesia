@@ -2,6 +2,7 @@ use crate::models::{validate_traffic_config, Camera, CountLine, TrafficDirection
 
 #[derive(Clone, Debug)]
 pub struct TrafficCameraConfig {
+    pub camera_id: i64,
     pub mode: TrafficMode,
     pub direction: Option<TrafficDirection>,
     pub line: Option<CountLine>,
@@ -9,18 +10,26 @@ pub struct TrafficCameraConfig {
 
 impl TrafficCameraConfig {
     pub fn from_camera(camera: &Camera) -> Result<Self, String> {
-        validate_traffic_config(
+        Self::from_fields(
+            camera.id,
             &camera.traffic_mode,
             camera.traffic_direction.as_deref(),
             camera.count_line.as_deref(),
-        )?;
+        )
+    }
+
+    pub fn from_fields(
+        camera_id: i64,
+        mode: &str,
+        direction: Option<&str>,
+        line: Option<&str>,
+    ) -> Result<Self, String> {
+        validate_traffic_config(mode, direction, line)?;
         Ok(Self {
-            mode: TrafficMode::parse(Some(&camera.traffic_mode)),
-            direction: TrafficDirection::parse(camera.traffic_direction.as_deref()),
-            line: camera
-                .count_line
-                .as_deref()
-                .and_then(|value| CountLine::parse(value.trim())),
+            camera_id,
+            mode: TrafficMode::parse(Some(mode)),
+            direction: TrafficDirection::parse(direction),
+            line: line.and_then(|value| CountLine::parse(value.trim())),
         })
     }
 

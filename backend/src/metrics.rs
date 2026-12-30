@@ -101,6 +101,12 @@ pub struct CameraMetrics {
     pub duplicate_suppressed: AtomicU64,
     pub persist_ok: AtomicU64,
     pub persist_failed: AtomicU64,
+    // traffic counting
+    pub vehicle_detector_calls: AtomicU64,
+    pub vehicle_detector_errors: AtomicU64,
+    pub vehicle_detections: AtomicU64,
+    pub traffic_crossings_emitted: AtomicU64,
+    pub traffic_duplicate_crossings_suppressed: AtomicU64,
     // connection health
     pub reconnects: AtomicU64,
     pub consecutive_failures: AtomicU64,
@@ -318,6 +324,36 @@ pub fn rejections_json() -> Value {
         .map(|l| l.iter().rev().cloned().collect())
         .unwrap_or_default();
     serde_json::to_value(items).unwrap_or(Value::Null)
+}
+
+pub fn on_vehicle_detector_call(camera_id: i64) {
+    camera(camera_id)
+        .vehicle_detector_calls
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_vehicle_detector_error(camera_id: i64) {
+    camera(camera_id)
+        .vehicle_detector_errors
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_vehicle_detections(camera_id: i64, count: u64) {
+    camera(camera_id)
+        .vehicle_detections
+        .fetch_add(count, Ordering::Relaxed);
+}
+
+pub fn on_traffic_crossing(camera_id: i64) {
+    camera(camera_id)
+        .traffic_crossings_emitted
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+pub fn on_traffic_duplicate_crossings(camera_id: i64, count: u64) {
+    camera(camera_id)
+        .traffic_duplicate_crossings_suppressed
+        .fetch_add(count, Ordering::Relaxed);
 }
 
 pub fn on_conf_rejected(camera_id: i64) {
@@ -556,6 +592,16 @@ fn engine_model_json(metrics: &CameraMetrics) -> Value {
     Value::Array(values)
 }
 
+fn traffic_json(metrics: &CameraMetrics) -> Value {
+    json!({
+        "vehicle_detector_calls": metrics.vehicle_detector_calls.load(Ordering::Relaxed),
+        "vehicle_detector_errors": metrics.vehicle_detector_errors.load(Ordering::Relaxed),
+        "vehicle_detections": metrics.vehicle_detections.load(Ordering::Relaxed),
+        "traffic_crossings_emitted": metrics.traffic_crossings_emitted.load(Ordering::Relaxed),
+        "traffic_duplicate_crossings_suppressed": metrics.traffic_duplicate_crossings_suppressed.load(Ordering::Relaxed),
+    })
+}
+
 pub fn camera_json(id: i64, metrics: &CameraMetrics) -> Value {
     let frames_in = metrics.frames_in.load(Ordering::Relaxed);
     let dropped = metrics.frames_dropped.load(Ordering::Relaxed);
@@ -608,6 +654,7 @@ pub fn camera_json(id: i64, metrics: &CameraMetrics) -> Value {
         "duplicate_suppressed": metrics.duplicate_suppressed.load(Ordering::Relaxed),
         "persist_ok": metrics.persist_ok.load(Ordering::Relaxed),
         "persist_failed": metrics.persist_failed.load(Ordering::Relaxed),
+        "traffic": traffic_json(metrics),
         "reconnects": metrics.reconnects.load(Ordering::Relaxed),
         "consecutive_failures": metrics.consecutive_failures.load(Ordering::Relaxed),
         "latency_ms": { "avg": round2(avg_ms), "p95": p95_ms, "max": max_ms },
@@ -698,6 +745,11 @@ pub fn funnel_json() -> Value {
         "duplicate_suppressed": sum(|m| m.duplicate_suppressed.load(Ordering::Relaxed)),
         "events_persisted": sum(|m| m.persist_ok.load(Ordering::Relaxed)),
         "events_failed": sum(|m| m.persist_failed.load(Ordering::Relaxed)),
+        "vehicle_detector_calls": sum(|m| m.vehicle_detector_calls.load(Ordering::Relaxed)),
+        "vehicle_detector_errors": sum(|m| m.vehicle_detector_errors.load(Ordering::Relaxed)),
+        "vehicle_detections": sum(|m| m.vehicle_detections.load(Ordering::Relaxed)),
+        "traffic_crossings_emitted": sum(|m| m.traffic_crossings_emitted.load(Ordering::Relaxed)),
+        "traffic_duplicate_crossings_suppressed": sum(|m| m.traffic_duplicate_crossings_suppressed.load(Ordering::Relaxed)),
     })
 }
 
@@ -838,6 +890,25 @@ mod tests {
         assert_eq!(dimensions[0]["ocr_model"], "ocr-model-a");
         assert_eq!(dimensions[0]["ocr_attempted"], 4);
         assert_eq!(dimensions[0]["ocr_empty"], 1);
+        forget(id);
+    }
+
+    #[test]
+    fn exposes_traffic_detector_metrics() {
+        let id = 9107;
+        forget(id);
+        on_vehicle_detector_call(id);
+        on_vehicle_detections(id, 3);
+        on_traffic_crossing(id);
+        on_traffic_duplicate_crossings(id, 2);
+        on_vehicle_detector_error(id);
+
+        let json = camera_json(id, &camera(id));
+        assert_eq!(json["traffic"]["vehicle_detector_calls"], 1);
+        assert_eq!(json["traffic"]["vehicle_detections"], 3);
+        assert_eq!(json["traffic"]["traffic_crossings_emitted"], 1);
+        assert_eq!(json["traffic"]["traffic_duplicate_crossings_suppressed"], 2);
+        assert_eq!(json["traffic"]["vehicle_detector_errors"], 1);
         forget(id);
     }
 

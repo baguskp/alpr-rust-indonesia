@@ -233,8 +233,11 @@ pub fn start_lpr_system(
     mut shutdown_rx: broadcast::Receiver<()>,
     mut local_engine: LprPipeline,
     local_model_id: String,
+    traffic_model_path: String,
 ) -> tokio::task::JoinHandle<()> {
     let (event_tx, mut event_rx) = mpsc::channel::<PlateEvent>(100);
+    let (traffic_tx, traffic_rx) =
+        mpsc::channel::<crate::traffic::runtime::TrafficCrossingDraft>(128);
     let (preview_tx, preview_rx) = mpsc::channel::<PreviewRequest>(32);
     let (correction_tx, correction_rx) = mpsc::channel::<String>(256);
     let _preview_worker = spawn_preview_worker(
@@ -245,6 +248,12 @@ pub fn start_lpr_system(
     );
     let _correction_worker =
         spawn_correction_writer(correction_rx, db_pool.clone(), shutdown_rx.resubscribe());
+    let _traffic_worker = crate::traffic::persistence::spawn_writer(
+        traffic_rx,
+        db_pool.clone(),
+        snapshot_dir.clone(),
+        shutdown_rx.resubscribe(),
+    );
 
     // ---------------------------------------------------------
     // WORKER 1: Dedicated Inference Thread (Blocking)
@@ -253,6 +262,7 @@ pub fn start_lpr_system(
     let config_rx_w1 = config_rx.clone();
     let db_pool_corr = db_pool.clone();
     let display_tx_w1 = display_tx.clone();
+    let traffic_tx_w1 = traffic_tx.clone();
 
     tokio::task::spawn_blocking(move || {
         // Kedua mesin disiapkan supaya bisa dipilih per kamera / dari panel Setting
@@ -271,6 +281,7 @@ pub fn start_lpr_system(
         let fast_client = FastAlprClient::new(fastalpr_url);
         let mut preview_slots: std::collections::HashMap<i64, Vec<PreviewSlot>> =
             std::collections::HashMap::new();
+        let mut traffic_runtime = crate::traffic::runtime::TrafficRuntime::new(traffic_model_path);
 
         // Voting multi-frame: satu plat harus terbaca identik beberapa kali sebelum
         // dianggap sah (mengurangi salah-baca yang berujung gerbang terbuka).
@@ -317,6 +328,12 @@ pub fn start_lpr_system(
             std::collections::HashMap::new();
         let mut camera_batch_idle: std::collections::HashMap<i64, u64> =
             std::collections::HashMap::new();
+        let mut traffic_modes: std::collections::HashMap<i64, crate::models::TrafficMode> =
+            std::collections::HashMap::new();
+        let mut traffic_configs: std::collections::HashMap<
+            i64,
+            Result<crate::traffic::config::TrafficCameraConfig, String>,
+        > = std::collections::HashMap::new();
         let mut corrections_at = std::time::Instant::now() - Duration::from_secs(60);
 
         let rt = tokio::runtime::Handle::current();
@@ -375,20 +392,59 @@ pub fn start_lpr_system(
                         .collect();
                 }
                 if let Ok(rows) = rt.block_on(
-                    sqlx::query_as::<_, (i64, Option<String>, bool, i64)>(
-                        "SELECT id, lpr_engine, batch_enabled, batch_idle_secs FROM cameras",
+                    sqlx::query_as::<_, (
+                        i64,
+                        Option<String>,
+                        bool,
+                        i64,
+                        String,
+                        Option<String>,
+                        Option<String>,
+                    )>(
+                        "SELECT id, lpr_engine, batch_enabled, batch_idle_secs, traffic_mode, traffic_direction, count_line FROM cameras",
                     )
                     .fetch_all(&db_pool_corr),
                 ) {
                     camera_engines = rows
                         .iter()
-                        .map(|(id, engine, _, _)| (*id, engine.clone()))
+                        .map(|(id, engine, _, _, _, _, _)| (*id, engine.clone()))
                         .collect();
                     camera_batch_idle = rows
-                        .into_iter()
-                        .filter(|(_, _, enabled, _)| *enabled)
-                        .map(|(id, _, _, idle)| (id, idle.clamp(5, 120) as u64))
+                        .iter()
+                        .filter(|(_, _, enabled, _, _, _, _)| *enabled)
+                        .map(|(id, _, _, idle, _, _, _)| (*id, (*idle).clamp(5, 120) as u64))
                         .collect();
+                    traffic_modes = rows
+                        .iter()
+                        .map(|(id, _, _, _, mode, _, _)| {
+                            (*id, crate::models::TrafficMode::parse(Some(mode.as_str())))
+                        })
+                        .collect();
+                    traffic_configs = rows
+                        .into_iter()
+                        .map(|(id, _, _, _, mode, direction, line)| {
+                            let config = crate::traffic::config::TrafficCameraConfig::from_fields(
+                                id,
+                                &mode,
+                                direction.as_deref(),
+                                line.as_deref(),
+                            );
+                            if let Err(error) = &config {
+                                tracing::warn!(
+                                    camera_id = id,
+                                    "[TRAFFIC] konfigurasi kamera tidak tersedia: {}",
+                                    error
+                                );
+                            }
+                            (id, config)
+                        })
+                        .collect();
+                    if !traffic_configs
+                        .values()
+                        .any(|config| config.as_ref().is_ok_and(|value| value.counts_vehicles()))
+                    {
+                        traffic_runtime.drop_detector();
+                    }
                 }
             }
 
@@ -404,6 +460,59 @@ pub fn start_lpr_system(
             // sebelum deteksi — kedua engine melihat gambar yang sama.
             let mut rgb = map.as_slice().to_vec();
             drop(map);
+
+            let traffic_mode = traffic_modes
+                .get(&camera_id)
+                .copied()
+                .unwrap_or(crate::models::TrafficMode::Plate);
+            let traffic_error = if traffic_mode.counts_vehicles() {
+                let result = match traffic_configs.get(&camera_id) {
+                    Some(Ok(config)) => traffic_runtime.process_frame(&config, &frame, &rgb),
+                    Some(Err(error)) => Err(crate::traffic::runtime::TrafficRuntimeError::InvalidConfig(
+                        error.clone(),
+                    )),
+                    None => Err(crate::traffic::runtime::TrafficRuntimeError::InvalidConfig(
+                        "kamera belum memiliki konfigurasi traffic".to_string(),
+                    )),
+                };
+                match result {
+                    Ok(drafts) => {
+                        for draft in drafts {
+                            if !crate::traffic::persistence::enqueue_crossing(
+                                &traffic_tx_w1,
+                                draft,
+                            ) {
+                                tracing::warn!(
+                                    camera_id,
+                                    "[TRAFFIC] antrean crossing penuh; event dilewati"
+                                );
+                            }
+                        }
+                        None
+                    }
+                    Err(error) => {
+                        tracing::warn!(camera_id, "[TRAFFIC] runtime tidak tersedia: {}", error);
+                        Some(error.to_string())
+                    }
+                }
+            } else {
+                None
+            };
+
+            let count_only = matches!(traffic_mode, crate::models::TrafficMode::Count);
+            if count_only {
+                crate::metrics::on_preprocess(camera_id, started.elapsed().as_millis() as u64);
+                crate::metrics::on_processed(
+                    camera_id,
+                    queue_latency_ms,
+                    started.elapsed().as_millis() as u64,
+                );
+                if let Some(error) = traffic_error.as_deref() {
+                    crate::metrics::on_error(camera_id, error);
+                }
+                continue;
+            }
+
             excludes.apply(&mut rgb, frame.width, frame.height);
             crate::metrics::on_preprocess(camera_id, started.elapsed().as_millis() as u64);
             let recognition_started = std::time::Instant::now();
@@ -585,6 +694,9 @@ pub fn start_lpr_system(
             );
             let processing_latency_ms = started.elapsed().as_millis() as u64;
             crate::metrics::on_processed(camera_id, queue_latency_ms, processing_latency_ms);
+            if let Some(error) = traffic_error.as_deref() {
+                crate::metrics::on_error(camera_id, error);
+            }
 
             match results {
                 Ok((results, counters)) => {

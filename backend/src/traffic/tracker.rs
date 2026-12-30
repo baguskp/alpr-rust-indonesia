@@ -29,6 +29,7 @@ struct Track {
 pub struct TrafficTracker {
     tracks: Vec<Track>,
     next_id: u64,
+    duplicate_crossings_suppressed: u64,
 }
 
 impl TrafficTracker {
@@ -80,6 +81,7 @@ impl TrafficTracker {
         }
 
         let mut crossings = Vec::new();
+        let mut duplicate_crossings_suppressed = 0;
         for (detection_index, detection) in detections.iter().enumerate() {
             let current_point = bottom_center_percent(
                 detection.bbox,
@@ -89,19 +91,22 @@ impl TrafficTracker {
             let current_side = line_side(line, current_point);
             if let Some(track_index) = matched_detections[detection_index] {
                 let track = &mut self.tracks[track_index];
-                if !track.counted
-                    && current_side != 0
+                if current_side != 0
                     && track
                         .last_point
                         .is_some_and(|previous| crossed_line(line, previous, current_point))
                 {
-                    track.counted = true;
-                    crossings.push(VehicleCrossing {
-                        track_id: track.id,
-                        bbox: detection.bbox,
-                        confidence: detection.confidence,
-                        class: detection.class,
-                    });
+                    if track.counted {
+                        duplicate_crossings_suppressed += 1;
+                    } else {
+                        track.counted = true;
+                        crossings.push(VehicleCrossing {
+                            track_id: track.id,
+                            bbox: detection.bbox,
+                            confidence: detection.confidence,
+                            class: detection.class,
+                        });
+                    }
                 }
                 if current_side != 0 {
                     track.last_point = Some(current_point);
@@ -130,7 +135,12 @@ impl TrafficTracker {
         }
         self.tracks
             .retain(|track| track.missed <= MAX_MISSED_FRAMES);
+        self.duplicate_crossings_suppressed += duplicate_crossings_suppressed;
         crossings
+    }
+
+    pub fn take_duplicate_crossings(&mut self) -> u64 {
+        std::mem::take(&mut self.duplicate_crossings_suppressed)
     }
 }
 
@@ -210,6 +220,19 @@ mod tests {
             .is_empty());
         let crossings = tracker.update(&[vehicle(45.0, 40.0, 60.0, 60.0)], line, 100, 100);
         assert_eq!(crossings.len(), 1);
+    }
+
+    #[test]
+    fn counted_track_records_later_crossing_as_suppressed_duplicate() {
+        let mut tracker = TrafficTracker::default();
+        let line = CountLine::parse("50,0,50,100").unwrap();
+        tracker.update(&[vehicle(40.0, 40.0, 49.0, 60.0)], line, 100, 100);
+        tracker.update(&[vehicle(45.0, 40.0, 60.0, 60.0)], line, 100, 100);
+        assert!(tracker
+            .update(&[vehicle(40.0, 40.0, 49.0, 60.0)], line, 100, 100)
+            .is_empty());
+        assert_eq!(tracker.take_duplicate_crossings(), 1);
+        assert_eq!(tracker.take_duplicate_crossings(), 0);
     }
 
     #[test]
