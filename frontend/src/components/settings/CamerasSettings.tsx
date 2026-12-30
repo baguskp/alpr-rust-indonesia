@@ -10,7 +10,14 @@ import { Badge } from '@/components/ui/badge';
 import { camerasApi, cameraKeys, useCameras, type Camera as CameraModel } from '@/lib/cameras';
 import RoiPicker from './RoiPicker';
 import ExcludeZonesPicker from './ExcludeZonesPicker';
+import CountLinePicker from './CountLinePicker';
 import { getErrorMessage } from '@/src/main';
+import {
+  parseCountLine,
+  trafficModeNeedsLine,
+  trafficModeLabel,
+  type TrafficMode,
+} from '@/lib/traffic-utils';
 
 const emptyForm = {
   name: '',
@@ -24,6 +31,9 @@ const emptyForm = {
   display_zoom: false,
   batch_enabled: false,
   batch_idle_secs: 20,
+  traffic_mode: 'plate' as TrafficMode,
+  traffic_direction: 'entry' as 'entry' | 'exit',
+  count_line: '',
 };
 
 const ROI_PRESETS: { label: string; value: string }[] = [
@@ -57,7 +67,10 @@ export default function CamerasSettings() {
       form.lpr_engine !== (savedCamera.lpr_engine ?? '') ||
       form.display_zoom !== Boolean(savedCamera.display_zoom) ||
       form.batch_enabled !== Boolean(savedCamera.batch_enabled) ||
-      form.batch_idle_secs !== (savedCamera.batch_idle_secs ?? 20));
+      form.batch_idle_secs !== (savedCamera.batch_idle_secs ?? 20) ||
+      form.traffic_mode !== (savedCamera.traffic_mode ?? 'plate') ||
+      form.traffic_direction !== (savedCamera.traffic_direction ?? 'entry') ||
+      form.count_line !== (savedCamera.count_line ?? ''));
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: cameraKeys.list });
 
@@ -98,6 +111,9 @@ export default function CamerasSettings() {
       display_zoom: Boolean(camera.display_zoom),
       batch_enabled: Boolean(camera.batch_enabled),
       batch_idle_secs: camera.batch_idle_secs ?? 20,
+      traffic_mode: camera.traffic_mode ?? 'plate',
+      traffic_direction: camera.traffic_direction ?? 'entry',
+      count_line: camera.count_line ?? '',
     });
     setError(null);
     setSuccess(null);
@@ -114,6 +130,10 @@ export default function CamerasSettings() {
     }
     if (!form.rtsp_url.startsWith('rtsp://') && !form.rtsp_url.startsWith('rtsps://')) {
       setError('URL harus diawali rtsp:// atau rtsps://');
+      return;
+    }
+    if (trafficModeNeedsLine(form.traffic_mode) && !parseCountLine(form.count_line)) {
+      setError('Mode Count/Both wajib memiliki garis hitung yang valid.');
       return;
     }
     saveMutation.mutate();
@@ -193,6 +213,12 @@ export default function CamerasSettings() {
                         batch {camera.batch_idle_secs}s
                       </Badge>
                     )}
+                    <Badge variant={camera.traffic_mode === 'plate' ? 'outline' : 'default'} className="text-[10px]">
+                      traffic {trafficModeLabel(camera.traffic_mode ?? 'plate')}
+                      {camera.traffic_mode !== 'plate' && camera.traffic_direction
+                        ? ` · ${camera.traffic_direction}`
+                        : ''}
+                    </Badge>
                   </p>
                   <p className="break-all text-xs text-muted-foreground">{camera.rtsp_url}</p>
                 </div>
@@ -371,6 +397,57 @@ export default function CamerasSettings() {
               Bisa beda per kamera. Mode FastALPR OCR memakai deteksi Rust lalu mengirim crop plat ke
               FastALPR. Berlaku otomatis dalam ±5 detik.
             </p>
+          </div>
+
+          <div className="space-y-3 rounded-md border p-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="camTrafficMode">Fungsi kamera</Label>
+              <select
+                id="camTrafficMode"
+                value={form.traffic_mode}
+                onChange={(e) => setForm({ ...form, traffic_mode: e.target.value as TrafficMode })}
+                className="flex h-10 w-full items-center rounded-md border border-input bg-background px-3 py-2 text-sm"
+              >
+                <option value="plate">Plate — hanya baca plat</option>
+                <option value="count">Count — hitung kendaraan</option>
+                <option value="both">Both — hitung dan baca plat</option>
+              </select>
+              <p className="text-xs text-muted-foreground">
+                Kamera lama tetap Plate. Count/Both memakai detektor kendaraan terpisah dan tetap menghitung kendaraan tanpa plat.
+              </p>
+            </div>
+            {trafficModeNeedsLine(form.traffic_mode) && (
+              <>
+                <div className="space-y-1.5">
+                  <Label htmlFor="camTrafficDirection">Arah tetap</Label>
+                  <select
+                    id="camTrafficDirection"
+                    value={form.traffic_direction}
+                    onChange={(e) => setForm({ ...form, traffic_direction: e.target.value as 'entry' | 'exit' })}
+                    className="flex h-10 w-full items-center rounded-md border border-input bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="entry">Masuk (entry)</option>
+                    <option value="exit">Keluar (exit)</option>
+                  </select>
+                </div>
+                {editingId !== null ? (
+                  <CountLinePicker
+                    cameraId={editingId}
+                    value={form.count_line}
+                    direction={form.traffic_direction}
+                    onChange={(count_line) => setForm({ ...form, count_line })}
+                  />
+                ) : (
+                  <p className="text-xs text-muted-foreground">Simpan kamera lebih dulu untuk mengambil frame dan mengatur garis hitung.</p>
+                )}
+                <Input
+                  id="camCountLine"
+                  value={form.count_line}
+                  placeholder="x1,y1,x2,y2 dalam persen, mis. 20,50,80,50"
+                  onChange={(e) => setForm({ ...form, count_line: e.target.value })}
+                />
+              </>
+            )}
           </div>
 
           <label className="flex items-start gap-2 text-sm text-muted-foreground">

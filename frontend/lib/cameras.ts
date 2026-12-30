@@ -25,6 +25,12 @@ export interface Camera {
   batch_enabled: boolean;
   /** Jeda tanpa kandidat sebelum batch ditutup (detik). */
   batch_idle_secs: number;
+  /** Fungsi kamera: plate, count, atau both. */
+  traffic_mode: 'plate' | 'count' | 'both';
+  /** Arah tetap kamera penghitung. */
+  traffic_direction?: 'entry' | 'exit' | null;
+  /** Garis hitung x1,y1,x2,y2 dalam persen. */
+  count_line?: string | null;
 }
 
 export interface CameraPayload {
@@ -39,6 +45,9 @@ export interface CameraPayload {
   display_zoom?: boolean;
   batch_enabled?: boolean;
   batch_idle_secs?: number;
+  traffic_mode?: 'plate' | 'count' | 'both';
+  traffic_direction?: 'entry' | 'exit' | null;
+  count_line?: string | null;
 }
 
 export const camerasApi = {
