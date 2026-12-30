@@ -33,3 +33,7 @@ export function trafficModeLabel(mode: TrafficMode): string {
 export function trafficDirectionLabel(direction: TrafficDirection): string {
   return direction === 'entry' ? 'Masuk' : 'Keluar';
 }
+
+export function effectiveVehicleClass(raw: string, corrected?: string | null): string {
+  return corrected?.trim() || raw;
+}

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   canAdjustTraffic,
+  effectiveVehicleClass,
   formatCountLine,
   parseCountLine,
   trafficModeNeedsLine,
@@ -32,4 +33,10 @@ test('traffic reads are visible to every dashboard role but adjustments are Admi
   assert.equal(canAdjustTraffic('viewer'), false);
   assert.equal(canAdjustTraffic('operator'), false);
   assert.equal(canAdjustTraffic('admin'), true);
+});
+
+test('corrected vehicle class is preferred over the detector class', () => {
+  assert.equal(effectiveVehicleClass('car', 'truck'), 'truck');
+  assert.equal(effectiveVehicleClass('car', null), 'car');
+  assert.equal(effectiveVehicleClass('car', '  '), 'car');
 });

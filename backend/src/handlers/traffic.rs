@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Extension, Json,
 };
@@ -10,8 +10,9 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::{
     error::{AppError, AppErrorResponse},
-    models::User,
+    models::{User, VerificationStatus},
     state::AppState,
+    traffic::detector::VehicleClass,
 };
 
 #[derive(Debug, Deserialize, IntoParams, ToSchema)]
@@ -34,6 +35,10 @@ pub struct TrafficCrossingsQuery {
     pub to: Option<String>,
     /// Filter ID kamera.
     pub camera_id: Option<String>,
+    /// Filter jenis efektif kendaraan.
+    pub vehicle_class: Option<String>,
+    /// Filter status: unverified, verified, corrected, atau unverifiable.
+    pub status: Option<String>,
     /// Jumlah baris, maksimal 500.
     pub limit: Option<String>,
     /// Offset baris.
@@ -47,6 +52,15 @@ pub struct TrafficAdjustmentPayload {
     pub kind: String,
     pub reason: String,
     pub effective_at: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct VerifyTrafficCrossingPayload {
+    /// true = jenis detektor benar, false = isi corrected_vehicle_class.
+    pub correct: bool,
+    pub corrected_vehicle_class: Option<String>,
+    /// Setel unverifiable bila evidence tidak cukup untuk menilai jenis kendaraan.
+    pub verification_status: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -94,7 +108,14 @@ pub struct TrafficCrossingResponse {
     pub plate_read_id: Option<i64>,
     pub occurred_at: String,
     pub direction: String,
+    /// Kelas asli dari detektor; tidak pernah ditimpa koreksi.
     pub vehicle_class: String,
+    /// Kelas yang dipakai laporan, memilih koreksi bila tersedia.
+    pub effective_vehicle_class: String,
+    pub corrected_vehicle_class: Option<String>,
+    pub is_correct: Option<bool>,
+    pub verification_status: Option<String>,
+    pub verified_at: Option<String>,
     pub detector_confidence: f64,
     pub bbox: String,
     pub plate: Option<String>,
@@ -193,6 +214,80 @@ async fn validate_camera_id(pool: &SqlitePool, camera_id: Option<i64>) -> Result
         return Err(AppError::bad_request("Kamera tidak ditemukan"));
     }
     Ok(())
+}
+
+fn effective_vehicle_class<'a>(raw: &'a str, corrected: Option<&'a str>) -> &'a str {
+    corrected
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(raw)
+}
+
+fn parse_vehicle_class(value: &str) -> Result<VehicleClass, AppError> {
+    VehicleClass::parse(value).ok_or_else(|| AppError::bad_request("Jenis kendaraan tidak valid"))
+}
+
+fn parse_review_filter(value: Option<&str>) -> Result<Option<String>, AppError> {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let value = value.to_ascii_lowercase();
+    if matches!(
+        value.as_str(),
+        "unverified" | "verified" | "corrected" | "unverifiable"
+    ) {
+        Ok(Some(value))
+    } else {
+        Err(AppError::bad_request(
+            "Status verifikasi traffic tidak valid",
+        ))
+    }
+}
+
+struct VehicleReviewUpdate {
+    is_correct: Option<bool>,
+    corrected_vehicle_class: Option<String>,
+    status: VerificationStatus,
+}
+
+fn review_update(
+    raw: &str,
+    payload: &VerifyTrafficCrossingPayload,
+) -> Result<VehicleReviewUpdate, AppError> {
+    let requested_status = match payload.verification_status.as_deref() {
+        Some(value) => Some(
+            VerificationStatus::parse(value)
+                .ok_or_else(|| AppError::bad_request("Status verifikasi traffic tidak valid"))?,
+        ),
+        None => None,
+    };
+    if requested_status == Some(VerificationStatus::Unverifiable) {
+        return Ok(VehicleReviewUpdate {
+            is_correct: None,
+            corrected_vehicle_class: None,
+            status: VerificationStatus::Unverifiable,
+        });
+    }
+
+    let corrected = if payload.correct {
+        None
+    } else {
+        let value = payload
+            .corrected_vehicle_class
+            .as_deref()
+            .ok_or_else(|| AppError::bad_request("Pilih jenis kendaraan yang benar"))?;
+        Some(parse_vehicle_class(value)?.as_db_value().to_string())
+    };
+    let unchanged = !payload.correct && corrected.as_deref() == Some(raw);
+    let correct = payload.correct || unchanged;
+    Ok(VehicleReviewUpdate {
+        is_correct: Some(correct),
+        corrected_vehicle_class: if unchanged { None } else { corrected },
+        status: if correct {
+            VerificationStatus::Verified
+        } else {
+            VerificationStatus::Corrected
+        },
+    })
 }
 
 fn parse_adjustment_kind(value: &str) -> Result<&'static str, AppError> {
@@ -375,14 +470,14 @@ pub async fn get_traffic_summary(
         .collect();
 
     let class_rows: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT vehicle_class,
+        "SELECT COALESCE(corrected_vehicle_class, vehicle_class),
                 COALESCE(SUM(CASE WHEN direction = 'entry' THEN 1 ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN direction = 'exit' THEN 1 ELSE 0 END), 0)
          FROM traffic_crossings
          WHERE occurred_at >= ? AND occurred_at <= ?
            AND (? IS NULL OR camera_id = ?)
-         GROUP BY vehicle_class
-         ORDER BY vehicle_class",
+         GROUP BY COALESCE(corrected_vehicle_class, vehicle_class)
+         ORDER BY COALESCE(corrected_vehicle_class, vehicle_class)",
     )
     .bind(&from_text)
     .bind(&to_text)
@@ -419,6 +514,87 @@ pub async fn get_traffic_summary(
     }))
 }
 
+type TrafficCrossingRow = (
+    i64,
+    Option<i64>,
+    Option<String>,
+    Option<i64>,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<bool>,
+    Option<String>,
+    Option<String>,
+    f64,
+    String,
+    Option<String>,
+    Option<String>,
+    String,
+);
+
+fn traffic_crossing_response(row: TrafficCrossingRow) -> TrafficCrossingResponse {
+    let (
+        id,
+        camera_id,
+        camera_name,
+        plate_read_id,
+        occurred_at,
+        direction,
+        vehicle_class,
+        corrected_vehicle_class,
+        is_correct,
+        verification_status,
+        verified_at,
+        detector_confidence,
+        bbox,
+        plate,
+        evidence_path,
+        created_at,
+    ) = row;
+    let effective_vehicle_class =
+        effective_vehicle_class(&vehicle_class, corrected_vehicle_class.as_deref()).to_string();
+    TrafficCrossingResponse {
+        id,
+        camera_id,
+        camera_name,
+        plate_read_id,
+        occurred_at,
+        direction,
+        vehicle_class,
+        effective_vehicle_class,
+        corrected_vehicle_class,
+        is_correct,
+        verification_status,
+        verified_at,
+        detector_confidence,
+        bbox,
+        plate,
+        evidence_path,
+        created_at,
+    }
+}
+
+async fn fetch_traffic_crossing(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<Option<TrafficCrossingResponse>, AppError> {
+    sqlx::query_as::<_, TrafficCrossingRow>(
+        "SELECT tc.id, tc.camera_id, c.name, tc.plate_read_id, tc.occurred_at,
+                tc.direction, tc.vehicle_class, tc.corrected_vehicle_class, tc.is_correct,
+                tc.verification_status, tc.verified_at, tc.detector_confidence, tc.bbox,
+                tc.plate, tc.evidence_path, tc.created_at
+         FROM traffic_crossings tc
+         LEFT JOIN cameras c ON c.id = tc.camera_id
+         WHERE tc.id = ?",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map(|row| row.map(traffic_crossing_response))
+    .map_err(|error| AppError::internal(error.to_string()))
+}
+
 #[utoipa::path(
     get,
     path = "/api/traffic/crossings",
@@ -437,6 +613,13 @@ pub async fn get_traffic_crossings(
     Query(params): Query<TrafficCrossingsQuery>,
 ) -> Result<Json<TrafficCrossingsResponse>, AppError> {
     let camera_id = parse_camera_id(params.camera_id.as_deref())?;
+    let status = parse_review_filter(params.status.as_deref())?;
+    let vehicle_class = params
+        .vehicle_class
+        .as_deref()
+        .map(parse_vehicle_class)
+        .transpose()?
+        .map(|class| class.as_db_value().to_string());
     validate_camera_id(&state.db, camera_id).await?;
     let (from, to) = parse_query_range(params.from.as_deref(), params.to.as_deref())?;
     let limit = params
@@ -458,41 +641,52 @@ pub async fn get_traffic_crossings(
         i64::try_from(offset).map_err(|_| AppError::bad_request("Offset traffic terlalu besar"))?;
     let from_text = from.to_rfc3339();
     let to_text = to.to_rfc3339();
-
     let total: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM traffic_crossings
          WHERE occurred_at >= ? AND occurred_at <= ?
-           AND (? IS NULL OR camera_id = ?)",
+           AND (? IS NULL OR camera_id = ?)
+           AND (? IS NULL OR COALESCE(corrected_vehicle_class, vehicle_class) = ?)
+           AND (
+                ? IS NULL OR CASE ?
+                    WHEN 'unverified' THEN verification_status IS NULL AND is_correct IS NULL
+                    WHEN 'verified' THEN verification_status = 'VERIFIED'
+                    WHEN 'corrected' THEN verification_status = 'CORRECTED'
+                    WHEN 'unverifiable' THEN verification_status = 'UNVERIFIABLE'
+                    ELSE 0
+                END
+           )",
     )
     .bind(&from_text)
     .bind(&to_text)
     .bind(camera_id)
     .bind(camera_id)
+    .bind(vehicle_class.as_deref())
+    .bind(vehicle_class.as_deref())
+    .bind(status.as_deref())
+    .bind(status.as_deref())
     .fetch_one(&state.db)
     .await
     .map_err(|error| AppError::internal(error.to_string()))?;
 
-    let rows: Vec<(
-        i64,
-        Option<i64>,
-        Option<String>,
-        Option<i64>,
-        String,
-        String,
-        String,
-        f64,
-        String,
-        Option<String>,
-        Option<String>,
-        String,
-    )> = sqlx::query_as(
+    let rows: Vec<TrafficCrossingRow> = sqlx::query_as(
         "SELECT tc.id, tc.camera_id, c.name, tc.plate_read_id, tc.occurred_at,
-                tc.direction, tc.vehicle_class, tc.detector_confidence, tc.bbox,
+                tc.direction, tc.vehicle_class, tc.corrected_vehicle_class, tc.is_correct,
+                tc.verification_status, tc.verified_at, tc.detector_confidence, tc.bbox,
                 tc.plate, tc.evidence_path, tc.created_at
          FROM traffic_crossings tc
          LEFT JOIN cameras c ON c.id = tc.camera_id
          WHERE tc.occurred_at >= ? AND tc.occurred_at <= ?
            AND (? IS NULL OR tc.camera_id = ?)
+           AND (? IS NULL OR COALESCE(tc.corrected_vehicle_class, tc.vehicle_class) = ?)
+           AND (
+                ? IS NULL OR CASE ?
+                    WHEN 'unverified' THEN tc.verification_status IS NULL AND tc.is_correct IS NULL
+                    WHEN 'verified' THEN tc.verification_status = 'VERIFIED'
+                    WHEN 'corrected' THEN tc.verification_status = 'CORRECTED'
+                    WHEN 'unverifiable' THEN tc.verification_status = 'UNVERIFIABLE'
+                    ELSE 0
+                END
+           )
          ORDER BY tc.occurred_at DESC, tc.id DESC
          LIMIT ? OFFSET ?",
     )
@@ -500,51 +694,73 @@ pub async fn get_traffic_crossings(
     .bind(&to_text)
     .bind(camera_id)
     .bind(camera_id)
+    .bind(vehicle_class.as_deref())
+    .bind(vehicle_class.as_deref())
+    .bind(status.as_deref())
+    .bind(status.as_deref())
     .bind(i64::try_from(limit).unwrap_or(500))
     .bind(offset_i64)
     .fetch_all(&state.db)
     .await
     .map_err(|error| AppError::internal(error.to_string()))?;
 
-    let items = rows
-        .into_iter()
-        .map(
-            |(
-                id,
-                camera_id,
-                camera_name,
-                plate_read_id,
-                occurred_at,
-                direction,
-                vehicle_class,
-                detector_confidence,
-                bbox,
-                plate,
-                evidence_path,
-                created_at,
-            )| TrafficCrossingResponse {
-                id,
-                camera_id,
-                camera_name,
-                plate_read_id,
-                occurred_at,
-                direction,
-                vehicle_class,
-                detector_confidence,
-                bbox,
-                plate,
-                evidence_path,
-                created_at,
-            },
-        )
-        .collect();
-
     Ok(Json(TrafficCrossingsResponse {
-        items,
+        items: rows.into_iter().map(traffic_crossing_response).collect(),
         total,
         limit,
         offset,
     }))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/traffic/crossings/{id}/verify",
+    params(("id" = i64, Path, description = "Id crossing traffic")),
+    request_body = VerifyTrafficCrossingPayload,
+    responses(
+        (status = 200, description = "Hasil verifikasi kendaraan tersimpan", body = TrafficCrossingResponse),
+        (status = 400, description = "Payload tidak valid", body = AppErrorResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorResponse),
+        (status = 404, description = "Crossing tidak ditemukan", body = AppErrorResponse)
+    ),
+    security(("bearer_auth" = [])),
+    tag = "Traffic"
+)]
+pub async fn verify_traffic_crossing(
+    State(state): State<AppState>,
+    Extension(_user): Extension<User>,
+    Path(id): Path<i64>,
+    Json(payload): Json<VerifyTrafficCrossingPayload>,
+) -> Result<Json<TrafficCrossingResponse>, AppError> {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT vehicle_class FROM traffic_crossings WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(|error| AppError::internal(error.to_string()))?;
+    let raw = raw.ok_or_else(|| AppError::not_found("Crossing traffic tidak ditemukan"))?;
+
+    let update = review_update(&raw, &payload)?;
+    sqlx::query(
+        "UPDATE traffic_crossings
+         SET is_correct = ?,
+             corrected_vehicle_class = ?,
+             verification_status = ?,
+             verified_at = CURRENT_TIMESTAMP
+         WHERE id = ?",
+    )
+    .bind(update.is_correct)
+    .bind(update.corrected_vehicle_class)
+    .bind(update.status.as_db_value())
+    .bind(id)
+    .execute(&state.db)
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?;
+
+    let crossing = fetch_traffic_crossing(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::not_found("Crossing traffic tidak ditemukan"))?;
+    Ok(Json(crossing))
 }
 
 #[utoipa::path(
@@ -611,12 +827,85 @@ pub async fn create_traffic_adjustment(
 #[cfg(test)]
 mod tests {
     use super::{
-        current_balance, parse_adjustment_kind, parse_query_range, require_admin,
-        validate_adjustment_reason,
+        current_balance, effective_vehicle_class, parse_adjustment_kind, parse_query_range,
+        require_admin, review_update, validate_adjustment_reason, VerifyTrafficCrossingPayload,
     };
-    use crate::models::User;
+    use crate::models::{User, VerificationStatus};
     use chrono::{Duration, Utc};
     use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
+
+    #[test]
+    fn corrected_vehicle_class_is_used_for_reporting() {
+        assert_eq!(effective_vehicle_class("car", Some("truck")), "truck");
+        assert_eq!(effective_vehicle_class("car", None), "car");
+    }
+
+    #[test]
+    fn vehicle_review_payload_produces_a_corrected_label() {
+        let update = review_update(
+            "car",
+            &VerifyTrafficCrossingPayload {
+                correct: false,
+                corrected_vehicle_class: Some("truck".to_string()),
+                verification_status: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(update.is_correct, Some(false));
+        assert_eq!(update.corrected_vehicle_class.as_deref(), Some("truck"));
+        assert_eq!(update.status, VerificationStatus::Corrected);
+    }
+
+    #[test]
+    fn vehicle_review_payload_can_mark_evidence_unverifiable() {
+        let update = review_update(
+            "car",
+            &VerifyTrafficCrossingPayload {
+                correct: false,
+                corrected_vehicle_class: None,
+                verification_status: Some("unverifiable".to_string()),
+            },
+        )
+        .unwrap();
+        assert_eq!(update.is_correct, None);
+        assert_eq!(update.corrected_vehicle_class, None);
+        assert_eq!(update.status, VerificationStatus::Unverifiable);
+    }
+
+    #[tokio::test]
+    async fn traffic_class_reporting_prefers_the_corrected_class() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!().run(&pool).await.unwrap();
+        sqlx::query("INSERT INTO cameras (name, rtsp_url) VALUES ('Uji', 'rtsp://uji')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO traffic_crossings
+             (camera_id, occurred_at, direction, vehicle_class, detector_confidence, bbox)
+             VALUES (1, '2026-12-30T10:00:00+00:00', 'entry', 'car', 0.9, '1,2,3,4')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE traffic_crossings SET corrected_vehicle_class = 'truck' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let class: String = sqlx::query_scalar(
+            "SELECT COALESCE(corrected_vehicle_class, vehicle_class)
+             FROM traffic_crossings WHERE id = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(class, "truck");
+    }
 
     #[test]
     fn traffic_handler_rejects_an_invalid_date_range() {

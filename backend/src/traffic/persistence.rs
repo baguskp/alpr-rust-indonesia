@@ -4,6 +4,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use super::runtime::TrafficCrossingDraft;
 use crate::lpr::services::{db, snapshot};
+use crate::models::TrafficWsEvent;
 
 const ASSOCIATION_WINDOW_SECS: i64 = 3;
 
@@ -38,13 +39,22 @@ pub fn spawn_writer(
     mut rx: mpsc::Receiver<TrafficCrossingDraft>,
     db_pool: Pool<Sqlite>,
     snapshot_dir: String,
+    traffic_tx: broadcast::Sender<TrafficWsEvent>,
     mut shutdown_rx: broadcast::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             tokio::select! {
                 Some(draft) = rx.recv() => {
-                    persist_crossing(draft, &db_pool, &snapshot_dir).await;
+                    let camera_id = draft.camera_id;
+                    let occurred_at = draft.frame.captured_at;
+                    if let Some(id) = persist_crossing(draft, &db_pool, &snapshot_dir).await {
+                        let _ = traffic_tx.send(TrafficWsEvent::Crossing {
+                            id,
+                            camera_id,
+                            occurred_at,
+                        });
+                    }
                 }
                 _ = shutdown_rx.recv() => break,
                 else => break,

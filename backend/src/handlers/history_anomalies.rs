@@ -825,7 +825,9 @@ mod tests {
     use crate::{
         backup::BackupManager,
         cameras::CameraSupervisor,
-        models::{Claims, DetectionUpdate, GroupDisplayUpdate, PipelineConfig, PlateRead},
+        models::{
+            Claims, DetectionUpdate, GroupDisplayUpdate, PipelineConfig, PlateRead, TrafficWsEvent,
+        },
         router,
         state::{AppState, JWT},
     };
@@ -931,6 +933,7 @@ mod tests {
         let (plate_tx, _) = broadcast::channel::<PlateRead>(1);
         let (detection_tx, _) = broadcast::channel::<DetectionUpdate>(1);
         let (display_tx, _) = broadcast::channel::<GroupDisplayUpdate>(1);
+        let (traffic_tx, _) = broadcast::channel::<TrafficWsEvent>(1);
         let (frame_tx, _) = mpsc::channel(1);
         let (shutdown_tx, _) = broadcast::channel(1);
         let cameras = Arc::new(CameraSupervisor::new(frame_tx, shutdown_tx, vec![0; 32]));
@@ -946,6 +949,7 @@ mod tests {
             plate_tx,
             detection_tx,
             display_tx,
+            traffic_tx,
             pipeline_config_tx,
             cameras,
             login_attempts: Arc::new(Mutex::new(HashMap::<String, (u32, Instant)>::new())),

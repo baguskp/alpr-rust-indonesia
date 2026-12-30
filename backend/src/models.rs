@@ -105,6 +105,17 @@ pub struct DetectionUpdate {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "type")]
+pub enum TrafficWsEvent {
+    #[serde(rename = "traffic_crossing")]
+    Crossing {
+        id: i64,
+        camera_id: i64,
+        occurred_at: DateTime<Utc>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(tag = "type")]
 pub enum GroupDisplayUpdate {
     #[serde(rename = "display_preview")]
     Preview {
@@ -832,7 +843,9 @@ pub struct TestActionHistoryResponse {
 
 #[cfg(test)]
 mod traffic_tests {
-    use super::{validate_traffic_config, CountLine, TrafficDirection, TrafficMode};
+    use super::{
+        validate_traffic_config, CountLine, TrafficDirection, TrafficMode, TrafficWsEvent,
+    };
 
     #[test]
     fn missing_traffic_mode_defaults_to_plate() {
@@ -860,6 +873,19 @@ mod traffic_tests {
         assert!(validate_traffic_config("count", None, None).is_err());
         assert!(validate_traffic_config("both", Some("entry"), Some("10,20,90,80")).is_ok());
         assert!(validate_traffic_config("plate", None, None).is_ok());
+    }
+
+    #[test]
+    fn traffic_crossing_ws_event_has_a_discriminated_wire_type() {
+        let value = serde_json::to_value(TrafficWsEvent::Crossing {
+            id: 42,
+            camera_id: 7,
+            occurred_at: chrono::Utc::now(),
+        })
+        .unwrap();
+        assert_eq!(value["type"], "traffic_crossing");
+        assert_eq!(value["id"], 42);
+        assert_eq!(value["camera_id"], 7);
     }
 }
 

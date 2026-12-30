@@ -40,6 +40,16 @@ impl VehicleClass {
         }
     }
 
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "motorcycle" => Some(Self::Motorcycle),
+            "car" => Some(Self::Car),
+            "bus" => Some(Self::Bus),
+            "truck" => Some(Self::Truck),
+            _ => None,
+        }
+    }
+
     pub const fn as_db_value(self) -> &'static str {
         match self {
             Self::Motorcycle => "motorcycle",
@@ -354,6 +364,13 @@ fn unletterbox(bbox: [f32; 4], metadata: LetterboxMetadata) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::{validate_nanodet_output_shapes, VehicleClass};
+
+    #[test]
+    fn vehicle_class_parser_accepts_only_supported_classes() {
+        assert_eq!(VehicleClass::parse("car"), Some(VehicleClass::Car));
+        assert_eq!(VehicleClass::parse(" TRUCK "), Some(VehicleClass::Truck));
+        assert_eq!(VehicleClass::parse("person"), None);
+    }
 
     #[test]
     fn maps_only_required_coco_vehicle_classes() {

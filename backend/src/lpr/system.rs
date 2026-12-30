@@ -226,6 +226,7 @@ pub fn start_lpr_system(
     plate_tx: broadcast::Sender<PlateRead>,
     detection_tx: broadcast::Sender<DetectionUpdate>,
     display_tx: broadcast::Sender<GroupDisplayUpdate>,
+    traffic_tx: broadcast::Sender<crate::models::TrafficWsEvent>,
     db_pool: Pool<Sqlite>,
     encryption_key: Vec<u8>,
     snapshot_dir: String,
@@ -236,7 +237,7 @@ pub fn start_lpr_system(
     traffic_model_path: String,
 ) -> tokio::task::JoinHandle<()> {
     let (event_tx, mut event_rx) = mpsc::channel::<PlateEvent>(100);
-    let (traffic_tx, traffic_rx) =
+    let (traffic_event_tx, traffic_rx) =
         mpsc::channel::<crate::traffic::runtime::TrafficCrossingDraft>(128);
     let (preview_tx, preview_rx) = mpsc::channel::<PreviewRequest>(32);
     let (correction_tx, correction_rx) = mpsc::channel::<String>(256);
@@ -252,6 +253,7 @@ pub fn start_lpr_system(
         traffic_rx,
         db_pool.clone(),
         snapshot_dir.clone(),
+        traffic_tx,
         shutdown_rx.resubscribe(),
     );
 
@@ -262,7 +264,7 @@ pub fn start_lpr_system(
     let config_rx_w1 = config_rx.clone();
     let db_pool_corr = db_pool.clone();
     let display_tx_w1 = display_tx.clone();
-    let traffic_tx_w1 = traffic_tx.clone();
+    let traffic_tx_w1 = traffic_event_tx.clone();
 
     tokio::task::spawn_blocking(move || {
         // Kedua mesin disiapkan supaya bisa dipilih per kamera / dari panel Setting

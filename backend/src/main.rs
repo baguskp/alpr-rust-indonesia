@@ -120,6 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (plate_tx, _) = broadcast::channel::<PlateRead>(100);
     let (detection_tx, _) = broadcast::channel::<crate::models::DetectionUpdate>(256);
     let (display_tx, _) = broadcast::channel::<GroupDisplayUpdate>(256);
+    let (traffic_tx, _) = broadcast::channel::<crate::models::TrafficWsEvent>(256);
     // Antrean frame gabungan semua kamera untuk worker inferensi tunggal.
     let (frame_tx, frame_rx) = mpsc::channel::<(
         i64,
@@ -204,6 +205,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         plate_tx.clone(),
         detection_tx.clone(),
         display_tx.clone(),
+        traffic_tx.clone(),
         db.clone(),
         encryption_key.clone(),
         snapshot_dir.clone(),
@@ -351,6 +353,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         plate_tx,
         detection_tx,
         display_tx,
+        traffic_tx,
         pipeline_config_tx,
         cameras: cameras.clone(),
         login_attempts: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),

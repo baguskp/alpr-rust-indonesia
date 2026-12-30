@@ -6,7 +6,9 @@ use jsonwebtoken::{DecodingKey, EncodingKey, Header};
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch};
 
-use crate::models::{DetectionUpdate, GroupDisplayUpdate, PipelineConfig, PlateRead};
+use crate::models::{
+    DetectionUpdate, GroupDisplayUpdate, PipelineConfig, PlateRead, TrafficWsEvent,
+};
 use crate::{backup::BackupManager, cameras::CameraSupervisor};
 
 #[derive(Clone)]
@@ -22,6 +24,7 @@ pub struct AppState {
     pub plate_tx: broadcast::Sender<PlateRead>,
     pub detection_tx: broadcast::Sender<DetectionUpdate>,
     pub display_tx: broadcast::Sender<GroupDisplayUpdate>,
+    pub traffic_tx: broadcast::Sender<TrafficWsEvent>,
     pub pipeline_config_tx: watch::Sender<PipelineConfig>,
     pub cameras: Arc<CameraSupervisor>,
     /// Throttle login: username -> (jumlah percobaan gagal, waktu percobaan pertama).

@@ -16,7 +16,7 @@ import {
   useTrafficSummary,
   type TrafficAdjustmentPayload,
 } from '@/lib/traffic';
-import { canAdjustTraffic, trafficDirectionLabel } from '@/lib/traffic-utils';
+import { canAdjustTraffic, effectiveVehicleClass, trafficDirectionLabel } from '@/lib/traffic-utils';
 import { getErrorMessage } from '@/src/main';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -208,7 +208,12 @@ export default function TrafficView() {
                     <TableCell>{formatDateTime(crossing.occurred_at)}</TableCell>
                     <TableCell>{crossing.camera_name ?? 'Kamera dihapus'}</TableCell>
                     <TableCell><Badge variant={crossing.direction === 'entry' ? 'default' : 'secondary'}>{trafficDirectionLabel(crossing.direction)}</Badge></TableCell>
-                    <TableCell>{classLabel(crossing.vehicle_class)}</TableCell>
+                    <TableCell>
+                      {classLabel(effectiveVehicleClass(crossing.vehicle_class, crossing.corrected_vehicle_class))}
+                      {crossing.corrected_vehicle_class && (
+                        <span className="ml-1 text-[10px] text-muted-foreground">(koreksi)</span>
+                      )}
+                    </TableCell>
                     <TableCell className="font-medium">{crossing.plate || 'Tanpa plat'}</TableCell>
                     <TableCell>{Math.round(crossing.detector_confidence * 100)}%</TableCell>
                   </TableRow>

@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine, BarChart3 } from 'lucide-react';
+import { Activity, History as HistoryIcon, Settings as SettingsIcon, Car, LogOut, Zap, Gauge, Moon, Sun, ScanLine, BarChart3, ClipboardCheck } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -38,6 +38,7 @@ import CustomActions from './components/CustomActions';
 import Diagnostics from './components/Diagnostics';
 import CharacterAnnotationWorkspace from './components/CharacterAnnotationWorkspace';
 import TrafficView from './components/TrafficView';
+import VehicleReviewView from './components/VehicleReviewView';
 
 export default function App() {
   const { isAdmin, isOperator, logout, token, mustChangePassword } = useAuthStore();
@@ -167,6 +168,10 @@ export default function App() {
         try {
           const message = JSON.parse(event.data) as { type?: string; data?: unknown };
           if (message.type === 'detection') return;
+          if (message.type === 'traffic_crossing') {
+            void queryClient.invalidateQueries({ queryKey: ['traffic'] });
+            return;
+          }
           const newRead = message as PlateRead;
           if (!newRead.plate || !newRead.timestamp) return;
           queryClient.setQueryData<PaginatedHistoryResponse>(historyQueryKeyRef.current, (oldData) => {
@@ -299,7 +304,7 @@ export default function App() {
           {/* h-auto! wajib: varian group-data-horizontal/tabs:h-8 di tabs.tsx lebih
               spesifik dari h-auto, sehingga tanpa ! tinggi list terkunci 32px dan
               trigger (39px) terpotong oleh overflow-x-auto di wrapper ini. */}
-          <TabsList className={`w-full grid ${isAdmin ? 'grid-cols-4 sm:grid-cols-8' : isOperator ? 'grid-cols-5' : 'grid-cols-4'} h-auto! p-1 gap-0.5 sm:gap-1`}>
+          <TabsList className={`w-full grid ${isAdmin ? 'grid-cols-4 sm:grid-cols-9' : isOperator ? 'grid-cols-3 sm:grid-cols-6' : 'grid-cols-3 sm:grid-cols-5'} h-auto! p-1 gap-0.5 sm:gap-1`}>
             <TabsTrigger value="live" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
               <Activity className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="truncate">Live View</span>
@@ -311,6 +316,10 @@ export default function App() {
             <TabsTrigger value="traffic" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
               <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="truncate">Traffic</span>
+            </TabsTrigger>
+            <TabsTrigger value="vehicle-review" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
+              <ClipboardCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate">Verifikasi Kendaraan</span>
             </TabsTrigger>
             <TabsTrigger value="allowlist" className="gap-1.5 sm:gap-2 py-2 px-2 sm:px-3 text-xs sm:text-sm">
               <Car className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -407,6 +416,9 @@ export default function App() {
         </TabsContent>
         <TabsContent value="traffic">
           <TrafficView />
+        </TabsContent>
+        <TabsContent value="vehicle-review">
+          <VehicleReviewView />
         </TabsContent>
         <TabsContent value="allowlist">
           <Allowlist readOnly={!isOperator} />

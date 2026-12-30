@@ -54,7 +54,7 @@ pub async fn websocket_handler(
         }
     };
 
-    if let Some(token) = query.token.as_deref() {
+    let jwt_authenticated = if let Some(token) = query.token.as_deref() {
         let mut validation = Validation::default();
         validation.algorithms = vec![Algorithm::EdDSA];
 
@@ -68,24 +68,41 @@ pub async fn websocket_handler(
             .await
             .map_err(|e| AppError::internal(e.to_string()))?
             .ok_or(AppError::unauthorized("User not found"))?;
+        true
     } else if let Some(key) = query.key.as_deref() {
         if !crate::auth::display::authorize(&state.db, key, "/api/ws", true).await {
             return Err(AppError::unauthorized("Invalid display key"));
         }
+        false
     } else if group_id.is_none() {
         return Err(AppError::unauthorized("Token atau display key diperlukan"));
-    }
+    } else {
+        false
+    };
 
     Ok(ws
-        .on_upgrade(move |socket| handle_websocket(socket, state, group_id))
+        .on_upgrade(move |socket| {
+            handle_websocket(
+                socket,
+                state,
+                group_id,
+                jwt_authenticated && group_id.is_none(),
+            )
+        })
         .into_response())
 }
 
-async fn handle_websocket(mut socket: WebSocket, state: AppState, group_id: Option<i64>) {
+async fn handle_websocket(
+    mut socket: WebSocket,
+    state: AppState,
+    group_id: Option<i64>,
+    traffic_allowed: bool,
+) {
     let mut plate_rx = state.plate_tx.subscribe();
     let mut recent: HashMap<String, Instant> = HashMap::new();
     let mut detection_rx = state.detection_tx.subscribe();
     let mut display_rx = group_id.map(|_| state.display_tx.subscribe());
+    let mut traffic_rx = traffic_allowed.then(|| state.traffic_tx.subscribe());
 
     loop {
         tokio::select! {
@@ -158,6 +175,16 @@ async fn handle_websocket(mut socket: WebSocket, state: AppState, group_id: Opti
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+            result = async {
+                match traffic_rx.as_mut() {
+                    Some(receiver) => receiver.recv().await.ok(),
+                    None => std::future::pending::<Option<crate::models::TrafficWsEvent>>().await,
+                }
+            } => {
+                let Some(event) = result else { continue };
+                let Ok(text) = serde_json::to_string(&event) else { continue };
+                if socket.send(Message::Text(text.into())).await.is_err() { break; }
             },
         }
     }

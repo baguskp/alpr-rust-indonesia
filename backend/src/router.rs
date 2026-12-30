@@ -85,6 +85,7 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(handlers::export_dataset))
         .routes(routes!(handlers::export_dataset_zip))
         .routes(routes!(handlers::export_crop_corrections))
+        .routes(routes!(handlers::verify_traffic_crossing))
         .routes(routes!(handlers::add_allow_list, handlers::delete_allow_list))
         .routes(routes!(
             handlers::export_allow_list_csv,
