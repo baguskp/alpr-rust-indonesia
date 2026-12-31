@@ -92,11 +92,37 @@ fn get_onnx_providers() -> Vec<(&'static str, ExecutionProviderDispatch)> {
         .collect()
 }
 
+fn parse_thread_count(value: Option<&str>, default: usize) -> usize {
+    value
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(default)
+}
+
+fn onnx_cpu_thread_counts() -> (usize, usize) {
+    (
+        parse_thread_count(std::env::var("ORT_INTRA_THREADS").ok().as_deref(), 2),
+        parse_thread_count(std::env::var("ORT_INTER_THREADS").ok().as_deref(), 1),
+    )
+}
+
 fn new_session(
     model_path: &str,
     provider: Option<ExecutionProviderDispatch>,
 ) -> ort::Result<Session> {
-    let builder = Session::builder()?.with_optimization_level(GraphOptimizationLevel::All)?;
+    let is_cpu = provider.is_none();
+    let mut builder = Session::builder()?.with_optimization_level(GraphOptimizationLevel::All)?;
+    if is_cpu {
+        let (intra_threads, inter_threads) = onnx_cpu_thread_counts();
+        tracing::info!(
+            "[ONNX] CPU session thread policy: intra={intra_threads}, inter={inter_threads}, spinning=false"
+        );
+        builder = builder
+            .with_intra_threads(intra_threads)?
+            .with_inter_threads(inter_threads)?
+            .with_intra_op_spinning(false)?
+            .with_inter_op_spinning(false)?;
+    }
     let builder = match provider {
         Some(provider) => builder.with_execution_providers([provider.error_on_failure()])?,
         None => builder,
@@ -214,5 +240,13 @@ mod tests {
         assert_eq!(provider_order(true, true), vec!["OpenVINO", "CUDA", "CPU"]);
         assert_eq!(provider_order(false, true), vec!["CUDA", "CPU"]);
         assert_eq!(provider_order(false, false), vec!["CPU"]);
+    }
+
+    #[test]
+    fn onnx_thread_count_uses_bounded_positive_values() {
+        assert_eq!(parse_thread_count(Some("4"), 2), 4);
+        assert_eq!(parse_thread_count(Some("0"), 2), 2);
+        assert_eq!(parse_thread_count(Some("bad"), 2), 2);
+        assert_eq!(parse_thread_count(None, 2), 2);
     }
 }

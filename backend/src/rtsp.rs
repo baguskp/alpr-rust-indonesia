@@ -115,9 +115,9 @@ fn reconnect_delay(attempt: u32) -> Duration {
 fn build_pipeline(rtsp_url: &str, fps: u32) -> String {
     let safe_url = rtsp_url.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
-        "rtspsrc location=\"{}\" latency=100 protocols=tcp ! decodebin ! videorate name=rate_limiter ! video/x-raw,framerate={}/1 ! tee name=t \
+        "rtspsrc location=\"{}\" latency=100 protocols=tcp ! decodebin ! videorate name=rate_limiter ! video/x-raw,framerate={}/1 ! videoconvert ! video/x-raw,format=I420 ! tee name=t \
          t. ! queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! video/x-raw,format=RGB ! appsink name=rust_sink drop=true max-buffers=1 \
-         t. ! queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! jpegenc quality=20 ! appsink name=browser_sink drop=true max-buffers=1",
+         t. ! queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! jpegenc quality=20 ! appsink name=browser_sink drop=true max-buffers=1",
         safe_url,
         fps.max(1)
     )
@@ -295,7 +295,7 @@ pub async fn start_rtsp_ingest(
                 err
             );
             crate::metrics::on_error(camera_id, &format!("set_state: {err}"));
-            stop_pipeline(&pipeline, &jpeg_tx);
+            stop_pipeline(&pipeline, &jpeg_tx, None);
             let delay = reconnect_delay(attempt);
             attempt = attempt.saturating_add(1);
             crate::metrics::on_reconnect(camera_id);
@@ -330,7 +330,7 @@ pub async fn start_rtsp_ingest(
                 res = config_rx.changed() => {
                     if res.is_err() {
                         // Sender di-drop (kamera dihapus/di-nonaktifkan): hentikan task.
-                        stop_pipeline(&pipeline, &jpeg_tx);
+                        stop_pipeline(&pipeline, &jpeg_tx, Some(bus_stream));
                         return Ok(());
                     }
 
@@ -363,7 +363,7 @@ pub async fn start_rtsp_ingest(
                 _ = shutdown_rx.recv() => {
                     tracing::info!("[CAM {}] Shutdown signal received. Stopping pipeline...", camera_id);
                     let _ = jpeg_tx.send(None);
-                    stop_pipeline(&pipeline, &jpeg_tx);
+                    stop_pipeline(&pipeline, &jpeg_tx, Some(bus_stream));
                     return Ok(());
                 }
             }
@@ -373,7 +373,7 @@ pub async fn start_rtsp_ingest(
             "[CAM {}] Stream ended/failed or config changed. Cleaning up...",
             camera_id
         );
-        stop_pipeline(&pipeline, &jpeg_tx);
+        stop_pipeline(&pipeline, &jpeg_tx, Some(bus_stream));
 
         // Kalau frame sempat mengalir, mulai lagi dengan backoff awal.
         let frames_fresh = crate::metrics::frame_age_secs(camera_id)
@@ -396,7 +396,12 @@ pub async fn start_rtsp_ingest(
 fn stop_pipeline(
     pipeline: &gstreamer::Pipeline,
     jpeg_tx: &broadcast::Sender<Option<axum::body::Bytes>>,
+    bus_stream: Option<gstreamer::bus::BusStream>,
 ) {
+    // BusStream installs a GLib source on the bus. Drop it before waiting for
+    // the pipeline to reach Null, otherwise reconnects can retain old sources.
+    drop(bus_stream);
+
     if let Some(browser_sink) = pipeline.by_name("browser_sink") {
         if let Ok(browser_appsink) = browser_sink.downcast::<AppSink>() {
             browser_appsink.set_callbacks(gstreamer_app::AppSinkCallbacks::builder().build());
@@ -417,6 +422,8 @@ fn stop_pipeline(
 
 #[cfg(test)]
 mod tests {
+    use gstreamer::prelude::*;
+
     #[test]
     fn pipeline_caps_framerate_instead_of_dynamic_max_rate() {
         let pipeline = super::build_pipeline("rtsp://cam/stream", 2);
@@ -427,8 +434,30 @@ mod tests {
     }
 
     #[test]
+    fn pipeline_converts_to_shared_i420_before_tee() {
+        let pipeline = super::build_pipeline("rtsp://cam/stream", 2);
+        assert!(pipeline.contains("videoconvert ! video/x-raw,format=I420 ! tee"));
+        assert!(!pipeline.contains("queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! jpegenc"));
+    }
+
+    #[test]
     fn pipeline_escapes_rtsp_url_quotes() {
         let pipeline = super::build_pipeline("rtsp://cam/a\"b", 1);
         assert!(pipeline.contains("a\\\"b"));
+    }
+
+    #[test]
+    fn stop_pipeline_releases_bus_stream_before_stopping() {
+        gstreamer::init().expect("GStreamer harus tersedia");
+        let pipeline = gstreamer::parse::launch("fakesrc num-buffers=1 ! fakesink")
+            .expect("pipeline harus dibuat")
+            .downcast::<gstreamer::Pipeline>()
+            .expect("pipeline harus bertipe Pipeline");
+        let bus_stream = pipeline.bus().expect("bus harus tersedia").stream();
+        let sender = tokio::sync::broadcast::channel(1).0;
+
+        super::stop_pipeline(&pipeline, &sender, Some(bus_stream));
+
+        assert_eq!(pipeline.current_state(), gstreamer::State::Null);
     }
 }

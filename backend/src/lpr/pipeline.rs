@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use image::{DynamicImage, GenericImageView, ImageBuffer, Rgb};
+use image::{DynamicImage, GenericImageView, ImageBuffer, RgbImage};
 
 use crate::lpr::detection::{self, BoundingBox, YoloDetector};
 use crate::lpr::plate::normalize_plate;
@@ -82,6 +82,30 @@ fn crop_quality(image: &DynamicImage, detection_score: f32) -> f32 {
     .clamp(0.0, 1.0)
 }
 
+fn rgb_region_image(
+    frame: &[u8],
+    width: u32,
+    height: u32,
+    region: Option<(u32, u32, u32, u32)>,
+) -> Result<RgbImage, Box<dyn Error>> {
+    let expected_len = (width as usize) * (height as usize) * 3;
+    if frame.len() != expected_len {
+        return Err("buffer length mismatch".into());
+    }
+    let (x, y, w, h) = region.unwrap_or((0, 0, width, height));
+    if w == 0 || h == 0 || x + w > width || y + h > height {
+        return Err("failed to construct image buffer from raw frame".into());
+    }
+    let row_bytes = w as usize * 3;
+    let mut data = Vec::with_capacity(row_bytes * h as usize);
+    for row in y..y + h {
+        let start = ((row * width + x) as usize) * 3;
+        data.extend_from_slice(&frame[start..start + row_bytes]);
+    }
+    ImageBuffer::from_raw(w, h, data)
+        .ok_or_else(|| "failed to construct image buffer from raw frame".into())
+}
+
 pub struct LprPipeline {
     detector: YoloDetector,
     recognizer: PaddleOcr,
@@ -127,10 +151,22 @@ fn candidate_from_ocr_result(
 
 #[cfg(test)]
 mod tests {
-    use super::{candidate_from_ocr_result, crop_quality};
+    use super::{candidate_from_ocr_result, crop_quality, rgb_region_image};
     use crate::lpr::detection::BoundingBox;
     use crate::metrics::EngineCounters;
     use image::{DynamicImage, Rgb, RgbImage};
+
+    #[test]
+    fn rgb_region_image_copies_exact_rows_without_touching_neighbors() {
+        let frame: Vec<u8> = (0..(4 * 3 * 3)).collect();
+        let image = rgb_region_image(&frame, 4, 3, Some((1, 1, 2, 2))).expect("crop valid");
+        assert_eq!(image.dimensions(), (2, 2));
+        assert_eq!(
+            image.as_raw(),
+            &vec![15, 16, 17, 18, 19, 20, 27, 28, 29, 30, 31, 32]
+        );
+        assert!(rgb_region_image(&frame[..10], 4, 3, None).is_err());
+    }
 
     #[test]
     fn candidate_does_not_carry_eager_rectified_evidence() {
@@ -265,26 +301,18 @@ impl LprPipeline {
         height: u32,
         roi: Option<crate::models::Roi>,
     ) -> Result<Vec<(BoundingBox, DynamicImage)>, Box<dyn Error>> {
-        let expected_len = (width as usize) * (height as usize) * 3;
-        if frame.len() != expected_len {
-            return Err("buffer length mismatch".into());
-        }
-
-        let img_buf: ImageBuffer<Rgb<u8>, Vec<u8>> =
-            ImageBuffer::from_raw(width, height, frame.to_vec())
-                .ok_or("failed to construct image buffer from raw frame")?;
-        let img = DynamicImage::ImageRgb8(img_buf);
-        let (offset_x, offset_y, img) = match roi {
+        let (offset_x, offset_y, region) = match roi {
             Some(roi) => {
                 let (x, y, w, h) = roi.to_pixels(width, height);
                 if w == 0 || h == 0 {
-                    (0.0, 0.0, img)
+                    (0.0, 0.0, None)
                 } else {
-                    (x as f32, y as f32, img.crop_imm(x, y, w, h))
+                    (x as f32, y as f32, Some((x, y, w, h)))
                 }
             }
-            None => (0.0, 0.0, img),
+            None => (0.0, 0.0, None),
         };
+        let img = DynamicImage::ImageRgb8(rgb_region_image(frame, width, height, region)?);
 
         let mut crops = Vec::new();
         for raw_bbox in self.detect_any(&img)? {

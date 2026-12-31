@@ -2,7 +2,7 @@ use std::error::Error;
 
 use image::{
     imageops::{resize, FilterType},
-    DynamicImage, Rgb, RgbImage,
+    RgbImage,
 };
 use ndarray::{Array, Array3, Array4, Ix3};
 use ort::{
@@ -109,7 +109,7 @@ impl VehicleDetector {
         })
     }
 
-    pub fn detect(&mut self, image: &DynamicImage) -> Result<Vec<VehicleDetection>, Box<dyn Error>> {
+    pub fn detect(&mut self, image: &RgbImage) -> Result<Vec<VehicleDetection>, Box<dyn Error>> {
         let (input, metadata) = preprocess(image)?;
         let outputs = self
             .session
@@ -183,15 +183,16 @@ fn validate_nanodet_output_shapes(shapes: &[[i64; 3]]) -> Result<(), String> {
         [1, 169, 32],
     ];
     if shapes != expected {
-        return Err(format!("expected NanoDet output shapes {expected:?}, got {shapes:?}"));
+        return Err(format!(
+            "expected NanoDet output shapes {expected:?}, got {shapes:?}"
+        ));
     }
     Ok(())
 }
 
-fn preprocess(image: &DynamicImage) -> Result<(Array4<f32>, LetterboxMetadata), Box<dyn Error>> {
-    let source = image.to_rgb8();
-    let width = source.width();
-    let height = source.height();
+fn preprocess(image: &RgbImage) -> Result<(Array4<f32>, LetterboxMetadata), Box<dyn Error>> {
+    let width = image.width();
+    let height = image.height();
     if width == 0 || height == 0 {
         return Err(std::io::Error::other("vehicle detector received an empty frame").into());
     }
@@ -201,23 +202,21 @@ fn preprocess(image: &DynamicImage) -> Result<(Array4<f32>, LetterboxMetadata), 
     let new_height = ((height as f32 * scale).round() as u32).clamp(1, INPUT_SIZE);
     let left = (INPUT_SIZE - new_width) / 2;
     let top = (INPUT_SIZE - new_height) / 2;
-    let resized = resize(&source, new_width, new_height, FilterType::Triangle);
-    let mut padded = RgbImage::from_pixel(INPUT_SIZE, INPUT_SIZE, Rgb([0, 0, 0]));
-    for y in 0..new_height {
-        for x in 0..new_width {
-            padded.put_pixel(x + left, y + top, *resized.get_pixel(x, y));
-        }
-    }
+    let resized = resize(image, new_width, new_height, FilterType::Triangle);
 
     let plane = (INPUT_SIZE * INPUT_SIZE) as usize;
     let mut values = vec![0.0f32; plane * 3];
-    for y in 0..INPUT_SIZE {
-        for x in 0..INPUT_SIZE {
-            let pixel = padded.get_pixel(x, y).0;
-            let index = (y * INPUT_SIZE + x) as usize;
+    for channel in 0..3 {
+        values[channel * plane..(channel + 1) * plane].fill((0.0 - MEAN[channel]) / STD[channel]);
+    }
+    let source = resized.as_raw();
+    for y in 0..new_height {
+        for x in 0..new_width {
+            let src = ((y * new_width + x) * 3) as usize;
+            let dst = ((y + top) * INPUT_SIZE + x + left) as usize;
             for channel in 0..3 {
-                values[channel * plane + index] =
-                    (pixel[channel] as f32 - MEAN[channel]) / STD[channel];
+                values[channel * plane + dst] =
+                    (source[src + channel] as f32 - MEAN[channel]) / STD[channel];
             }
         }
     }
@@ -328,7 +327,8 @@ fn nms(mut detections: Vec<RawDetection>, threshold: f32) -> Vec<RawDetection> {
     let mut kept = Vec::new();
     for candidate in detections {
         if kept.iter().all(|existing: &RawDetection| {
-            existing.class_id != candidate.class_id || iou(existing.bbox, candidate.bbox) <= threshold
+            existing.class_id != candidate.class_id
+                || iou(existing.bbox, candidate.bbox) <= threshold
         }) {
             kept.push(candidate);
         }
@@ -354,10 +354,14 @@ fn iou(a: [f32; 4], b: [f32; 4]) -> f32 {
 
 fn unletterbox(bbox: [f32; 4], metadata: LetterboxMetadata) -> [f32; 4] {
     [
-        ((bbox[0] - metadata.left) * metadata.width / metadata.new_width).clamp(0.0, metadata.width),
-        ((bbox[1] - metadata.top) * metadata.height / metadata.new_height).clamp(0.0, metadata.height),
-        ((bbox[2] - metadata.left) * metadata.width / metadata.new_width).clamp(0.0, metadata.width),
-        ((bbox[3] - metadata.top) * metadata.height / metadata.new_height).clamp(0.0, metadata.height),
+        ((bbox[0] - metadata.left) * metadata.width / metadata.new_width)
+            .clamp(0.0, metadata.width),
+        ((bbox[1] - metadata.top) * metadata.height / metadata.new_height)
+            .clamp(0.0, metadata.height),
+        ((bbox[2] - metadata.left) * metadata.width / metadata.new_width)
+            .clamp(0.0, metadata.width),
+        ((bbox[3] - metadata.top) * metadata.height / metadata.new_height)
+            .clamp(0.0, metadata.height),
     ]
 }
 
@@ -375,7 +379,10 @@ mod tests {
     #[test]
     fn maps_only_required_coco_vehicle_classes() {
         assert_eq!(VehicleClass::from_coco_id(2), Some(VehicleClass::Car));
-        assert_eq!(VehicleClass::from_coco_id(3), Some(VehicleClass::Motorcycle));
+        assert_eq!(
+            VehicleClass::from_coco_id(3),
+            Some(VehicleClass::Motorcycle)
+        );
         assert_eq!(VehicleClass::from_coco_id(5), Some(VehicleClass::Bus));
         assert_eq!(VehicleClass::from_coco_id(7), Some(VehicleClass::Truck));
         assert_eq!(VehicleClass::from_coco_id(0), None);
@@ -397,11 +404,14 @@ mod tests {
 
     #[test]
     fn bundled_nanodet_contract_loads_and_runs_once() {
-        let mut detector = super::VehicleDetector::new("models/object_detection_nanodet_2022nov.onnx")
-            .expect("bundled NanoDet should load");
+        let mut detector =
+            super::VehicleDetector::new("models/object_detection_nanodet_2022nov.onnx")
+                .expect("bundled NanoDet should load");
         let detections = detector
-            .detect(&image::DynamicImage::new_rgb8(640, 360))
+            .detect(&image::RgbImage::new(640, 360))
             .expect("bundled NanoDet should run");
-        assert!(detections.iter().all(|detection| detection.bbox[2] > detection.bbox[0]));
+        assert!(detections
+            .iter()
+            .all(|detection| detection.bbox[2] > detection.bbox[0]));
     }
 }

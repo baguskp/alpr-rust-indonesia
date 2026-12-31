@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use image::{DynamicImage, RgbImage};
+use image::RgbImage;
 
 use crate::models::{CountLine, TrafficDirection, TrafficMode, VideoFrame};
 
@@ -15,11 +15,11 @@ const INFERENCE_CADENCE: Duration = Duration::from_secs(1);
 /// Detector boundary kept injectable so runtime behavior can be tested without
 /// loading an ONNX session for every unit test.
 pub trait VehicleDetectorBackend {
-    fn detect(&mut self, image: &DynamicImage) -> Result<Vec<VehicleDetection>, String>;
+    fn detect(&mut self, image: &RgbImage) -> Result<Vec<VehicleDetection>, String>;
 }
 
 impl VehicleDetectorBackend for VehicleDetector {
-    fn detect(&mut self, image: &DynamicImage) -> Result<Vec<VehicleDetection>, String> {
+    fn detect(&mut self, image: &RgbImage) -> Result<Vec<VehicleDetection>, String> {
         VehicleDetector::detect(self, image).map_err(|error| error.to_string())
     }
 }
@@ -129,9 +129,8 @@ impl TrafficRuntime {
         }
         self.last_inference.insert(camera.camera_id, now);
 
-        let image = RgbImage::from_raw(frame.width, frame.height, rgb.to_vec())
-            .map(DynamicImage::ImageRgb8)
-            .ok_or_else(|| {
+        let image =
+            RgbImage::from_raw(frame.width, frame.height, rgb.to_vec()).ok_or_else(|| {
                 crate::metrics::on_vehicle_detector_error(camera.camera_id);
                 TrafficRuntimeError::Inference("frame RGB buffer does not match dimensions".into())
             })?;
@@ -197,7 +196,6 @@ impl TrafficRuntime {
 mod tests {
     use super::*;
     use crate::models::{Camera, CountLine};
-    use image::DynamicImage;
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -211,7 +209,7 @@ mod tests {
     }
 
     impl VehicleDetectorBackend for FakeDetector {
-        fn detect(&mut self, _image: &DynamicImage) -> Result<Vec<VehicleDetection>, String> {
+        fn detect(&mut self, _image: &RgbImage) -> Result<Vec<VehicleDetection>, String> {
             self.calls.fetch_add(1, Ordering::Relaxed);
             if let Some(error) = &self.error {
                 return Err(error.clone());

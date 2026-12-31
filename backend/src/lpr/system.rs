@@ -458,21 +458,18 @@ pub fn start_lpr_system(
             };
 
             let started = std::time::Instant::now();
-            // Salin RGB lalu hitamkan area yang dikecualikan (jendela, rangka atap, dll)
-            // sebelum deteksi — kedua engine melihat gambar yang sama.
-            let mut rgb = map.as_slice().to_vec();
-            drop(map);
-
             let traffic_mode = traffic_modes
                 .get(&camera_id)
                 .copied()
                 .unwrap_or(crate::models::TrafficMode::Plate);
             let traffic_error = if traffic_mode.counts_vehicles() {
                 let result = match traffic_configs.get(&camera_id) {
-                    Some(Ok(config)) => traffic_runtime.process_frame(&config, &frame, &rgb),
-                    Some(Err(error)) => Err(crate::traffic::runtime::TrafficRuntimeError::InvalidConfig(
-                        error.clone(),
-                    )),
+                    Some(Ok(config)) => {
+                        traffic_runtime.process_frame(&config, &frame, map.as_slice())
+                    }
+                    Some(Err(error)) => Err(
+                        crate::traffic::runtime::TrafficRuntimeError::InvalidConfig(error.clone()),
+                    ),
                     None => Err(crate::traffic::runtime::TrafficRuntimeError::InvalidConfig(
                         "kamera belum memiliki konfigurasi traffic".to_string(),
                     )),
@@ -480,10 +477,8 @@ pub fn start_lpr_system(
                 match result {
                     Ok(drafts) => {
                         for draft in drafts {
-                            if !crate::traffic::persistence::enqueue_crossing(
-                                &traffic_tx_w1,
-                                draft,
-                            ) {
+                            if !crate::traffic::persistence::enqueue_crossing(&traffic_tx_w1, draft)
+                            {
                                 tracing::warn!(
                                     camera_id,
                                     "[TRAFFIC] antrean crossing penuh; event dilewati"
@@ -515,6 +510,10 @@ pub fn start_lpr_system(
                 continue;
             }
 
+            // Salin RGB lalu hitamkan area yang dikecualikan (jendela, rangka atap, dll)
+            // sebelum deteksi — kedua engine melihat gambar yang sama.
+            let mut rgb = map.as_slice().to_vec();
+            drop(map);
             excludes.apply(&mut rgb, frame.width, frame.height);
             crate::metrics::on_preprocess(camera_id, started.elapsed().as_millis() as u64);
             let recognition_started = std::time::Instant::now();
@@ -1572,8 +1571,16 @@ mod dedupe_tests {
     fn vote_expires_after_window() {
         let now = std::time::Instant::now();
         assert!(!vote_expired(now, now, 5));
-        assert!(vote_expired(now - std::time::Duration::from_secs(5), now, 5));
-        assert!(!vote_expired(now - std::time::Duration::from_secs(4), now, 5));
+        assert!(vote_expired(
+            now - std::time::Duration::from_secs(5),
+            now,
+            5
+        ));
+        assert!(!vote_expired(
+            now - std::time::Duration::from_secs(4),
+            now,
+            5
+        ));
     }
 
     #[test]

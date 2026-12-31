@@ -1,6 +1,6 @@
 use fast_image_resize as fr;
-use image::{DynamicImage, GenericImageView, Rgb, RgbImage};
-use ndarray::{Array, Axis, Ix3};
+use image::DynamicImage;
+use ndarray::{Array, Ix3};
 use ort::{
     inputs,
     session::Session,
@@ -85,133 +85,111 @@ pub fn nms(mut boxes: Vec<BoundingBox>, threshold: f32) -> Vec<BoundingBox> {
 pub struct YoloDetector {
     session: Session,
     input_size: u32,
+    dynamic_spatial: bool,
     provider: &'static str,
 }
 
-fn validate_model_shapes(
-    input_type: &TensorElementType,
-    input_shape: &[i64],
-    output_type: &TensorElementType,
-    output_shape: &[i64],
-    input_size: u32,
-) -> Result<(), String> {
-    let compatible = |actual: i64, expected: i64| actual == -1 || actual == expected;
-    if input_type != &TensorElementType::Float32
-        || input_shape.len() != 4
-        || !compatible(input_shape[0], 1)
-        || input_shape[1] != 3
-        || !compatible(input_shape[2], input_size as i64)
-        || !compatible(input_shape[3], input_size as i64)
-    {
-        return Err(format!(
-            "detector input must be float32 [N,3,{input_size},{input_size}], got {input_type:?} {input_shape:?}"
-        ));
-    }
-    if output_type != &TensorElementType::Float32
-        || output_shape.len() != 3
-        || !compatible(output_shape[0], 1)
-        || !(output_shape[1] == -1 || output_shape[1] > 0)
-        || output_shape[2] != 6
-    {
-        return Err(format!(
-            "detector output must be float32 [N,K,6] end-to-end, got {output_type:?} {output_shape:?}"
-        ));
-    }
-    Ok(())
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LetterboxPlan {
+    scale: f32,
+    new_w: u32,
+    new_h: u32,
+    input_w: u32,
+    input_h: u32,
+    pad_w: u32,
+    pad_h: u32,
 }
 
-fn validate_session_contract(session: &Session, input_size: u32) -> Result<(), Box<dyn Error>> {
-    if session.inputs().len() != 1 || session.inputs()[0].name() != "images" {
-        return Err(std::io::Error::other("detector must have one input named 'images'").into());
+fn aligned_input_dim(content: u32, square_pad: u32, max: u32) -> u32 {
+    let mut padded = content.div_ceil(32) * 32;
+    if padded > max {
+        return max;
     }
-    let output = session
-        .outputs()
-        .iter()
-        .find(|output| output.name() == "output0")
-        .ok_or_else(|| std::io::Error::other("detector must expose output 'output0'"))?;
-    let (input_type, input_shape) = match session.inputs()[0].dtype() {
-        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
-        _ => return Err(std::io::Error::other("detector input must be a tensor").into()),
-    };
-    let (output_type, output_shape) = match output.dtype() {
-        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
-        _ => return Err(std::io::Error::other("detector output must be a tensor").into()),
-    };
-    validate_model_shapes(
-        input_type,
-        input_shape,
-        output_type,
-        output_shape,
-        input_size,
-    )
-    .map_err(std::io::Error::other)?;
-    Ok(())
+    if (padded - content) / 2 % 32 != square_pad % 32 {
+        padded += 32;
+    }
+    if padded > max {
+        max
+    } else {
+        padded
+    }
+}
+
+fn letterbox_plan(width: u32, height: u32, max_side: u32) -> LetterboxPlan {
+    let scale = (max_side as f32 / width as f32).min(max_side as f32 / height as f32);
+    let new_w = (width as f32 * scale).round().clamp(1.0, max_side as f32) as u32;
+    let new_h = (height as f32 * scale).round().clamp(1.0, max_side as f32) as u32;
+    let square_pad_w = (max_side - new_w) / 2;
+    let square_pad_h = (max_side - new_h) / 2;
+    let input_w = aligned_input_dim(new_w, square_pad_w, max_side);
+    let input_h = aligned_input_dim(new_h, square_pad_h, max_side);
+    // Very wide/tall crops lose too much context when the unused side is removed.
+    if input_w.min(input_h) < max_side / 2 {
+        return LetterboxPlan {
+            scale,
+            new_w,
+            new_h,
+            input_w: max_side,
+            input_h: max_side,
+            pad_w: (max_side - new_w) / 2,
+            pad_h: (max_side - new_h) / 2,
+        };
+    }
+    LetterboxPlan {
+        scale,
+        new_w,
+        new_h,
+        input_w,
+        input_h,
+        pad_w: (input_w - new_w) / 2,
+        pad_h: (input_h - new_h) / 2,
+    }
 }
 
 impl YoloDetector {
-    pub fn new(model_path: &str, input_size: u32) -> Result<Self, Box<dyn Error>> {
-        let (session, provider) = crate::lpr::utils::load_onnx_session(model_path)?;
-        validate_session_contract(&session, input_size)?;
-        Ok(Self {
-            session,
-            input_size,
-            provider,
-        })
-    }
-
-    pub fn provider(&self) -> &'static str {
-        self.provider
-    }
-
-    pub fn detect(&mut self, img: &DynamicImage) -> Result<Vec<BoundingBox>, Box<dyn Error>> {
-        let (orig_width, orig_height) = img.dimensions();
-        let rgb_img = img.to_rgb8(); // YOLO requires RGB
-
-        let scale = (self.input_size as f32 / orig_width as f32)
-            .min(self.input_size as f32 / orig_height as f32);
-        let new_w = (orig_width as f32 * scale).round() as u32;
-        let new_h = (orig_height as f32 * scale).round() as u32;
-        let pad_w = (self.input_size - new_w) / 2;
-        let pad_h = (self.input_size - new_h) / 2;
-
-        let src_image = fr::images::Image::from_vec_u8(
+    fn detect_rgb(
+        &mut self,
+        rgb_img: &image::RgbImage,
+    ) -> Result<Vec<BoundingBox>, Box<dyn Error>> {
+        let (orig_width, orig_height) = rgb_img.dimensions();
+        let mut plan = letterbox_plan(orig_width, orig_height, self.input_size);
+        if !self.dynamic_spatial {
+            plan.input_w = self.input_size;
+            plan.input_h = self.input_size;
+            plan.pad_w = (self.input_size - plan.new_w) / 2;
+            plan.pad_h = (self.input_size - plan.new_h) / 2;
+        }
+        let src_image = fr::images::ImageRef::new(
             orig_width,
             orig_height,
-            rgb_img.into_raw(),
+            rgb_img.as_raw(),
             fr::PixelType::U8x3,
         )
         .map_err(|_| "Failed to create source image")?;
 
-        let mut dst_image = fr::images::Image::new(new_w, new_h, fr::PixelType::U8x3);
-
+        let mut dst_image = fr::images::Image::new(plan.new_w, plan.new_h, fr::PixelType::U8x3);
         let mut resizer = fr::Resizer::new();
         resizer
             .resize(&src_image, &mut dst_image, &fr::ResizeOptions::default())
             .map_err(|_| "Resize failed")?;
 
         let pad_value = crate::config::u32_var("PLATE_DETECTOR_PAD", 114).min(255) as u8;
-        let mut padded_img =
-            RgbImage::from_pixel(self.input_size, self.input_size, Rgb([pad_value; 3]));
-        let resized_bytes = dst_image.buffer();
-        let padded_bytes = padded_img.as_mut();
-
-        for y in 0..new_h {
-            let src_offset = (y * new_w * 3) as usize;
-            let dst_offset = ((y + pad_h) * self.input_size * 3 + pad_w * 3) as usize;
-            let row_bytes = (new_w * 3) as usize;
-
-            padded_bytes[dst_offset..dst_offset + row_bytes]
-                .copy_from_slice(&resized_bytes[src_offset..src_offset + row_bytes]);
+        let plane = (plan.input_w * plan.input_h) as usize;
+        let mut input_values = vec![pad_value as f32 / 255.0; plane * 3];
+        let resized = dst_image.buffer();
+        for y in 0..plan.new_h {
+            for x in 0..plan.new_w {
+                let src = ((y * plan.new_w + x) * 3) as usize;
+                let dst = ((y + plan.pad_h) * plan.input_w + x + plan.pad_w) as usize;
+                for channel in 0..3 {
+                    input_values[channel * plane + dst] = resized[src + channel] as f32 / 255.0;
+                }
+            }
         }
-
-        let img_data = padded_img.into_raw();
-        let chw_array = Array::from_shape_vec(
-            (self.input_size as usize, self.input_size as usize, 3),
-            img_data,
-        )?
-        .permuted_axes([2, 0, 1]);
-
-        let input_tensor = chw_array.mapv(|p| p as f32 / 255.0).insert_axis(Axis(0));
+        let input_tensor = Array::from_shape_vec(
+            (1, 3, plan.input_h as usize, plan.input_w as usize),
+            input_values,
+        )?;
 
         let mut raw_boxes = Vec::new();
         // Default 0.45: plat RI (terutama truk, kecil di frame) sering < 0.8, tapi
@@ -246,16 +224,16 @@ impl YoloDetector {
                     let x2 = output_view[[0, i, 2]];
                     let y2 = output_view[[0, i, 3]];
 
-                    let orig_x1 = ((x1 - pad_w as f32) / scale)
+                    let orig_x1 = ((x1 - plan.pad_w as f32) / plan.scale)
                         .max(0.0)
                         .min(orig_width as f32);
-                    let orig_y1 = ((y1 - pad_h as f32) / scale)
+                    let orig_y1 = ((y1 - plan.pad_h as f32) / plan.scale)
                         .max(0.0)
                         .min(orig_height as f32);
-                    let orig_x2 = ((x2 - pad_w as f32) / scale)
+                    let orig_x2 = ((x2 - plan.pad_w as f32) / plan.scale)
                         .max(0.0)
                         .min(orig_width as f32);
-                    let orig_y2 = ((y2 - pad_h as f32) / scale)
+                    let orig_y2 = ((y2 - plan.pad_h as f32) / plan.scale)
                         .max(0.0)
                         .min(orig_height as f32);
 
@@ -272,6 +250,96 @@ impl YoloDetector {
         }
 
         Ok(self.apply_nms(raw_boxes, iou_threshold))
+    }
+}
+
+fn validate_model_shapes(
+    input_type: &TensorElementType,
+    input_shape: &[i64],
+    output_type: &TensorElementType,
+    output_shape: &[i64],
+    input_size: u32,
+) -> Result<(), String> {
+    let compatible = |actual: i64, expected: i64| actual == -1 || actual == expected;
+    if input_type != &TensorElementType::Float32
+        || input_shape.len() != 4
+        || !compatible(input_shape[0], 1)
+        || input_shape[1] != 3
+        || !compatible(input_shape[2], input_size as i64)
+        || !compatible(input_shape[3], input_size as i64)
+    {
+        return Err(format!(
+            "detector input must be float32 [N,3,{input_size},{input_size}], got {input_type:?} {input_shape:?}"
+        ));
+    }
+    if output_type != &TensorElementType::Float32
+        || output_shape.len() != 3
+        || !compatible(output_shape[0], 1)
+        || !(output_shape[1] == -1 || output_shape[1] > 0)
+        || output_shape[2] != 6
+    {
+        return Err(format!(
+            "detector output must be float32 [N,K,6] end-to-end, got {output_type:?} {output_shape:?}"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_session_contract(session: &Session, input_size: u32) -> Result<bool, Box<dyn Error>> {
+    if session.inputs().len() != 1 || session.inputs()[0].name() != "images" {
+        return Err(std::io::Error::other("detector must have one input named 'images'").into());
+    }
+    let output = session
+        .outputs()
+        .iter()
+        .find(|output| output.name() == "output0")
+        .ok_or_else(|| std::io::Error::other("detector must expose output 'output0'"))?;
+    let (input_type, input_shape) = match session.inputs()[0].dtype() {
+        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
+        _ => return Err(std::io::Error::other("detector input must be a tensor").into()),
+    };
+    let dynamic_spatial = input_shape.len() == 4 && input_shape[2] == -1 && input_shape[3] == -1;
+    let (output_type, output_shape) = match output.dtype() {
+        ValueType::Tensor { ty, shape, .. } => (ty, &**shape),
+        _ => return Err(std::io::Error::other("detector output must be a tensor").into()),
+    };
+    validate_model_shapes(
+        input_type,
+        input_shape,
+        output_type,
+        output_shape,
+        input_size,
+    )
+    .map_err(std::io::Error::other)?;
+    Ok(dynamic_spatial)
+}
+
+impl YoloDetector {
+    pub fn new(model_path: &str, input_size: u32) -> Result<Self, Box<dyn Error>> {
+        let (session, provider) = crate::lpr::utils::load_onnx_session(model_path)?;
+        let dynamic_spatial = validate_session_contract(&session, input_size)?;
+        Ok(Self {
+            session,
+            input_size,
+            dynamic_spatial,
+            provider,
+        })
+    }
+
+    pub fn provider(&self) -> &'static str {
+        self.provider
+    }
+
+    pub fn detect(&mut self, img: &DynamicImage) -> Result<Vec<BoundingBox>, Box<dyn Error>> {
+        let owned;
+        let rgb_img = match img.as_rgb8() {
+            Some(rgb) => rgb,
+            None => {
+                owned = img.to_rgb8();
+                &owned
+            }
+        };
+        self.detect_rgb(rgb_img)
     }
 
     fn apply_nms(&self, mut boxes: Vec<BoundingBox>, iou_threshold: f32) -> Vec<BoundingBox> {
@@ -343,6 +411,31 @@ mod tiling_tests {
         assert_eq!(rects.last().unwrap().3, 1080);
         // ukuran tile lebih besar dari setengah karena overlap
         assert!(rects[0].2 > 960);
+    }
+
+    #[test]
+    fn letterbox_plan_removes_unused_padding_at_same_scale() {
+        let plan = super::letterbox_plan(1075, 497, 640);
+        assert_eq!((plan.new_w, plan.new_h), (640, 296));
+        assert_eq!((plan.input_w, plan.input_h), (640, 320));
+        assert_eq!((plan.pad_w, plan.pad_h), (0, 12));
+        assert!((plan.scale - 640.0 / 1075.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn letterbox_plan_preserves_square_padding_modulo_stride() {
+        let plan = super::letterbox_plan(1344, 583, 640);
+        assert_eq!((plan.new_w, plan.new_h), (640, 278));
+        assert_eq!((plan.input_w, plan.input_h), (640, 320));
+        assert_eq!(plan.pad_h % 32, ((640 - 278) / 2) % 32);
+    }
+
+    #[test]
+    fn letterbox_plan_keeps_square_for_extreme_roi() {
+        let plan = super::letterbox_plan(1325, 389, 640);
+        assert_eq!((plan.new_w, plan.new_h), (640, 188));
+        assert_eq!((plan.input_w, plan.input_h), (640, 640));
+        assert_eq!((plan.pad_w, plan.pad_h), (0, 226));
     }
 
     #[test]

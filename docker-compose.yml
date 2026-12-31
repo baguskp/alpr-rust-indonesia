@@ -37,6 +37,9 @@ services:
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
       - ENABLE_CUDA=${ENABLE_CUDA:-false}
       - ENABLE_OPENVINO=${ENABLE_OPENVINO:-false}
+      # Keep CPU-only ONNX inference from creating a full-size worker pool per model.
+      - ORT_INTRA_THREADS=${ORT_INTRA_THREADS:-2}
+      - ORT_INTER_THREADS=${ORT_INTER_THREADS:-1}
       - ALPR_MODEL_PROFILE=${ALPR_MODEL_PROFILE:-A}
       # Non-empty model paths are explicit overrides; otherwise the profile selects the pair.
       - PLATE_DETECTOR_MODEL=${PLATE_DETECTOR_MODEL:-}
